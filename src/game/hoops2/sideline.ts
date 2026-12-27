@@ -12,7 +12,9 @@ const HEIGHT = 0.825;     // compress the crowd a little up a sloping surface
 export function sideStands(c: Cam3, tex: FieldTex, out: Uint32Array, q: number) {
   const { W, H, ch, f, pos, fwd, across } = c;
   const cols = Math.ceil(W / q), rows = Math.ceil(H / q);
-  const sn = Math.sin(c.pitch), cs = Math.cos(c.pitch);
+  // The camera already supplies height and optical distance. Reuse
+  // their ratio for exactly the same downward slope as the floor cast.
+  const sn = ch / c.D, cs = Math.sqrt(Math.max(0, 1 - sn * sn));
   const { wall, wallK: k, wallY, wallH, wallW } = tex;
   const maxRow = Math.round(wallH * k) - 1;
   const dz = q * across.cz / f, dx = q * across.cx / f;

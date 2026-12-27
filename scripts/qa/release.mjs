@@ -57,10 +57,9 @@ try {
   if (process.env.PS_QA_INLINE === '1' || (review && process.env.GITHUB_HEAD_REF === 'feature/astra')) {
     const { reviewImages } = await import('./report.mjs');
     await reviewImages(artifacts, [
-      ...['soccer','nfl','nba'].flatMap(sport =>
-        ['opponent','error'].map(name=>'season-'+sport+'-'+name)),
-      'season-soccer-setup','season-nfl-setup','season-soccer-champion','season-soccer-game',
-      'touch-nba-393-charge','touch-soccer-393','astra-nfl-844x390-keeper','astra-nfl-320x568-keeper'
+      'touch-nba-852','touch-nba-393','touch-nba-393-charge','touch-nba-320',
+      'touch-soccer-393','touch-soccer-852','touch-soccer-393-charge','astra-nfl-844x390-catch',
+      'season-nba-error','season-nfl-error','season-soccer-error'
     ]);
   }
 }
