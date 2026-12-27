@@ -5,20 +5,71 @@
 // No dependencies, heap pointers from the caller, file access or game state.
 use std::cell::RefCell;
 
+// Rust's f32::max/min lower to calls to fmaxf/fminf on this target.
+// Keep comparisons in the inner loop in Wasm and cap channels after the
+// saturating conversion. Inputs are finite float32 model coordinates.
+#[inline(always)]
+fn positive(x: f32) -> f32 {
+    if x > 0. {
+        x
+    } else {
+        0.
+    }
+}
+#[inline(always)]
+fn at_least(x: f32, limit: f32) -> f32 {
+    if x > limit {
+        x
+    } else {
+        limit
+    }
+}
+#[inline(always)]
+fn channel(x: f32) -> u32 {
+    (x as u32).min(255)
+}
+
+// Only the output is a whole atlas. Reuse one strip of scratch for each
+// 32-row block, matching the height granularity in court3d/native.ts.
+const ROWS: usize = 32;
 const WIDTH: usize = 1024;
 const HEIGHT: usize = 768;
 const PARTS: usize = 2450;
 const STRIDE: usize = 24;
+// A hit carries the precise original local point, including the cap normal.
+// Lighting is deferred until every primitive has had its depth test.
+#[derive(Copy, Clone, Default)]
+struct Hit {
+    local: V,
+    normal_up: f32,
+}
+#[derive(Copy, Clone, Default)]
+struct Surface {
+    f: V,
+    y: V,
+    r: V,
+    taper: f32,
+    spec: f32,
+    id: i32,
+    kit: i32,
+    no: i32,
+    dye: V,
+    trim: V,
+}
 struct Scene {
     parts: Vec<f32>,
     colour: Vec<u32>,
     depth: Vec<f32>,
+    hits: Vec<Hit>,
+    surfaces: Vec<Surface>,
 }
 thread_local! {
     static MODEL: RefCell<Scene> = RefCell::new(Scene {
         parts: vec![0.;PARTS*STRIDE],
         colour: vec![0;WIDTH*HEIGHT],
-        depth: vec![0.;WIDTH*HEIGHT],
+        hits: vec![Hit::default();WIDTH*ROWS],
+        surfaces: vec![Surface::default();PARTS],
+        depth: vec![0.;WIDTH*ROWS],
     });
 }
 
@@ -35,11 +86,58 @@ pub extern "C" fn paint(parts: usize, w: usize, h: usize) -> usize {
     MODEL.with_borrow_mut(|scene| {
         let count = w * h;
         let colour = &mut scene.colour[..count];
-        let depth = &mut scene.depth[..count];
-        colour.fill(0);
-        depth.fill(f32::NEG_INFINITY);
-        for part in scene.parts[..parts * STRIDE].chunks_exact(STRIDE) {
-            draw(colour, depth, part, w, h);
+        let surfaces = &mut scene.surfaces[..parts];
+        // Zero means transparent. During the depth pass an opaque output slot
+        // holds a one-based surface index. Resolve it in place exactly once.
+        // Stale hit data is never read for an empty slot.
+        for (strip, colour) in colour.chunks_mut(w * ROWS).enumerate() {
+            let y0 = strip * ROWS;
+            let max_y = (y0 + ROWS).min(h);
+            let depth = &mut scene.depth[..colour.len()];
+            colour.fill(0);
+            depth.fill(f32::NEG_INFINITY);
+            let hits = &mut scene.hits[..colour.len()];
+            for (i, part) in scene.parts[..parts * STRIDE]
+                .chunks_exact(STRIDE)
+                .enumerate()
+            {
+                draw(
+                    colour,
+                    depth,
+                    part,
+                    w,
+                    y0,
+                    max_y,
+                    hits,
+                    &mut surfaces[i],
+                    i as u32 + 1,
+                );
+            }
+            for (pixel, hit) in colour.iter_mut().zip(hits.iter()) {
+                if *pixel == 0 {
+                    continue;
+                }
+                let Surface {
+                    f,
+                    y,
+                    r,
+                    taper,
+                    spec,
+                    id,
+                    kit,
+                    no,
+                    dye,
+                    trim,
+                } = surfaces[*pixel as usize - 1];
+                let Hit { local, normal_up } = *hit;
+                let n = f
+                    .mul(local.x)
+                    .mad(r, local.z)
+                    .mad(y, normal_up - taper * (1. + taper * local.y));
+                let n = n.mul(1. / at_least(n.norm(), 0.0000001).sqrt());
+                let rgb = base_of(id, kit, no, dye, trim, local);
+                *pixel = light(rgb, n, spec);
+            }
         }
         colour.as_mut_ptr() as usize
     })
@@ -82,7 +180,7 @@ impl V {
     }
     #[inline(always)]
     fn reciprocal(self) -> Self {
-        self.mul(1. / self.norm().max(0.00001))
+        self.mul(1. / at_least(self.norm(), 0.00001))
     }
 }
 const GLYPH: [u8; 70] = [
@@ -115,16 +213,26 @@ fn mix(a: V, b: V, k: f32) -> V {
 
 #[inline(always)]
 fn base_of(id: i32, kit: i32, no: i32, dye: V, trim: V, mut local: V) -> V {
-    if id == 0 || id == 9 || id == 7 || id == 6 || id == 13 || id == 11 {
-        return dye;
+    // Only materials with angular markings need a normalized cross section.
+    let h = local.y;
+    let pads = kit == 2;
+    match id {
+        1 | 2 | 3 | 8 | 14 => {}
+        4 => return if h < -0.18 { trim } else { dye },
+        5 | 12 => {
+            return if (h < -0.38 && h > -0.6) || (pads && h < -0.13 && h > -0.23) {
+                trim
+            } else {
+                dye
+            }
+        }
+        _ => return dye,
     }
-    let m = (local.x * local.x + local.z * local.z).max(0.000001).sqrt();
+    let m = at_least(local.x * local.x + local.z * local.z, 0.000001).sqrt();
     local.x /= m;
     local.z /= m;
     let front = local.x;
-    let h = local.y;
     let side = local.z.abs();
-    let pads = kit == 2;
     let mut base = dye;
     match id {
         1 => {
@@ -168,7 +276,7 @@ fn base_of(id: i32, kit: i32, no: i32, dye: V, trim: V, mut local: V) -> V {
                 let t = (h * 4.62 + local.z * 0.63).fract().abs();
                 base = base.mul(1.05 - 0.198 * (t - 0.5).abs());
             }
-            base = base.mul(1. - 0.34 * (h - 0.55).max(0.));
+            base = base.mul(1. - 0.34 * positive(h - 0.55));
         }
         2 => {
             if side > 0.94 || (h < -0.59 && h > -0.78) {
@@ -184,16 +292,6 @@ fn base_of(id: i32, kit: i32, no: i32, dye: V, trim: V, mut local: V) -> V {
             }
             if front < -0.65 && h < -0.04 && h > -0.2 {
                 base = mix(base, trim, 0.5);
-            }
-        }
-        4 => {
-            if h < -0.18 {
-                base = trim;
-            }
-        }
-        5 | 12 => {
-            if (h < -0.38 && h > -0.6) || (pads && h < -0.13 && h > -0.23) {
-                base = trim;
             }
         }
         8 => {
@@ -214,11 +312,11 @@ fn base_of(id: i32, kit: i32, no: i32, dye: V, trim: V, mut local: V) -> V {
 #[inline(always)]
 fn light(rgb: V, n: V, spec: f32) -> u32 {
     let k = -0.455 * n.x - 0.772 * n.y + 0.445 * n.z;
-    let lum = 0.69 + 0.4 * k.max(0.) + 0.16 * k.min(0.);
+    let lum = 0.69 + k * if k > 0. { 0.4 } else { 0.16 };
     let edge = (1. - n.z).clamp(0., 1.);
-    let rim = (0.612 * n.x - 0.77 * n.y - 0.178 * n.z).max(0.);
+    let rim = positive(0.612 * n.x - 0.77 * n.y - 0.178 * n.z);
     let rim = rim * rim * rim * 0.32;
-    let dot = (-0.268 * n.x - 0.454 * n.y + 0.849 * n.z).max(0.);
+    let dot = positive(-0.268 * n.x - 0.454 * n.y + 0.849 * n.z);
     let p2 = dot * dot;
     let p4 = p2 * p2;
     let p8 = p4 * p4;
@@ -231,16 +329,26 @@ fn light(rgb: V, n: V, spec: f32) -> u32 {
     let shine = shine * (0.038 + spec * 0.6);
     let rim_ao = edge * edge * edge * 0.36;
     let vis = (1. - rim_ao) * 255.;
-    let r = ((rgb.x * (lum + 0.03 * n.y.max(0.)) + 0.96 * shine + 0.62 * rim) * vis + rim_ao * 7.)
-        .min(255.) as u32;
-    let g = ((rgb.y * lum + 0.98 * shine + 0.79 * rim) * vis + rim_ao * 10.).min(255.) as u32;
-    let b =
-        ((rgb.z * (lum + 0.06 * (-k).max(0.)) + shine + rim) * vis + rim_ao * 20.).min(255.) as u32;
+    let r = channel(
+        (rgb.x * (lum + 0.03 * positive(n.y)) + 0.96 * shine + 0.62 * rim) * vis + rim_ao * 7.,
+    );
+    let g = channel((rgb.y * lum + 0.98 * shine + 0.79 * rim) * vis + rim_ao * 10.);
+    let b = channel((rgb.z * (lum + 0.06 * positive(-k)) + shine + rim) * vis + rim_ao * 20.);
     0xff000000 | (b << 16) | (g << 8) | r
 }
 
 #[inline(always)]
-fn draw(out: &mut [u32], depth: &mut [f32], s: &[f32], w: usize, h: usize) {
+fn draw(
+    out: &mut [u32],
+    depth: &mut [f32],
+    s: &[f32],
+    w: usize,
+    y0: usize,
+    h: usize,
+    hits: &mut [Hit],
+    surface: &mut Surface,
+    slot: u32,
+) {
     let at = V::load(s);
     let f = V::load(&s[4..]);
     let y = V::load(&s[8..]);
@@ -249,13 +357,18 @@ fn draw(out: &mut [u32], depth: &mut [f32], s: &[f32], w: usize, h: usize) {
     let spec = s[15];
     let band = s[7].clamp(0., 1.) * 0.83;
     let extent = 1. + taper.abs();
-    let rx = (f.x * f.x + r.x * r.x).sqrt() * extent + y.x.abs();
+    // Reject an entire strip before computing the horizontal span and ray basis.
     let ry = (f.y * f.y + r.y * r.y).sqrt() * extent + y.y.abs();
-    let left = ((at.x - rx + 0.5) as usize).min(w);
-    let top = ((at.y - ry + 0.5) as usize).min(h);
-    let right = ((at.x + rx + 0.5) as usize).min(w);
+
+    let top = ((at.y - ry + 0.5) as usize).max(y0);
     let bottom = ((at.y + ry + 0.5) as usize).min(h);
-    if left >= right || top >= bottom {
+    if top >= bottom {
+        return;
+    }
+    let rx = (f.x * f.x + r.x * r.x).sqrt() * extent + y.x.abs();
+    let left = ((at.x - rx + 0.5) as usize).min(w);
+    let right = ((at.x + rx + 0.5) as usize).min(w);
+    if left >= right {
         return;
     }
     let f = f.reciprocal();
@@ -284,16 +397,32 @@ fn draw(out: &mut [u32], depth: &mut [f32], s: &[f32], w: usize, h: usize) {
     let end = 1. / ((1. - band) * (1. - band));
     let aa = dz.x * dz.x + dz.z * dz.z - (taper * dz.y) * (taper * dz.y);
     let cap_a = aa + dz.y * dz.y * end;
-    let cap_inv = 1. / cap_a.max(0.0000001);
-    let band_inv = 1. / aa.max(0.0000001);
+    let cap_inv = 1. / at_least(cap_a, 0.0000001);
+    let band_inv = 1. / at_least(aa, 0.0000001);
+    *surface = Surface {
+        f,
+        y,
+        r,
+        taper,
+        spec,
+        id,
+        kit,
+        no,
+        dye,
+        trim,
+    };
     let initial = dx.mul(left as f32 + 0.5 - at.x);
     for row in top..bottom {
-        let start = row * w + left;
-        let stop = row * w + right;
+        let start = (row - y0) * w + left;
+        let stop = (row - y0) * w + right;
         let mut from = initial.mad(dy, row as f32 + 0.5 - at.y);
         let line = &mut depth[start..stop];
         let pixels = &mut out[start..stop];
-        for (prior, pixel) in line.iter_mut().zip(pixels.iter_mut()) {
+        for ((prior, pixel), hit) in line
+            .iter_mut()
+            .zip(pixels.iter_mut())
+            .zip(hits[start..stop].iter_mut())
+        {
             let p = from;
             from = from.mad(dx, 1.);
             // Radius at local height p.y is 1 + p.y * taper. The equation in
@@ -343,15 +472,13 @@ fn draw(out: &mut [u32], depth: &mut [f32], s: &[f32], w: usize, h: usize) {
             if z <= *prior {
                 continue;
             }
-            let local = p.mad(dz, t);
-            let n = f
-                .mul(local.x)
-                .mad(r, local.z)
-                .mad(y, normal_up - taper * (1. + taper * local.y));
-            let n = n.mul(1. / n.norm().max(0.0000001).sqrt());
-            let rgb = base_of(id, kit, no, dye, trim, local);
+            // Preserve the first writer on an exact depth tie.
             *prior = z;
-            *pixel = light(rgb, n, spec);
+            *hit = Hit {
+                local: p.mad(dz, t),
+                normal_up,
+            };
+            *pixel = slot;
         }
     }
 }
