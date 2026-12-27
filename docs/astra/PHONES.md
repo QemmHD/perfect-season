@@ -12,6 +12,16 @@ The first two images show the same keeper drill on a 393 × 852 viewport. The po
 
 <img src="goal-wide.jpg" width="786" alt="A shot in the landscape orientation on a phone with side and bottom insets">
 
+## Shooting in open play
+
+A test harness placed the ball carrier 14 metres out in the Training Camp breakaway. The first two frames show the earlier camera and the new Live lens on a 393 × 852 phone. The goal widens from roughly 80 to 150 CSS pixels. The compact phone gets the full aiming reticle too.
+
+| Earlier framing | Live | 320 × 568 |
+|:---:|:---:|:---:|
+| <img src="a14-before.jpg" width="255" alt="Wider pitch view with mini goal"> | <img src="a14-after.jpg" width="255" alt="Shooting with the keeper in front of both posts"> | <img src="a14-compact.jpg" width="255" alt="Shot from 14 metres on a compact phone"> |
+
+<img src="a14-wide.jpg" width="786" alt="The meter moves beside the attacker to leave the keeper visible in landscape">
+
 ## Play both sides
 
 Choose **Two-way** under Play. Each solo Ultimate Team possession switches to defense. The gold ring follows the player you control. The pause screen lets the coach finish the defensive possessions if you want to focus on scoring. Online opponents still play their own attacks.
