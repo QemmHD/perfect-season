@@ -6,7 +6,7 @@ import { artScale } from '../pixel/art-scale';
 import type { FieldTheme } from '../pixel/field';
 import type { StopFrame, StopInput, StopResult, StopSession, StopView } from '../stops/types';
 import { advancePilot, chooseCall, decide, fourthDown, pilot, pilotKick, type Pilot } from './autopilot';
-import { runnerInput, screenRunInput } from './controls';
+import { runnerInput } from './controls';
 import { afterPlay, clockText, downText, DRIVES, fgDistance, fgInRange, kick, kickWindow, newGame, punt, startPlay, type DriveEnd, type Game } from './drive';
 import { dist, diveSpeed, engagedWith, pursuitTarget, rt, snap, speedOf, step, type DefenseInput } from './engine';
 import { KICK_RESULT } from './pacing';
@@ -111,6 +111,11 @@ function blocked(p: Play, b: Body) {
   return !!engagedWith(p, b) || (p.call === 'pass' && b.job === 'rush' && p.phase === 'drop' && p.t < b.winAt);
 }
 
+/** The lane and catch resolve a single hand play per defender. */
+function canSwat(p: Play, b: Body) {
+  return !!p.ball && !p.ball.away && !p.ball.tried?.includes(b.id);
+}
+
 function actionOf(p: Play, b: Body) {
   if (p.phase === 'air') return 'SWAT';
   if (blocked(p, b)) return 'SHED';
@@ -125,6 +130,7 @@ function lineCue(b: Body) {
 function activeCue(p: Play, b: Body, action: string, hot: boolean) {
   if (p.t < b.stunUntil || b.dive) return 'Switch to a free defender';
   if (action === 'SWAT') {
+    if (!canSwat(p, b)) return p.ball?.away ? 'Throwaway' : 'Switch or play the catch';
     if (hot) return 'Swat now or play the pick';
     if (p.ball && dist(b, p.ball.to) <= 3 + (p.ball.t1 - p.t) * speedOf(b.p)) return 'Cover the landing mark';
     return 'Switch to the catch point';
@@ -267,7 +273,7 @@ export class FootballStop implements StopSession {
     const p = this.play, b = this.selected;
     if (p.t < this.nextAt || p.t < b.stunUntil || b.dive) return false;
     if (action === 'SWAT') {
-      return !!p.ball && !p.ball.away && p.ball.t1 - p.t <= 0.32 &&
+      return !!p.ball && canSwat(p, b) && p.ball.t1 - p.t <= 0.32 &&
         dist(b, p.ball.to) <= 1.4 + Math.max(0, p.ball.t1 - p.t) * speedOf(b.p);
     }
     if (action === 'TACKLE' && p.carrier) {
@@ -282,14 +288,22 @@ export class FootballStop implements StopSession {
   private input(i: StopInput): DefenseInput | undefined {
     const p = this.play, b = this.selected;
     const view = this.renderer?.mode ?? 'end';
-    const raw = screenRunInput(i.x, i.y, view);
-    const stick = (raw.x || raw.y) ? this.renderer ? runnerInput(raw, b, view, this.renderer) : raw : null;
+    // StickPad already removed the dead zone. Filtering the normalized
+    // vector again silently hands small coverage adjustments back to the AI.
+    const strength = Math.hypot(i.x, i.y);
+    let stick: Pt | null = null;
+    if (strength > 0 && Number.isFinite(strength)) {
+      const scale = Math.max(1, strength);
+      const x = i.x / scale, y = i.y / scale;
+      const field = view === 'side' ? { x: -y, y: x } : { x, y: -y };
+      stick = this.renderer ? runnerInput(field, b, view, this.renderer) : field;
+    }
     const contain = i.b || i.pressB;
     const action = actionOf(p, b);
     let tackle = false;
     if (action === 'SHED' && this.sheds.has(b.id)) return undefined;
     if (stick || i.pressB || p.phase !== 'drop') this.blitz = -1;
-    if (i.pressA && p.t >= this.nextAt && !b.dive && p.t >= b.stunUntil) {
+    if (i.pressA && p.t >= this.nextAt && !b.dive && p.t >= b.stunUntil && (action !== 'SWAT' || canSwat(p, b))) {
       if (action === 'SWAT') {
         this.swatId = b.id;
         this.swatUntil = p.t + 0.335;
@@ -423,7 +437,7 @@ export class FootballStop implements StopSession {
       return { clock, a: 'READY', b: 'ROLE', c: 'SWITCH', cue: time + hint };
     }
     const a = actionOf(p, b);
-    const locked = a === 'SHED' && this.sheds.has(b.id);
+    const locked = (a === 'SHED' && this.sheds.has(b.id)) || (a === 'SWAT' && !canSwat(p, b));
     const ready = locked ? 0 : clamp(1 - (Math.max(this.nextAt, b.stunUntil, b.dive?.until ?? 0) - p.t) / COOLDOWN, 0, 1);
     const cue = p.t < this.noticeUntil ? this.notice : a === 'SHED' && this.sheds.has(b.id)
       ? 'Work the gap or switch' : activeCue(p, b, a, this.hot(a));
@@ -466,8 +480,9 @@ export class FootballStop implements StopSession {
     const spot = r.screenOf(d.x, d.y);
     if (!spot) return;
     const { w, h, land, safeTop, hudBottom, safeBottom } = frame;
-    const top = Math.max(safeTop, hudBottom + (land ? 34 : 4));
-    const bottom = land ? h - 10 : safeBottom;
+    // Landscape hudBottom already includes the toast under the scoreboard.
+    const top = Math.max(safeTop, hudBottom + 4);
+    const bottom = safeBottom;
     if (spot.x >= 9 && spot.x <= w - 9 && spot.y > top + 8 && spot.y < bottom) return;
     const edge = land ? 55 : 15;
     const x = clamp(spot.x, edge, w - edge);
