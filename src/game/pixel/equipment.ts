@@ -28,12 +28,13 @@ export function heldBall(
   const cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
   const scale = px / 121;
   const r = (american ? 9 : 10.5) * scale;
-  const across = side * scale * (strike ? 2 : cradle ? 4 : keeper ? 0 : 1);
-  const forward = (strike ? 11 : keeper ? 4 : cradle ? 3 : 2) * scale;
+  const across = side * scale * (strike ? 12 : cradle ? 4 : keeper ? 0 : 1);
+  const forward = (strike ? 8 : keeper ? 4 : cradle ? 3 : 2) * scale;
   const hx = hand.x + ox + forward * cf - across * sf;
   const hz = forward * sf + across * cf;
-  const hy = hand.y + oy + (strike ? -2 : ballOffset) * scale * cp + hz * sp;
-  const hd = hand.d + hz * cp - ballOffset * scale * sp;
+  const down = (strike ? 5 : ballOffset) * scale;
+  const hy = hand.y + oy + down * cp + hz * sp;
+  const hd = hand.d + hz * cp - down * sp;
   // Local axes of the prop. The tapered pass points up and away from the
   // wrist, the tucked ball follows the angle of the forearm.
   const angle = type === 'pass' ? 0.55 : type === 'carry' ? -0.68 : 0.26;

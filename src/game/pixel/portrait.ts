@@ -82,10 +82,13 @@ export function compose(look: Look, pos: string, variant = 0, box: Box = {}): Sh
       const dir = left ? -1 : 1;
       return {
         pose: { ...STAND, lean: keeper ? 0.13 : attack ? 0.35 : 0.12, twist: -0.31 * dir, side: -0.21 * dir, nod: 0.18,
-          hipL: left ? -0.44 : 1.25, kneeL: 1.03, hipR: left ? 1.25 : -0.44, kneeR: 0.9, spread: 0.22,
-          ...arms(left, keeper ? [0.26, 1.64, -0.23] : attack ? [0.83, 1.29, 0.37] : [-0.3, 1.65, 0.35],
+          // The working boot comes through to control the ball. Keep the support foot low
+          // and drive the opposite arm forward to counterbalance the raised knee.
+          hipL: keeper ? .49 : left ? 1.52 : .14, kneeL: keeper ? .83 : left ? .75 : .48,
+          hipR: keeper ? .34 : left ? .14 : 1.52, kneeR: keeper ? .64 : left ? .48 : .75, spread: 0.24,
+          ...arms(!left, keeper ? [0.26, 1.64, -0.23] : attack ? [0.83, 1.29, 0.37] : [-0.3, 1.65, 0.35],
             keeper ? [0.16, 1.75, -0.19] : attack ? [-0.96, 0.71, 0.6] : [0.84, 0.55, 0.39]) },
-        facing: keeper ? 1.43 : Math.PI / 2 - dir * 0.4,
+        facing: keeper ? 1.43 : Math.PI / 2 + dir * 0.34,
         prop: keeper ? 'catch' : 'strike', arm: left ? 'L' : 'R',
       };
     },
