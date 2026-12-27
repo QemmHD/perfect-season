@@ -14,7 +14,7 @@ export function controlMap(burstButton: boolean, touchSkills = false): { state: 
     run.push(['SKILL', 'Tap to spin. Swipe across the field to juke or upfield for power.'],
       ['Field', 'Swipe on the right to make the same moves. Hold still to cover up.']);
   } else {
-    run.push(['A', 'Juke toward the stick. Swipe off A to pick a side.'],
+    run.push(['A', 'Juke toward the stick. With it centred, swipe across the field off A. Swipe up or down in landscape.'],
       ['B · C', 'Spin or power through a tackle.'],
       ['Field', 'Hold still on the right to cover up.']);
   }

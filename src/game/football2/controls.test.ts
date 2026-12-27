@@ -1,9 +1,36 @@
 // Codex: the thumb's two screen axes must reach the field in either camera orientation.
 import { describe, expect, it } from 'vitest';
-import { audibleTo, CarryGate, callAllowed, screenRunInput } from './controls';
+import { audibleTo, CarryGate, callAllowed, runnerInput, screenRunInput } from './controls';
 import { choices, newGame } from './drive';
 import type { Defense, FbPlayer, Offense } from './types';
 describe('football joystick mapping', () => {
+  it('converts the keeper arrow on the turf to the same field direction at both pitches and pixel densities', () => {
+    const at = { x: 26.3, y: 31.4 };
+    for (const view of ['side', 'end'] as const) {
+      for (const dpr of [1, 2, 3]) for (const sign of [-1, 1]) {
+        const screenOf = (x: number, y: number) => view === 'side'
+          ? { x: 15 * dpr * y, y: -15 * dpr * Math.sin(0.45) * x }
+          : { x: 13 * dpr * x, y: -21 * dpr * y };
+        const here = screenOf(at.x, at.y);
+        const lane = screenOf(at.x + sign * 5.35, at.y + 3.6);
+        const v = screenRunInput(lane.x - here.x, lane.y - here.y, view);
+        for (const throttle of [0.31, 0.7, 1]) {
+          const aim = runnerInput({ x: v.x * throttle, y: v.y * throttle }, at, view, { screenOf });
+          expect(aim.x / aim.y).toBeCloseTo(sign * 5.35 / 3.6, 5);
+          expect(Math.hypot(aim.x, aim.y)).toBeCloseTo(throttle, 5);
+        }
+      }
+    }
+  });
+  it('keeps exact throttle, braking, pure axes and safe fallback before a lens exists', () => {
+    const at = { x: 30, y: 20 };
+    const skew = { screenOf: (x: number, y: number) => ({ x: 7 * x + y, y: -17 * y }) };
+    for (const v of [{ x: 0, y: 0 }, { x: -1, y: 0 }, { x: 0, y: -0.2 }, { x: 0, y: 1 }])
+      expect(runnerInput(v, at, 'end', skew)).toEqual(v);
+    const diag = { x: -0.3, y: 0.5 };
+    expect(runnerInput(diag, at, 'end', { screenOf: () => null })).toEqual(diag);
+    expect(runnerInput(diag, at, 'end', { screenOf: () => at })).toEqual(diag);
+  });
   it.each([
     ['end', 0, -1, 0, 1],
     ['end', 0, 1, 0, -1],

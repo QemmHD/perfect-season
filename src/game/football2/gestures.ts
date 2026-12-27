@@ -149,6 +149,8 @@ interface Track {
   looking: boolean;
   /** a pending A press that is waiting to see if it's a swipe */
   aPending: boolean;
+  /** Across the field is vertical in landscape. Freeze the view on press. */
+  sideJuke: boolean;
   /** A right-thumb flick or a one-button skill in Touch Skills. */
   skillView?: 'side' | 'end';
 }
@@ -192,7 +194,7 @@ export class Gestures {
    * A new touch. `pendingA` says A is waiting for a possible swipe (a carrier's JUKE with no stick
    * direction): the press resolves as a swipe, or as a plain JUKE on lift or after SWIPE_MS.
    */
-  down(d: Down, c: Ctx, opts: { pendingA?: boolean } = {}): Gesture[] {
+  down(d: Down, c: Ctx, opts: { pendingA?: boolean; view?: 'side' | 'end' } = {}): Gesture[] {
     const out: Gesture[] = [];
     // a second finger during a slingshot drag cycles the throw type, like C (never the stick's finger)
     const sling = this.slingId();
@@ -214,7 +216,7 @@ export class Gestures {
     }
     const aPending = owner.kind === 'control' && owner.ctl === 'A' && !!opts.pendingA;
     const skillView = aPending || owner.kind === 'hold' ? c.touchView : undefined;
-    this.tracks.set(d.id, { owner, x0: d.x, y0: d.y, t0: d.t, x: d.x, y: d.y, slinging: false, covering: false, looking: false, aPending, skillView });
+    this.tracks.set(d.id, { owner, x0: d.x, y0: d.y, t0: d.t, x: d.x, y: d.y, slinging: false, covering: false, looking: false, aPending, sideJuke: opts.view === 'side', skillView });
     if (owner.kind === 'stick') out.push({ kind: 'stick-down', id: d.id });
     return out;
   }
@@ -250,7 +252,7 @@ export class Gestures {
       k.skillView = undefined;
       k.aPending = false;
     } else if (k.aPending && !k.skillView) {
-      const dir = swipeDir(x - k.x0, y - k.y0, t - k.t0);
+      const dir = k.sideJuke ? swipeDir(k.y0 - y, x - k.x0, t - k.t0) : swipeDir(x - k.x0, y - k.y0, t - k.t0);
       if (dir) {
         k.aPending = false;
         out.push({ kind: 'swipe', dir });

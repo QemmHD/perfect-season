@@ -197,3 +197,32 @@ These are unrounded simulation gains averaged before penalties and rounded for p
 Codex (OpenAI) also updated `ReceiverIcons.tsx`, `Football2.tsx` and `pass-controls.css` to separate all five hit targets before the first tap. Packing in both directions places a crossing group near its original centre. A fine line in the route colour connects displaced labels to their receiver. Side insets and full surname widths count. Overlong names ellipsize when required for a 44 px hit box, while assistive names retain the player's full name. No timing change to receiver input or the existing fallback for a late event.
 
 Focused checks live in `src/game/football2/option.test.ts`, `receiver-icons.test.ts` and `src/game/play-feedback.test.ts`. The option tests cover pre-snap flips, both directions, a visible end read, default handoff, keeper, steering, passing costs, queued throws, sacks and all three difficulty inputs. The spacing test includes right-edge piles, separation across vertical levels and landscape safe areas. Feedback explains the end's actual move and preserves accepted-flag priority.
+
+## Following the lane on a phone
+
+Codex (OpenAI) updated `Football2.tsx`, `controls.ts`, `gestures.ts`, `PauseMenu.tsx` and `ReceiverIcons.tsx` after testing the Read Option on `7fde4b0`. The mobile references above informed the emphasis on steering with one thumb and tapping a receiver with the other.
+
+* Watch the unblocked end. If he dives inside, tap **KEEP**, push through the ring along the keeper arrow and turn straight upfield once you clear the edge. If he stays wide, let the back take it. In landscape the end zone is on the right. With the stick centred, flick off **JUKE** up or down for the corresponding sideline. In portrait, flick left or right.
+* During a pass, choose an exit as the catch comes in. Read the receiver's label as the route crosses. A queued pointer event checks the latest painted positions at the time of the press, provided the frame is at most 150 ms old, the player remains visible and the event is recent. It adds no wait to the throw. Landscape labels now stay above the actual pass controls, recovering 32 px from the hidden running button.
+* One yard across the field can be much shorter on screen than one yard forward. Previously a thumb pointing down the drawn lane could steer back into traffic. `runnerInput` measures the two local yard scales through `screenOf` and corrects diagonal touch input while preserving the throttle. It preserves straight axes so a runner can stay parallel to the sideline during a pan. `CarryGate` reads the thumb before correction to keep camera motion from becoming a new steering command in flight. Pocket movement, keys, unsteered paths, ratings, seeds, saves and online rules are unchanged.
+
+### Repeatable checks
+
+At the same spot and with the same Gold matchup and seed names as above, mirror odd snaps. For each of 96 Pro seeds, force the end to crash to isolate a correct keep. Tap at 0.50 s. At 0.76 s, project the QB and the keeper lane on the line of scrimmage, then hold a thumb along that screen vector at 1.22 ring radii, rounding the displacement to device pixels. Turn upfield within 0.4 yd of the line or the lateral landmark. Use 60 Hz, the automatic camera and no skill moves. The physical target is 56.1° from upfield. The table gives the mean initial heading and middle gain before and after the change. Gains are before penalties, using the upper middle sample.
+
+| CSS size and scale | Heading | Keeper yards |
+| --- | ---: | ---: |
+| 320 × 568 at 1× | 46.3° → 55.3° | 3.1 → 4.6 |
+| 393 × 852 at 3× | 40.9° → 55.7° | 3.3 → 4.7 |
+| 430 × 932 at 3× | 40.7° → 55.4° | 3.3 → 4.5 |
+| 440 × 956 at 3× | 40.7° → 55.5° | 3.3 → 4.5 |
+| 568 × 320 at 2× | 32.8° → 56.0° | −3.0 → 4.6 |
+| 844 × 390, 932 × 430 and 956 × 440 at 3× | 32.8° → 56.0° | −3.0 → 4.6 |
+
+Landscape losses fell from 85% to zero on this particular read. A paired handoff against a wide end remained near 7.5 yd. Across 48 seeds on the 320 and 430 px phones in both orientations, corrected keeps beating three yards fell from 98% on Rookie to 79–90% on Legend. Handoffs beating three yards fell from 96% to 69%. The larger unsteered Legend handoff average in the earlier table includes long outliers.
+
+To isolate attributes, steer in field coordinates toward 5.75 yd on the keeper side until half a yard from the line, then go straight. With the same 48 Pro seeds and Gold team, changing only the QB's SPD/AGI/ACC in memory to the calibration fixtures' values gave 2.7 yd at 43/47/44, 4.4 at 54/62/54, 5.7 at 66/64/66 and 6.4 at 84/88/87. No rating adjustment was required.
+
+For passing, replay Mesh, Slants, Verts, Posts, Dagger, Curls, Flood and Smash with alternate snaps mirrored and eight seeds from `mobile-recv-angle:0` to `mobile-recv-angle:7`. At 60 Hz, queue taps on each label centre for five frames. Across the six layouts excluding the 440 × 956 phone and its rotation, 4,919 of 320,640 delayed taps chose a different player before the fix and zero did after. In a separate 48-throw sample per layout, all 33 catches accepted an exit input made in the final 100 ms of flight. Earlier holds can still need adjustment as the camera pans.
+
+These are V8 simulations using the branch's engine, camera math, control and layout functions with modelled insets, head positions and label widths. Human reaction delay, Safari event delivery, actual fonts and on-device frame pacing need separate checks. Regression coverage lives in `controls.test.ts`, `gestures.test.ts` and `receiver-icons.test.ts`.

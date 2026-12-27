@@ -1,7 +1,7 @@
 // Claude (nfl-2 review fix): the name chips' fan-out separates every overlapping pair, not only
 // neighbours in x (a chip at another height between two stacked ones used to hide the overlap).
 import { describe, expect, it } from 'vitest';
-import { fanOut, ICON_HIT, spaceReceivers } from './ReceiverIcons';
+import { fanOut, ICON_HIT, paintedReceiver, spaceReceivers } from './ReceiverIcons';
 
 /** every pair whose touch areas would overlap after the fan */
 function overlaps(xs: number[], ys: number[]) {
@@ -40,6 +40,21 @@ describe('fanOut', () => {
 });
 
 describe('automatic target spacing', () => {
+  it('respects the receiver under a delayed press if two crossing routes swap labels', () => {
+    const a = { x: 230, y: 120 }, b = { x: 292, y: 120 };
+    const before = new Map([[7, a], [9, b]]), now = new Map([[7, b], [9, a]]);
+    const history = [{ at: 1170, centres: before }, { at: 1190, centres: now }];
+    const widths = new Map([[7, 26], [9, 27]]);
+    expect(paintedReceiver(history, now, widths, a, 1180, 1240)).toBe(7);
+    expect(paintedReceiver(history, now, widths, b, 1180, 1240)).toBe(9);
+    expect(paintedReceiver(history, now, widths, { x: 205, y: 120 }, 1180, 1240)).toBe(7);
+    expect(paintedReceiver(history, now, widths, { x: 202, y: 120 }, 1180, 1240)).toBeNull();
+    expect(paintedReceiver(history, now, widths, a, 1191, 1240)).toBeNull();
+    expect(paintedReceiver(history, now, widths, a, 1180, 1380)).toBeNull();
+    expect(paintedReceiver(history, now, widths, a, 1120, 1240)).toBeNull();
+    now.delete(7);
+    expect(paintedReceiver(history, now, widths, a, 1180, 1240)).toBeNull();
+  });
   it('leaves open routes in place and centres a stack over the heads', () => {
     const half = [22, 22, 22];
     expect(spaceReceivers([60, 160, 260], [130, 130, 130], half, 0, 320)).toEqual([60, 160, 260]);
