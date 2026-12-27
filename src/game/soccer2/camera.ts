@@ -15,7 +15,7 @@
 //    four changes a second (one cut under reduced motion); the stoppage attack (Clutch) sits 6% tighter;
 //  - corners are framed from the flag's side with the goal line in the upper third; penalties put the
 //    goal in the upper third.
-// Landscape keeps the earlier camera (it is not the default: the app is portrait-locked).
+// Landscape follows the carrier between the controls and opens up for the far post on the wings.
 //
 // The lens is long (half-angle 0.2 rad) for a measured reason: the goal mouth must stay ≥ 60 px wide
 // from 30 m out on a 320 px phone, which a wide lens (more perspective) cannot give at 32-36 m across.
@@ -25,7 +25,7 @@
 // under his crossbar.
 import type { CameraMode } from '../hud/prefs';
 import { type PCam, pcam, project } from '../pixel/persp';
-import { GH, GHALF, GX, PL, PW } from './engine';
+import { footSkill, GH, GHALF, GX, PASS_ASSIST, PL, PW } from './engine';
 import type { Attack, Body, Pt } from './types';
 
 /** A screen rectangle (canvas px = CSS px). */
@@ -134,21 +134,102 @@ export function anchoredCam(W: number, H: number, a: Pt, ax: number, ay: number,
   return { W, H, cx, cy: a.y - z * cs, ch: z * sn, pitch: CAM.pitch, f, hy: ay };
 }
 
-/** The earlier camera, kept for landscape (pcam with today's parameters). */
-function landscapeCam(W: number, H: number, fx: number, fy: number, zoom: number): PCam {
-  return pcam(W, H, fx, fy, { row: 0.66, s: Math.max(9, H / 15) * zoom, horizon: 0.08, pitch: 0.36, fov: 0.62 });
+/**
+ * Codex (OpenAI), Astra. Invert the visible line through a ground point.
+ * A metre towards the far stand foreshortens by ch / z and slides toward
+ * the vanishing point. Undo both effects before restoring stick pressure.
+ * Input y goes down the screen. Output y goes up the pitch.
+ */
+export function pitchDirection(cam: PCam | null, at: Pt, screen: Pt, carry = false): Pt {
+  const len = Math.hypot(screen.x, screen.y);
+  if (!Number.isFinite(len) || !len) return { x: 0, y: 0 };
+  const x = screen.x / len;
+  const y = -screen.y / len;
+  const strength = Math.min(1, len);
+  const cs = cam ? Math.cos(cam.pitch) : 0;
+  const z = cam ? (at.y - cam.cy) * cs + cam.ch * Math.sin(cam.pitch) : 0;
+  if (!cam || !(cam.ch > 0 && z > 0.5)) return { x: x * strength, y: y * strength };
+  let skew = y * (at.x - cam.cx) * cs;
+  // Tracking a winger along the line would otherwise turn a steady UP
+  // into a run out of play. Only ease outward bias near a touchline.
+  // Diagonals, pass targeting and runner swipes keep the exact visual ray.
+  const edge = Math.min(at.x, PW - at.x);
+  if (carry && edge < 7 && skew * (at.x - GX) > 0)
+    skew *= Math.max(0, Math.min(1, Math.max((edge - 2) / 5, (Math.abs(x) - 0.04) * 6)));
+  const dx = x * cam.ch + skew;
+  const dy = y * z;
+  const n = Math.hypot(dx, dy);
+  if (!Number.isFinite(n) || !n) return { x: x * strength, y: y * strength };
+  return { x: dx * strength / n, y: dy * strength / n };
 }
-/** The earlier camera's aim (landscape): the ball, a little toward the goal. */
-function landscapeTarget(a: Attack): Pt {
-  const o = a.ball.owner !== null ? a.bodies[a.ball.owner] : null;
-  const at = o ?? a.ball;
+
+export type GroundAction = 'run' | 'pass' | 'skill';
+
+/** The pass guide and kick share the ball's contact point. A queued
+ * first-time pass starts at the receiver. */
+export function controlDirection(cam: PCam | null, a: Attack, screen: Pt, action: GroundAction): Pt {
+  const c = a.bodies[a.ctrl];
+  const pass = action === 'pass';
+  if (action === 'skill') {
+    // Keep CUT deliberate even when perspective compresses a sideways
+    // gesture into a forward lane. PUSH and CHASE use pitch coordinates.
+    const raw = { x: screen.x, y: -screen.y };
+    const intent = footSkill(a, raw);
+    if (intent === 'cut' || intent === 'wait') return raw;
+  }
+  const from = pass && (a.ball.owner !== null || a.setPiece) ? a.ball : c;
+  return pitchDirection(cam, from, screen, !pass && a.ball.owner === a.ctrl);
+}
+
+/** A corner has several receivers almost in line. Aimed passes choose the
+ * nearest angle like a direct tap. A centred thumb or no one in that cone
+ * leaves the usual aerial-target selection intact. */
+export function aimedCorner(a: Attack, dir: Pt | null): number | undefined {
+  if (a.setPiece?.kind !== 'corner' || !dir || Math.hypot(dir.x, dir.y) <= 0.2) return;
+  let id: number | undefined;
+  let best = PASS_ASSIST.lofted * Math.PI / 180;
+  for (const b of a.bodies) {
+    if (b.side !== 'A' || b.id === a.taker) continue;
+    const x = b.x - a.ball.x;
+    const y = b.y - a.ball.y;
+    if (Math.hypot(x, y) < 2) continue;
+    const angle = Math.atan2(Math.abs(dir.x * y - dir.y * x), dir.x * x + dir.y * y);
+    if (angle < best) {
+      best = angle;
+      id = b.id;
+    }
+  }
+  return id;
+}
+
+/** Landscape shares pcam's lens and scale between the framing and drawing passes. */
+const LAND = { pitch: 0.36, fov: 0.62, row: 0.66, horizon: 0.08 };
+const landScale = (H: number) => Math.max(9, H / 15);
+
+/** Follow the player on the ball or the pass in transit. Reserve space on
+ * each side for the two thumbs without dropping the goal on a wide attack. */
+function landscapeTarget(a: Attack, view: CamView): Pt & { zoom: number } {
+  const { W, H, mode, replay } = view;
+  const at = a.ball.owner !== null ? a.bodies[a.ball.owner] : a.ball;
   const sp = a.setPiece;
-  let y = at.y + 2.5;
-  if (sp?.kind === 'corner') return { x: GX + (a.ball.x - GX) * 0.42, y: PL - 17 };
-  else if (sp?.kind === 'penalty') y = PL - 13.5;
-  else if (sp) y = sp.spot.y + 2;
-  y = Math.max(44, Math.min(y, PL - 12.5));
-  return { x: PW / 2 + (Math.max(6, Math.min(PW - 6, at.x)) - PW / 2) * 0.6, y };
+  const preset = mode === 'wide' ? 0.84 : mode === 'close' ? 1.14 : 1;
+  if (sp?.kind === 'corner') return { x: GX + (a.ball.x - GX) * 0.42, y: PL - 17, zoom: replay ? 1.3 : 0.68 * preset };
+  const y = sp?.kind === 'penalty' ? PL - 13.5 : Math.max(32, Math.min(sp ? sp.spot.y + 2 : at.y + 2.5, PL - 12.5));
+  if (replay) return { x: GX + (at.x - GX) * 0.6, y, zoom: 1.3 };
+
+  // Solve for the nearest lens depth that fits the far top corner after
+  // allowing a small pan towards goal. Use that pan before pulling back.
+  const f = W / 2 / Math.tan(LAND.fov);
+  const limit = W * 0.415;
+  const pan = W * 0.075;
+  const cs = Math.cos(LAND.pitch);
+  const near = Math.max(0, y - at.y) * cs;
+  const far = (PL - y) * cs - GH * Math.sin(LAND.pitch);
+  const span = Math.abs(at.x - GX) + GHALF;
+  const need = (f * span + pan * near - limit * far) / (limit + pan);
+  const z = Math.max(f / (landScale(H) * preset), need);
+  const offset = Math.max(0, span - limit * (z + far) / f);
+  return { x: at.x - Math.sign(at.x - GX) * offset, y, zoom: f / z / landScale(H) };
 }
 
 /** What the camera is told each frame besides the attack. */
@@ -183,6 +264,8 @@ export interface CamState {
   /** landscape's eased aim */
   land: Pt | null;
   landZoom: number;
+  /** Keep the goal in frame when the ball first leaves the flag. */
+  flagX?: number;
   /** the man the anchor was on last frame, and where on the pitch he stood, with the scale it drew at
    * (Wave 1, soccer-3 review fix: a new man on the ball re-anchors on where he already is on screen,
    * so a pass pans instead of cutting) */
@@ -412,16 +495,23 @@ export const scaleOf = (view: CamView, zoom: number) => {
 export function camStep(st: CamState, a: Attack, view: CamView, dt: number, t: number): PCam {
   const { W, H } = view;
   if (W > H) {
-    // landscape: the earlier camera, eased
-    const want = landscapeTarget(a);
-    const zt = view.replay ? 1.3 : a.setPiece?.kind === 'corner' ? 0.68 : 1;
+    const want = landscapeTarget(a, view);
+    // A corner starts with the lens already between taker and target.
+    // Keep panning towards the box from the kick, never back to the flag.
+    if (a.setPiece?.kind === 'corner') st.flagX = want.x;
+    else if (st.key !== a || !a.ball.flight || a.ball.owner !== null) st.flagX = undefined;
+    if (st.flagX !== undefined) want.x = st.flagX < GX ? Math.max(want.x, st.flagX) : Math.min(want.x, st.flagX);
     const time = Math.max(0, Math.min(6, dt * 60));
-    const mode = view.mode === 'wide' ? 0.84 : view.mode === 'close' ? 1.14 : 1;
-    st.landZoom += (zt * (view.replay ? 1 : mode) - st.landZoom) * (1 - Math.pow(0.92, time));
-    if (!st.land || st.key !== a) st.land = want;
+    if (!st.land || st.key !== a) {
+      st.land = { x: want.x, y: want.y };
+      st.landZoom = want.zoom;
+    }
     st.key = a;
-    st.land = { x: st.land.x + (want.x - st.land.x) * (1 - Math.pow(0.93, time)), y: st.land.y + (want.y - st.land.y) * (1 - Math.pow(0.92, time)) };
-    return landscapeCam(W, H, st.land.x, st.land.y, st.landZoom);
+    const ease = 1 - Math.pow(0.92, time);
+    st.landZoom += (want.zoom - st.landZoom) * ease;
+    st.land.x += (want.x - st.land.x) * (1 - Math.pow(0.905, time));
+    st.land.y += (want.y - st.land.y) * ease;
+    return pcam(W, H, st.land.x, st.land.y, { ...LAND, s: landScale(H) * st.landZoom });
   }
   if (view.replay) {
     // an instant replay: in on the spot, 1.3x, the spot a little above the middle

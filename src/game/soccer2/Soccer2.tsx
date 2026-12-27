@@ -25,13 +25,13 @@ import { soccerFeedback, type PlayFeedback } from '../play-feedback';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { crowd, loadSamples, sfx, vibrate } from '../../lib/sound';
-import { bugTag, fieldGesture, LOFT_HOLD, nextBend, powerAim, type ControlPhase, type Slot, type SlotId, slotsFor, type Slots, targetsOf } from './controls';
+import { aimOffset, bugTag, fieldGesture, LOFT_HOLD, nextBend, powerAim, type ControlPhase, type Slot, type SlotId, slotsFor, type Slots, targetsOf } from './controls';
 import { PauseSheet } from './PauseSheet';
 import { PausableTimers } from './timers';
 import { haptic, heartbeat, PauseButton, ScoreBug, Stick, type StickOut, ToastLine, usePlaytime } from './v2';
 import { momentOf, SoccerFx } from './fx';
 import { reducedMotion } from '../../ui/motion';
-import { screenRunInput } from '../football2/controls';
+import { aimedCorner, type GroundAction } from './camera';
 import { freeCanvas } from '../pixel/body';
 import type { Progress, RivalLive } from '../progress';
 import { frameAt, Recorder, type Replay, REPLAY_SPEED, replayTime, REPLAYS_IN_AUTOPLAY } from '../replay';
@@ -65,10 +65,6 @@ function capturePointer(e: React.PointerEvent) {
   }
 }
 
-/** how far (CSS px) a drag on SHOOT goes for full aim across or up */
-const AIM_DRAG = 46;
-/** a drag shorter than this (of AIM_DRAG) is no aim: the assist */
-const AIM_DEAD = 0.28;
 /** The crowd builds as the ball nears goal (J-1, Claude 2026-11-10): its level, from QUIET at FAR m
  * or more to LOUD at NEAR m or less, set through crowd.level at most every CROWD_MS (in steps of
  * 0.02, so it rarely needs setting), and never while a swell is still settling. */
@@ -712,10 +708,14 @@ export function Soccer2({
     const k = keys.current;
     return { x: Number(k.has('arrowright') || k.has('d')) - Number(k.has('arrowleft') || k.has('a')), y: Number(k.has('arrowdown') || k.has('s')) - Number(k.has('arrowup') || k.has('w')) };
   };
-  /** the stick as a run on the pitch (portrait and landscape both look up the pitch) */
-  const steerNow = (): Pt => {
+  /** Touch already has the ring's dead zone. Undo the displayed perspective
+   * only once. Keyboard arrows retain their fixed upfield and square runs. */
+  const steerNow = (action: GroundAction = 'run'): Pt => {
     const s = stickScreen();
-    return screenRunInput(s.x, s.y, 'end');
+    const a = atkRef.current;
+    if (a && stickRef.current) return renderer.steering(a, s, action);
+    const len = Math.max(1, Math.hypot(s.x, s.y));
+    return { x: s.x / len, y: -s.y / len };
   };
   /** the stick (or the keys) as an aim in the goal: a set-piece taker aims with it, and the keyboard
    * (no drag) aims with the arrows while Space is held. null: centred (aim assist). */
@@ -724,7 +724,7 @@ export function Soccer2({
     return Math.hypot(s.x, s.y) > 0.2 ? snapAim({ x: Math.max(-1, Math.min(1, s.x)), y: Math.max(-1, Math.min(1, -s.y)) }) : null;
   };
   const passDir = (): Pt | null => {
-    const v = steerNow();
+    const v = steerNow('pass');
     if (Math.hypot(v.x, v.y) > 0.1) return v;
     const last = liftedStick.current;
     if (!last || (!passDown.current && !thruDown.current)) return null;
@@ -749,7 +749,7 @@ export function Soccer2({
     // both thumbs together can otherwise send the pass to the previous heading.
     const current = atkRef.current;
     if (current && stickRef.current && !o.active && (passDown.current || thruDown.current)) {
-      liftedStick.current = { dir: steerNow(), at: performance.now(), by: current.ctrl };
+      liftedStick.current = { dir: steerNow('pass'), at: performance.now(), by: current.ctrl };
     } else if (o.active) liftedStick.current = null;
     stickRef.current = o.active ? { x: o.x, y: o.y } : null;
     stickSprint.current = o.sprint;
@@ -794,14 +794,15 @@ export function Soccer2({
     if (!a || !live()) return;
     const held = (performance.now() - d.t) / 1000;
     // a person's pass is free: the stick's way, a gentle pull toward a teammate there
-    if (pass(a, held >= LOFT_HOLD ? 'lofted' : 'ground', dir, true)) sfx.click();
+    if (pass(a, held >= LOFT_HOLD ? 'lofted' : 'ground', dir, true, aimedCorner(a, dir))) sfx.click();
   };
   /** A set piece's CROSS (lofted, to the man the stick picks) or SHORT (along the grass): on touch-down. */
   const setPiecePass = (lofted: boolean) => {
     const a = atkRef.current;
     if (!a || !live()) return false;
     const corner = a.setPiece?.kind === 'corner';
-    if (!pass(a, lofted ? 'lofted' : 'ground', passDir(), !corner)) return false;
+    const dir = passDir();
+    if (!pass(a, lofted ? 'lofted' : 'ground', dir, !corner, aimedCorner(a, dir))) return false;
     sfx.click();
     return true;
   };
@@ -819,7 +820,7 @@ export function Soccer2({
     const a = atkRef.current;
     if (!a || !live()) return;
     const held = (performance.now() - d.t) / 1000;
-    if (pass(a, held >= LOFT_HOLD ? 'loftedThrough' : 'through', dir, true)) sfx.click();
+    if (pass(a, held >= LOFT_HOLD ? 'loftedThrough' : 'through', dir, true, aimedCorner(a, dir))) sfx.click();
   };
   /** D at a free kick: the bend, cycled straight → the left arrow → the right arrow (bendCurl). */
   const cycleBend = () => {
@@ -841,17 +842,23 @@ export function Soccer2({
     setShooting(true);
     return true;
   };
+  /** The same snapped goal coordinates drive the shot, reticle and thumb
+   * dot. Neither the goal's height nor an aim drag lies on the grass. */
+  const placeAim = (a: Attack, aim: Pt | null) => {
+    const previous = a.meter?.aim;
+    setAim(a, aim);
+    const dot = a.meter?.aim ?? null;
+    if (previous?.x !== dot?.x || previous?.y !== dot?.y) setAimDot(dot);
+  };
   /** the thumb slides on SHOOT: aim (left/right across the goal, up high, down low), snapped toward the corners */
   const shootDrag = (id: number, x: number, y: number) => {
     const d = shotDrag.current;
     const a = atkRef.current;
     if (shotPointer.current !== id || !d || !a) return;
-    const v = { x: (x - d.x0) / AIM_DRAG, y: -(y - d.y0) / AIM_DRAG };
-    const l = Math.hypot(v.x, v.y);
-    const aim = l < AIM_DEAD ? null : snapAim(l > 1 ? { x: v.x / l, y: v.y / l } : v);
-    d.aim = aim;
-    setAim(a, aim);
-    setAimDot(l < AIM_DEAD ? null : { x: Math.max(-1, Math.min(1, v.x)), y: Math.max(-1, Math.min(1, -v.y)) });
+    const v = aimOffset(x - d.x0, y - d.y0, !!d.aim);
+    if (v === undefined) return;
+    d.aim = v && snapAim(v);
+    placeAim(a, d.aim);
   };
   const shootUp = (id: number | 'key' | 'drive-key', timestamp = performance.now()) => {
     if (shotPointer.current !== id) return;
@@ -860,7 +867,9 @@ export function Soccer2({
     setAimDot(null);
     setShooting(false);
     const a = atkRef.current;
-    // the aim is already on the meter (the drag, the stick at a set piece, the keys); none: assist
+    // The last pointer sample can land between simulation frames. Keep
+    // the set-piece stick or keyboard aim when the drag is centred.
+    if (a?.meter && !a.meter.aim && (typeof id === 'string' || (a.setPiece && a.taker === a.ctrl))) setAim(a, stickAim());
     if (a && !a.end) releaseShoot(a, null, a.t - touchTime(a, touchClock.current, timestamp, performance.now(), true));
   };
   const shootCancel = () => {
@@ -948,7 +957,7 @@ export function Soccer2({
   const doFootwork = () => {
     const a = atkRef.current;
     if (!a || !live() || swipe.current || shotPointer.current !== null || passDown.current || thruDown.current) return false;
-    return playSkill(a, steerNow());
+    return playSkill(a, steerNow('skill'));
   };
   // keyboard: arrows/WASD run, Space shoot, J pass, K through ball, Shift sprint, Esc pause
   useEffect(() => {
@@ -1030,7 +1039,7 @@ export function Soccer2({
     }
     const aim = powerAim(dx, dy);
     if (shotDrag.current) shotDrag.current.aim = aim;
-    setAim(a, aim);
+    placeAim(a, aim);
   };
   const fieldCancel = (e: React.PointerEvent) => {
     if (swipe.current?.id !== e.pointerId) return;
@@ -1040,11 +1049,13 @@ export function Soccer2({
   const fieldUp = (e: React.PointerEvent) => {
     const s = swipe.current;
     if (!s || s.id !== e.pointerId) return;
-    swipe.current = null;
     if (s.drive) {
+      fieldMove(e);
+      swipe.current = null;
       shootUp(e.pointerId, e.timeStamp);
       return;
     }
+    swipe.current = null;
     const a = atkRef.current;
     if (!a || !live() || s.piece !== a.setPiece || passDown.current || thruDown.current || shotPointer.current !== null) return;
     const dx = e.clientX - s.x0;
@@ -1070,7 +1081,7 @@ export function Soccer2({
       return;
     }
     if (s.owner !== a.ball.owner) return;
-    if (action === 'run' && s.player !== null) requestRun(s.player, dx / -dy);
+    if (action === 'run' && s.player !== null) requestRun(s.player, renderer.runSlope(a, s.player, { x: dx, y: dy }));
     else if (action === 'cut') cut(dx < 0 ? -1 : 1);
   };
 
@@ -1141,7 +1152,7 @@ export function Soccer2({
           const auto = setPieceAuto(a);
           const ai = autoplayHook || (u === 'so-kick' && !usKicking.current) || auto;
           // no drag on SHOOT: a set-piece taker aims with the stick, the keyboard with the arrows
-          if (!ai && a.meter && shotPointer.current !== null && !shotDrag.current?.aim && (typeof shotPointer.current === 'string' || (a.setPiece && a.taker === a.ctrl))) setAim(a, stickAim());
+          if (!ai && a.meter && shotPointer.current !== null && !shotDrag.current?.aim && (typeof shotPointer.current === 'string' || (a.setPiece && a.taker === a.ctrl))) placeAim(a, stickAim());
           step(a, DT, ai ? decide(a, pilotRef.current) : steerNow());
           handleEvents(a);
           if (a.end) {
@@ -1171,7 +1182,7 @@ export function Soccer2({
         setCountdown(null);
       }
       if (a && u === 'live' && !pausedRef.current && !a.end && !autoplayHook) {
-        const next = footSkill(a, steerNow());
+        const next = footSkill(a, steerNow('skill'));
         if (next !== skillRef.current) {
           skillRef.current = next;
           setSkill(next);
@@ -1215,7 +1226,7 @@ export function Soccer2({
           const heldFor = (d: { t: number } | null) => (d ? (performance.now() - d.t) / 1000 : 0);
           const kind = thruDown.current ? 'through' : heldFor(passDown.current) >= LOFT_HOLD ? 'lofted' : 'ground';
           const plan = show && (dir || thruDown.current || passDown.current) && !corner ? passPlan(a, kind, dir) : null;
-          const target = show && corner ? (passTarget(a, dir, 'lofted')?.id ?? null) : (plan?.to?.id ?? null);
+          const target = show && corner ? (aimedCorner(a, dir) ?? passTarget(a, dir, 'lofted')?.id ?? null) : (plan?.to?.id ?? null);
           // the man in control is the rival's in a shootout's their-kick: a violet ring and tag, never our gold (V-3)
           const ours = !(u.startsWith('so') && !usKicking.current);
           // the toast line and the controls, as last measured: no tag prints under them (V-3)
@@ -1334,8 +1345,11 @@ export function Soccer2({
   const slotUp = (id: SlotId, sl: Slot, e: React.PointerEvent<HTMLButtonElement>) => {
     slotPointerAt.current = performance.now();
     press(id, false);
-    if (sl.act === 'shoot') shootUp(e.pointerId, e.timeStamp);
-    else if (sl.act === 'pass') doPassUp(e.pointerId);
+    if (sl.act === 'shoot') {
+      // The last sample can arrive on pointerup between movement events.
+      shootDrag(e.pointerId, e.clientX, e.clientY);
+      shootUp(e.pointerId, e.timeStamp);
+    } else if (sl.act === 'pass') doPassUp(e.pointerId);
     else if (sl.act === 'thru') doThruUp(e.pointerId);
   };
   /**
@@ -1493,7 +1507,7 @@ export function Soccer2({
                     <i className="d" />
                     <i className="l" />
                     <i className="r" />
-                    <b style={aimDot ? { transform: 'translate(' + Math.round(aimDot.x * 26) + 'px,' + Math.round(aimDot.y * 26) + 'px)' } : undefined} className={aimDot ? 'on' : ''} />
+                    <b style={aimDot ? { transform: 'translate(' + Math.round(aimDot.x * 26) + 'px,' + Math.round(-aimDot.y * 26) + 'px)' } : undefined} className={aimDot ? 'on' : ''} />
                   </span>
                 )}
               </button>

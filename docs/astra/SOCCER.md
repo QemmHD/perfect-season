@@ -74,6 +74,29 @@ During a Cloud outage I loaded the TypeScript sources into a standalone V8 runti
 
 These are controlled exercises. Real match conversion rates will vary. Recheck the controls at 320 px, on WebKit and on device before release.
 
+## Steering and landscape framing
+
+Codex (OpenAI), 27 December 2026. Point the left thumb along the visible pitch toward the runner's feet. At a corner, aim and tap SHORT or CROSS. Leaving the stick centered keeps the aerial assist. A direct tap still chooses a particular player in a crowd.
+
+- [Camera](../../src/game/soccer2/camera.ts) converts a screen direction to a ground direction at the player, ball or receiver. It preserves pressure after the floating stick's single dead zone. Near either touchline, a steady upward carry fades out the camera's outward bias so the camera cannot walk a winger off the field. Landscape follows the carrier between the controls and pulls back on the wing to include the far post. A cross continues toward the box from the flag.
+- [Touch input](../../src/game/soccer2/Soccer2.tsx) uses the same pass direction for the guide, two-thumb release and kick. The receiver sets the origin for a queued first-time pass. A called runner sets the origin for a diagonal swipe. A sideways skill remains CUT. A forward PUSH follows the pitch. The keyboard retains its field axes.
+- [Renderer](../../src/game/soccer2/render.ts) and [control helpers](../../src/game/soccer2/controls.ts) use the painted model's head and feet, the last camera and the screen shake offset for direct taps. The SHOOT dot reflects the same snapped goal position as the reticle. The last pointer sample counts on the button and on a power swipe. A stationary shooting thumb leaves set-piece stick aim intact.
+- Match simulation, automated opponents, save data, rosters, rewards and online messages are unchanged. The FC Mobile [Rivals gameplay update](https://www.ea.com/games/ea-sports-fc/fc-mobile/news/rivals-update-gameplay) informed the emphasis on pass direction and receiver movement. The [mobile gameplay deep dive](https://www.ea.com/games/ea-sports-fc/fc-mobile/news/fc-mobile-gameplay-deep-dive) informed the distinction between subtle steering and sprint touches. The projection and control formulas here are original.
+
+### Measured checks
+
+A standalone V8 harness transpiled the TypeScript sources and ran the test bodies with a small matcher shim. [Ten new aim cases](../../src/game/soccer2/astra-aim.test.ts), 14 camera, 14 controls and 44 flow cases passed. The isolated strict TypeScript check covered the camera, control helpers, simulation and test sources with minimal external declarations. The full React component and renderer were transpiled. Extracted input handlers ran with synthetic events and stubbed view state. Vitest, a browser and physical iPhone checks remain to run for this revision.
+
+| Exercise | Observation |
+| --- | --- |
+| 24 joystick angles on build, counter and wide starts, both sides, three lens modes | The old direction on the same camera had a median error of 6.37° portrait and 16.39° landscape. The corrected ground line projected within 0.001° in all 2,592 samples. This measures direction before acceleration and collisions. |
+| Aim from the ball to visible teammate feet in those starts and free kicks | The intended receiver was selected on 410 of 410 portrait and 514 of 514 landscape attempts. With the old direction on the same images the counts were 386 and 292. Aimed corners selected 164 of 164. These measure selection before kick error or interception. |
+| Wide kickoffs in landscape at 568×320, 667×375, 852×393 and 932×430 | Carrier feet within 12 px of a resting control fell from 20 of 24 starts to zero. The same check cleared 43,884 sampled possession frames across 24 seeded attacks per preset and size. A floating stick can still move over play. |
+| Held upward sprint, 175 frames across seven starting lanes and both sides | All 252 isolated attempts stayed in bounds, including starts 1 m from either touchline. |
+| Terminal pointer coordinates and two-finger releases | 72 button shots, 16 power shots and 64 set-piece stick checks honored the intended aim. All 288 sampled PASS and THRU releases retained their target with or without an 80 ms lead on stick lift. |
+
+The movement and selection samples used 80-grade synthetic sides, the seed `cam`, 320×568 and 393×852 portrait, and the four landscape sizes above. For crowded lanes, a direct tap avoids ambiguity between overlapping directions. Test a real phone with the floating stick and corners on both sides before release.
+
 ## Cards, saves and online matches
 
 The match consumes the grades on each card. [Ultimate Team rating](../../src/ut/rate.ts) calls [scoutPitch](../../src/ut/scouting.ts). [arcade.ts](../../src/game/soccer2/arcade.ts) converts the card into a player through [ratings.ts](../../src/game/soccer2/ratings.ts). Draft uses its own player and squad adapter. The six outfield attributes are PAC, SHO, PAS, DRI, DEF and PHY. Goalkeepers use DIV, HAN, KIC, REF, SPD and POS. A player's height has a modest effect on turns and a direct effect on reach. A pace upgrade helps open a gap, while DRI affects tight turns, tackles and trapping a pass. Neither guarantees a finish.

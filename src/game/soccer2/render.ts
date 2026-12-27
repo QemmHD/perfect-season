@@ -31,9 +31,9 @@ import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import { animOf, heightM, lookFor, type Memo } from '../pixel/select-soccer';
 import { reducedMotion } from '../../ui/motion';
 import { cameraMode } from '../hud/camera-mode';
-import { artOf, ballR, type Box, camStep, type CamState, heightK, newCamState, SPRITE_TILT, spriteScale, WALL_Y } from './camera';
+import { artOf, ballR, type Box, camStep, type CamState, controlDirection, type GroundAction, heightK, newCamState, pitchDirection, SPRITE_TILT, spriteScale, WALL_Y } from './camera';
 import { aimPoint, coneMult, GH, GHALF, GX, METER, PL, PW, ctrlOf, timingMiss, timingWord, type PassPlan } from './engine';
-import { nearestWithin, TAP_PLAYER_PX } from './controls';
+import { nearestWithin, type PlayerHit, playerHit, TAP_PLAYER_PX } from './controls';
 import { shotCone, topSpeed } from './ratings';
 import type { Attack, Body, Pt } from './types';
 
@@ -102,6 +102,8 @@ export class SoccerRenderer {
   H = 0;
   zoom = 1;
   private cam: PCam | null = null;
+  /** The last painted players and shake in canvas pixels, for direct passes. */
+  private touch = { x: 0, y: 0, players: [] as PlayerHit[] };
   private tex: FieldTex | null = null;
   private floor: { canvas: HTMLCanvasElement; img: ImageData; px: Uint32Array } | null = null;
   private sprites = new SpriteCache<ArtSprite>(700);
@@ -151,6 +153,8 @@ export class SoccerRenderer {
   ) {}
 
   dispose() {
+    this.cam = null;
+    this.touch.players.length = 0;
     this.models.dispose();
     this.sprites.dispose();
     for (const s of this.last.values()) freeCanvas(s.canvas);
@@ -178,7 +182,9 @@ export class SoccerRenderer {
     const land = W > H;
     this.artK = land ? 1 : artOf(W);
     this.hk = land ? 1 : heightK(W);
+    this.cam = null;
     this.camSt = newCamState();
+    this.touch.players.length = 0;
   }
 
   /** The action-safe box this frame: the host's, or (before it has one) the screen under a bug's height. */
@@ -877,6 +883,9 @@ export class SoccerRenderer {
     const jy = o.jolt?.y ?? 0;
     ctx.save();
     ctx.translate(jx, jy);
+    this.touch.x = jx;
+    this.touch.y = jy;
+    this.touch.players.length = 0;
     this.drawGround(ctx);
     this.net(ctx, a);
     const ballBehind = a.ball.y > PL + 0.05;
@@ -938,6 +947,7 @@ export class SoccerRenderer {
           const y = spr.region ? f.y - spr.ay : Math.round(f.y - spr.ay);
           blitSprite(ctx, spr, x, y);
           heads[b.id] = { x: Math.round(f.x), y: y + spr.top };
+          if (b.side === 'A') this.touch.players.push({ id: b.id, x: f.x, y: f.y, top: y + spr.top });
           if (b === c) this.stats.ctrlPx = spr.ay - spr.top;
           drew++;
         },
@@ -1015,20 +1025,23 @@ export class SoccerRenderer {
     if (drew > 0) this.firstFrame = true;
   }
 
+  /** Read the same lens that put this attack on screen. */
+  steering(a: Attack, screen: Pt, action: GroundAction): Pt {
+    return controlDirection(this.camSt.key === a ? this.cam : null, a, screen, action);
+  }
+
+  runSlope(a: Attack, id: number, screen: Pt): number {
+    const d = pitchDirection(this.camSt.key === a ? this.cam : null, a.bodies[id], screen);
+    return d.x / Math.max(0.001, d.y);
+  }
+
   /** The teammate under a screen point (for tap-to-pass): an edge arrow (22 px, a 44 px target), else
    * the nearest man's body within `r` pixels. */
   bodyAt(a: Attack, sx: number, sy: number, r = TAP_PLAYER_PX): number | null {
-    if (!this.cam) return null;
-    const arrow = nearestWithin(this.arrows, sx, sy, 22);
-    if (arrow) return arrow.id;
-    const pts = a.bodies
-      .filter((b) => b.side === 'A')
-      .map((b) => {
-        const f = this.lens(b.x, b.y);
-        // the middle of his sprite: half his height up from his feet
-        return { id: b.id, x: f.x, y: f.y - (b.p.ht / 100) * f.s * this.artK * 0.43 };
-      });
-    return nearestWithin(pts, sx, sy, r)?.id ?? null;
+    if (!this.cam || this.camSt.key !== a) return null;
+    const x = sx - this.touch.x;
+    const y = sy - this.touch.y;
+    return nearestWithin(this.arrows, x, y, 22)?.id ?? playerHit(this.touch.players, x, y, r);
   }
 }
 
