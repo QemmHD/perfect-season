@@ -704,6 +704,12 @@
 
 /* One 44px navigation row keeps all four actions available on short phones. */
 .admin .adm-chrome { padding:4px 0; }
+/* Cover the sheet's inset when the sticky owner header pins during scroll. */
+.admin .adm-chrome::before {
+  content:""; position:absolute; inset:-24px 0 0; z-index:-1;
+  background:var(--panel); pointer-events:none;
+}
+.sheet.bottom:has(.admin) .grip { z-index:5; }
 .admin .adm-chrome .admin-nav {
   margin:10px 0 4px;
   grid-template-columns:.68fr 1fr 1fr 1fr;
@@ -747,3 +753,45 @@
 .stage.fit-compact .admin .adm-hero h3 { font-size:34px; }
 .stage.fit-compact .admin .adm-fan .ut-pack { font-size:5.4px; }
 .adm-sample-stage .ut-cinema:focus { outline:none; }
+
+/* Codex (OpenAI). Sport-specific fixed offers and their direct gift flow. */
+.adm-match-offers { display:grid; gap:8px; padding:14px 0; text-align:left; }
+.adm-match-offers > .eyebrow, .adm-direct-choice .eyebrow { color:var(--teal); }
+.adm-match-offers small { color:var(--sub); font-size:12px; line-height:1.4; }
+.adm-match-offer {
+  --ink:#73f5d3; --shade:#0c3435;
+  display:grid; grid-template-columns:auto repeat(2,minmax(0,1fr)); gap:8px;
+  align-items:center; padding:11px; border-radius:13px;
+  border:1px solid var(--line-2); background:linear-gradient(125deg,var(--shade),var(--bg-2) 90%);
+}
+.adm-match-offer.s-primetime { --ink:#ffd499; --shade:#431932; }
+.adm-match-offer > div { display:grid; gap:2px; grid-column:2 / -1; }
+.adm-match-offer > div > b { color:var(--ink); font-size:15px; }
+.admin .adm-match-offer .ut-pack { width:48px; height:68px; font-size:4px; transform:rotate(-5deg); margin-inline:4px 8px; }
+.admin .adm-match-offer > .btn { min-height:44px; height:auto; padding:8px 3px; font-size:11px; }
+.admin .adm-match-offer > .btn:first-of-type { grid-column:2; }
+.admin .adm-match-offer > .btn:last-of-type { background:var(--ink); color:#0e1d26; }
+.adm-direct, .adm-direct-choice { margin:14px 0; }
+.adm-direct-choice { display:grid; gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.adm-direct-choice > :is(span,p) { grid-column:1 / -1; }
+.admin .adm-direct-choice .btn { min-height:44px; padding-inline:6px; }
+.admin .adm-direct .admin-pack .chip { width:44px; height:44px; }
+.admin .adm-direct .ut-pack { width:36px; height:51px; font-size:3px; margin-right:3px; }
+.admin .adm-direct .admin-pack > b { overflow-wrap:anywhere; font-size:12px; }
+.admin .adm-direct .admin-pack { gap:4px; padding:8px 6px; }
+.admin .adm-direct-heading .adm-page-title { margin:0; font-size:24px; }
+.admin .adm-direct-heading { padding:0; }
+.admin .adm-direct-flow .adm-context button { font-size:11px; padding:6px 3px; }
+.admin .adm-direct-flow .adm-note { margin-top:6px; }
+/* The reference stage scales to 82% on a 320px screen. */
+@media (max-width:365px) {
+  .admin .adm-match-offer > .btn,
+  .admin .adm-direct-flow .admin-pack .chip,
+  .admin .adm-direct-flow > div > .btn { min-height:54px; font-size:13px; }
+  .admin .adm-direct-flow .admin-pack .chip { width:54px; }
+  .admin .adm-match-offers small, .admin .adm-direct-flow .adm-note { font-size:14px; }
+  .admin .adm-direct-flow .adm-steps { margin-bottom:2px; }
+  .admin .adm-direct-flow .adm-page-title { font-size:22px; }
+  .admin .adm-direct-flow .adm-step-title { margin:10px 0; }
+  .admin .adm-direct-flow .adm-gift-review { margin-bottom:9px; padding:12px; gap:7px; }
+}

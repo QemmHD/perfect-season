@@ -9,6 +9,7 @@ import { per, promosOn } from './calendar';
 import { claimed, contentOf, picksFull, withClaim, withContent, type PickState } from './content-state';
 import { promoCards } from './live-cards';
 import { drawGold, ownedCardIds, packRand, SCOUT_STANDOUT } from './packs';
+import { MATCH_PACKS, type MatchPack } from './match-packs';
 import { positionMix } from './squad';
 import type { Pool } from './pool';
 import { fcToDisplay } from './fc-scale';
@@ -20,9 +21,9 @@ import type { OwnedCard, RatedCard, UtSport } from './types';
 
 // ---------- purchase limits ----------
 
-export type LimitedKind = 'elite' | 'jumbo' | 'scout' | 'standout' | 'lightning' | 'swap';
+export type LimitedKind = 'elite' | 'jumbo' | 'scout' | 'standout' | 'lightning' | 'swap' | MatchPack;
 /** Claude (packs-2): the Store packs bought under a limit (Scout's Choice and the Swap Desk are picks). */
-export const LIMITED_PACKS = ['elite', 'jumbo', 'standout', 'lightning'] as const satisfies readonly LimitedKind[];
+export const LIMITED_PACKS = ['elite', 'jumbo', 'standout', 'lightning', ...MATCH_PACKS] as const satisfies readonly LimitedKind[];
 export type LimitedPack = (typeof LIMITED_PACKS)[number];
 export const isLimitedPack = (kind: string): kind is LimitedPack => (LIMITED_PACKS as readonly string[]).includes(kind);
 export const LIMITS: Record<LimitedKind, { per: 'day' | 'week' | 'window'; n: number }> = {
@@ -32,6 +33,8 @@ export const LIMITS: Record<LimitedKind, { per: 'day' | 'week' | 'window'; n: nu
   standout: { per: 'week', n: 1 },
   lightning: { per: 'window', n: 1 },
   swap: { per: 'day', n: 3 },
+  lockdown: { per: 'day', n: 1 },
+  primetime: { per: 'week', n: 1 },
 };
 
 /** Weekend Lightning windows, Eastern time: Saturday and Sunday, 12–2 pm and 8–10 pm. */

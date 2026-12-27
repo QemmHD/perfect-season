@@ -48,10 +48,11 @@ import { weekOf } from './sbc';
 import { drawStandout, standoutProgram } from './standouts';
 import { HOLO_CHANCE, HOLO_TIERS, holoId, parseVariant } from './variants';
 import { livePackName, openLivePack } from './live-packs';
+import { DEFENSE_FLOOR, LOCKDOWN, isMatchPack, matchPackDefs, type DefensiveRole, type MatchPack } from './match-packs';
 
 /** Claude 2026-11-01: daily (Daily Drop), scout (Scout's Choice, pick 1 of 3), elite (Elite Gold),
  * jumbo (Jumbo Premium), standout (Standout Guarantee) and lightning (its weekend discount copy). */
-export type PackKind = 'bronze' | 'silver' | 'gold' | 'premium' | 'position' | 'spotlight' | 'starter' | 'daily' | 'scout' | 'elite' | 'jumbo' | 'standout' | 'lightning' | 'roster' | 'captains' | 'dynasty';
+export type PackKind = 'bronze' | 'silver' | 'gold' | 'premium' | 'position' | 'spotlight' | 'starter' | 'daily' | 'scout' | 'elite' | 'jumbo' | 'standout' | 'lightning' | 'roster' | 'captains' | 'dynasty' | MatchPack;
 /**
  * Claude (packs-2): a gold slot with an overall floor, drawn on the one gold curve (GOLD_CURVE): `g78` is
  * "a gold 78+". The floors are basketball's display scale, mapped to each sport's (fc-scale.ts).
@@ -268,6 +269,7 @@ export function packDefs(sport: UtSport): Record<Exclude<PackKind, 'starter'>, P
       blurb: 'The Standout Guarantee, 25% off, in short weekend windows',
       slots: standoutSlots,
     },
+    ...matchPackDefs(sport),
   } as Record<Exclude<PackKind, 'starter'>, PackDef>;
   for (const kind of STUDIO_PACKS) {
     const p = catalogOf(sport)[kind];
@@ -602,6 +604,23 @@ export type ProgramDraw = (rand: Rand, owned?: ReadonlySet<string>) => RatedCard
 export interface FillOpts extends OpenOpts {
   /** the pack's golds prefer cards the player doesn't own (PackDef.prefer) */
   prefer?: boolean;
+  /** Fixed match packs guarantee each role, its floor and distinct athletes. */
+  match?: MatchPack;
+}
+
+// A position mix can step outside the requested positions when it is thin.
+// Lockdown instead draws from the exact role and skill intersection, cached
+// only for this edition of the pool. Never substitute another position.
+const defenders = new WeakMap<Pool, Map<DefensiveRole, RatedCard[]>>();
+function roleGolds(pool: Pool, role: DefensiveRole): RatedCard[] {
+  let byRole = defenders.get(pool);
+  if (!byRole) defenders.set(pool, (byRole = new Map()));
+  let cards = byRole.get(role);
+  if (!cards) {
+    cards = goldsOf(pool, role.positions).filter((c) => c.attrs[role.skill] >= DEFENSE_FLOOR);
+    byRole.set(role, cards);
+  }
+  return cards;
 }
 
 export function fill(pool: Pool, slots: Odds[], rand: Rand, mix?: [string, number][], week = currentWeek(), program?: ProgramDraw, opts: FillOpts = {}): RatedCard[] {
@@ -617,11 +636,21 @@ export function fill(pool: Pool, slots: Odds[], rand: Rand, mix?: [string, numbe
   for (const o of slots) {
     const rolled = drawTier(o, rand);
     const tier = slotKind(rolled);
+    const role = opts.match === 'lockdown' ? LOCKDOWN[pool.sport][out.length] : undefined;
+    const floor = opts.match && isFloorKind(tier) ? fcToDisplay(FLOORS[tier], pool.sport) : null;
     let c: RatedCard | null = null;
     for (let k = 0; k < 6; k++) {
-      c = draw(tier);
-      if (c && !ids.has(c.line.id) && !(tier === 'standout' && ids.has('pid:' + c.line.pid))) break;
+      if (opts.match && floor !== null && (role || k === 5)) {
+        // A nearly complete club might always prefer the same unowned player.
+        // On the final try remove every previous player from the eligible pool.
+        const list = role ? roleGolds(pool, role) : goldsOf(pool);
+        const eligible = k === 5 ? list.filter((rc) => !ids.has('pid:' + rc.line.pid)) : list;
+        c = curvePick(eligible, GOLD_CURVE, floor, rand, { owned });
+      } else c = draw(tier);
+      if (c && !ids.has(c.line.id) && !((opts.match || tier === 'standout') && ids.has('pid:' + c.line.pid))) break;
     }
+    if (opts.match && (!c || (floor === null ? c.tier !== tier : c.tier !== 'gold' || c.ovr < floor) || ids.has('pid:' + c.line.pid)))
+      throw Error('This pack needs a complete player pool. Update and try again.');
     if (!c) continue;
     ids.add(c.line.id);
     ids.add('pid:' + c.line.pid);
@@ -764,7 +793,7 @@ export function openPack(pool: Pool, kind: string, seed?: string, week = current
   // synced in a cloud save) never opens empty: it throws, so the pending pack stays until an update
   // can open it. Before, it opened as no cards and the pending entry was spent.
   if (!def) throw new Error(UNKNOWN_PACK);
-  return fill(pool, def.slots, rand, undefined, week, undefined, { ...opts, prefer: def.prefer });
+  return fill(pool, def.slots, rand, undefined, week, undefined, { ...opts, prefer: def.prefer, match: isMatchPack(kind) ? kind : undefined });
 }
 
 /**

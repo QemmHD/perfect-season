@@ -139,6 +139,7 @@ import {
   dailyPackId,
   dailyStatus,
   keepPick,
+  LIMITS,
   pickFor,
   recordBuy,
   type LimitedKind,
@@ -637,7 +638,7 @@ export default function UltimateTeam(props: {
         kind === 'lightning'
           ? 'The Lightning window is closed. It opens on weekend afternoons and evenings.'
           : 'You’ve reached this pack’s limit. It resets ' +
-              (kind === 'standout' || kind === 'scout'
+              (LIMITS[kind].per === 'week'
                 ? 'next week.'
                 : 'tomorrow.'),
       );

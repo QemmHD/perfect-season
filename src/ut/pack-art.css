@@ -87,3 +87,35 @@
 .ut-pack.foil-pack:is(.p-starter,.p-reward,.p-scout) .ut-pack-body::before {
   background:linear-gradient(0deg,#00363c,#00736bbc 30%,#00cba92a 67%,#0226267a);
 }
+
+/* Codex (OpenAI). Printed Game Changers use existing sport artwork under
+   a two-ink crest, so neither opening nor preview needs another image. */
+.ut-pack.foil-pack.p-lockdown { --pk1:#b2ffe5; --pk2:#006369; --foil:#82ffdc; }
+.ut-pack.foil-pack.p-primetime { --pk1:#ffe3a3; --pk2:#aa2855; --foil:#ffdc8f; }
+.ut-pack.foil-pack:is(.p-lockdown,.p-primetime) img { opacity:.65; }
+.ut-pack.foil-pack.p-lockdown .ut-pack-body::before {
+  background:
+    linear-gradient(41deg, #005357 10%, #10ffbf99 20%, transparent 20.5% 79%, #72ffa533 79.5%),
+    linear-gradient(-41deg, #003838 19%, #48ffe290 19.5% 21%, transparent 21.5% 80%, #66ffde33 80.5%),
+    linear-gradient(0deg, #002c34, #03706285 40%,#00252d35 90%);
+}
+.ut-pack.foil-pack.p-primetime .ut-pack-body::before {
+  background:
+    repeating-conic-gradient(from 14deg at 50% 42%,#ffa56c38 0deg 8deg, transparent 9deg 24deg),
+    linear-gradient(20deg, #540d37, #d0305291 48%, #25024079 80%);
+}
+.ut-pack.foil-pack .ut-pack-crest {
+  position:absolute; left:19%; top:17%; width:62%; height:auto; color:var(--foil-tone);
+  filter:drop-shadow(0 .28em .22em #02101ac2);
+}
+.ut-pack.foil-pack:is(.p-lockdown,.p-primetime) .ut-pack-body b {
+  bottom:20%; left:0; right:0; font-size:3.25em; line-height:1; text-align:center;
+}
+.ut-pack.foil-pack:is(.p-lockdown,.p-primetime) .ut-pack-label { font-size:1.27em; white-space:nowrap; }
+.ut-shopitem.s-lockdown {
+  background:linear-gradient(120deg,#073538,var(--panel) 62%); border-color:#3de4c550;
+}
+.ut-shopitem.s-primetime {
+  background:linear-gradient(120deg,#481d37,var(--panel) 62%); border-color:#fda55e66;
+}
+.ut-odds-row > span .ut-role { flex-basis:100%; font-size:12px; font-weight:700; }
