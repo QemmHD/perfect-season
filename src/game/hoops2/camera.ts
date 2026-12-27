@@ -113,8 +113,16 @@ export function makeCam(W: number, H: number, box: SafeBox, yaw: number, zoom: n
   // the lens, the zoom and the axis come from the safe box, so every phone (either way up) frames
   // the same floor inside it with the same perspective
   const boxH = Math.max(120, box.safeBottom - box.safeTop);
-  const f = boxH / 2 / Math.tan(CAM.fov);
-  const s0 = (boxH / CAM.span) * zoom;
+  // Codex (OpenAI) · On short portrait courts, foreshortening puts the
+  // handler high in the frame. Narrow the field of view and bring the
+  // floor a little closer together so the near basket holds its size.
+  // Blend continuously as Safari's available play area changes.
+  const short = box.land ? 0 : Math.min(1, Math.max(0, (424 - boxH) / 120));
+  const f = boxH / 2 / Math.tan(CAM.fov - 0.12 * short);
+  // Preserve space for the off-ball hand and return pass on short
+  // landscape screens before the handler reaches the control band.
+  const side = box.land ? Math.min(1, Math.max(0, (250 - boxH) / 54)) : 0;
+  const s0 = (boxH / CAM.span) * zoom * (1 + 0.062 * short - 0.10 * side);
   const D = f / s0;
   const fwd = { cx: Math.cos(yaw), cz: Math.sin(yaw) };
   const across = { cx: -Math.sin(yaw), cz: Math.cos(yaw) };
@@ -248,7 +256,10 @@ export function camTarget(st: CamState, fr: Frame): Target {
   // looking up the floor the rim sits near the top; from behind your own basket (v2b's defense) it
   // sits near the bottom, the play coming at you
   const behind = Math.cos(fr.yaw) < 0;
-  const rimRow = behind ? box.safeBottom - (box.safeBottom - box.safeTop) * CAM.rimRow : Math.max(box.safeTop + (box.safeBottom - box.safeTop) * CAM.rimRow, (box.hudBottom ?? box.safeTop) + CAM.rimPad);
+  const height = box.safeBottom - box.safeTop;
+  const pin = box.safeTop + height * CAM.rimRow;
+  const row = box.land ? pin : Math.max(pin, Math.min(H * 0.211, pin + 8));
+  const rimRow = behind ? box.safeBottom - height * CAM.rimRow : Math.max(row, (box.hudBottom ?? box.safeTop) + CAM.rimPad);
   const rimF = dot(fr.rim, c.fwd);
   const bRim = rimF - rowOffset(c, rimRow, fr.rim.h);
   // (the rim never rises closer than rimPad to the box's top: the bug, the Heat bar and the toast
