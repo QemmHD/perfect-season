@@ -36,7 +36,7 @@ function pump(lookup:Lookup) {
       const spot=p.role ?? p.pos[0];
       const season=pick({nba:Math.round((p.from+p.to)/2),nfl:Math.round((p.from+p.to)/2),soccer:p.to});
       const look=cardLook({
-        sport:SPORT, pid:p.pid, name:p.name, abbr:p.abbr, pos:[spot], season, c1:p.c1,c2:p.c2,
+        sport:SPORT, pid:p.pid, fr:p.cellId.split('-')[0], name:p.name, abbr:p.abbr, pos:[spot], season, c1:p.c1,c2:p.c2,
         num:data?.num??null,ht:data?.ht??null,wt:data?.wt??null,
       }, SPORT==='soccer' ? undefined : [p.from,p.to]);
       const src=drawPortrait(look,spot,false,hashString(p.pid)>>>0,{...p.s,a3:data?.a3??null,fta:data?.fta??null});

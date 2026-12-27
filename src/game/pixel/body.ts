@@ -24,6 +24,7 @@ export interface Look {
   ht: number;
   wt: number;
   num: number | null;
+  doubleZero?: boolean;
   /** hair style (basketball): 0 short, 1 buzz, 2 high top, 3 bald, 4 headband, 5 locs */
   hair: number;
   beard?: boolean;
@@ -88,8 +89,8 @@ const D47: Record<string, string> = {
 // Integer-aligned stencil on the jersey. Rounding each column independently used to
 // merge the two digits as the shoulders turned. A stencil also avoids strings and sets
 // in the live render loop. Thin piping follows the numbers only on the larger views.
-function shirtDigits(b: Buf, n: number, cx: number, cy: number, width: number, px: number) {
-  if (!Number.isInteger(n) || n < 0 || n > 99) return;
+function shirtDigits(b: Buf, n: number | '00', cx: number, cy: number, width: number, px: number) {
+  if (n !== '00' && (!Number.isInteger(n) || n < 0 || n > 99)) return;
   const txt = String(n);
   const bold = px >= 80 && width >= 21;
   const regular = !bold && px >= 45 && width >= 11;
@@ -119,7 +120,7 @@ function shirtDigits(b: Buf, n: number, cx: number, cy: number, width: number, p
 }
 
 /** Paint the number onto the torso's pixels, squeezed by how square-on the chest is to us. */
-function number(b: Buf, n: number, cx: number, cy: number, width: number, squeeze: number) {
+function number(b: Buf, n: number | '00', cx: number, cy: number, width: number, squeeze: number) {
   const s = String(n);
   const big = width >= 13 && s.length <= 2;
   const font = big ? D47 : D35;
@@ -470,9 +471,9 @@ export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: numb
       const detailed = look.portrait && squeeze > .8 && px >= 108;
       const text = detailed ? front > 0 ? look.club : look.name : undefined;
       const mark = text ? lettering(b, text, front<0, cx, cy-px*.055, wide) : false;
-      shirtDigits(b, look.num, cx, cy+(mark?px*.028:0), wide, px);
+      shirtDigits(b, look.doubleZero ? '00' : look.num, cx, cy+(mark?px*.028:0), wide, px);
     }
-    else number(b, look.num, cx, cy, shHalf * 2 * squeeze - 2, squeeze);
+    else number(b, look.doubleZero ? '00' : look.num, cx, cy, shHalf * 2 * squeeze - 2, squeeze);
   }
 
   // ---- head: the 5-head hero's (proportions.ts), set on the neck at its drawn size ----

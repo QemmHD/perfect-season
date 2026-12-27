@@ -1,6 +1,7 @@
 // Codex (OpenAI) · Astra. Read-only kit and matchup views. Draw a full figure at
 // the chosen angle from the shared 3-D joint model, then release the scratch surface.
 import React, { useMemo, useRef, useState } from 'react';
+import { kitNumber } from '../game/pixel/uniforms';
 import { pickFor } from '../engine/sport';
 import { drawBody, freeCanvas } from '../game/pixel/body';
 import { cardLook } from '../game/pixel/looks';
@@ -62,7 +63,7 @@ export function UniformView({ rc }: { rc: RatedCard }) {
         <small>{identifier}</small>
         <b className="disp">{l.name}</b>
       </span>
-      {l.num !== null && <span className="kit-number disp" aria-hidden="true">{l.num}</span>}
+      {l.num !== null && <span className="kit-number disp" aria-hidden="true">{kitNumber(l)}</span>}
       <span className="kit-angle num">{angleOf}°</span>
       <div className="kit-drag" role="slider" aria-valuenow={angleOf} aria-valuemin={0} aria-valuemax={337.5}
         aria-label="Uniform viewing angle" aria-valuetext={angleOf + ' degrees'} tabIndex={0}

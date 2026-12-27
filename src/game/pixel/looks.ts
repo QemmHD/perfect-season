@@ -8,6 +8,7 @@
 // next (players-4: the 18 silhouettes, facial hair, gear).
 import { type Accent, type Appearance, appearanceFor, buildOf, type BuildCtx, hairHex, NEUTRAL_SKIN, type Ref, skinTone, type Sport } from './appearance';
 import type { Look } from './body';
+import { wearsDoubleZero } from './uniforms';
 import type { CardLine } from '../../ut/types';
 import { pickFor } from '../../engine/sport';
 
@@ -111,6 +112,10 @@ export function matchLook(sport: Sport, ref: Ref | null, kit: KitColors, ctx: Ma
   const { htIn, wt } = buildOf(sport, ctx);
   const look = fromApp(sport, app, kit, htIn, wt, ctx.num);
   if (ref) look.season = ref.season;
+  if (ref && ctx.num === 0) {
+    const team = ref.span ? ctx.id?.split('-')[0] : ctx.id?.split(':').pop();
+    if (wearsDoubleZero(sport, ref.pid, ref.season, team, ref.span)) look.doubleZero = true;
+  }
   const longSleeves = app.armL === 'long' && app.armR === 'long';
   pickFor(sport, {
     nba: () => undefined,
@@ -137,7 +142,7 @@ function lum(c: string): number {
 }
 
 /** A card's look: his season's colours (club colours only, no real kits) and his record for that season. */
-export type PortraitLine = Pick<CardLine, 'sport' | 'pos' | 'pid' | 'season' | 'num' | 'ht' | 'wt' | 'c1' | 'c2'> & Partial<Pick<CardLine, 'name' | 'abbr'>>;
+export type PortraitLine = Pick<CardLine, 'sport' | 'pos' | 'pid' | 'season' | 'num' | 'ht' | 'wt' | 'c1' | 'c2'> & Partial<Pick<CardLine, 'name' | 'abbr' | 'fr'>>;
 export function cardLook(line: PortraitLine, span?: [number, number]): AppLook {
   const sport = line.sport;
   const keeper = line.pos[0] === 'GK';
@@ -153,6 +158,7 @@ export function cardLook(line: PortraitLine, span?: [number, number]): AppLook {
   });
   const look = fromApp(sport, app, kit, htIn, wt, line.num);
   look.season = line.season;
+  if (line.num === 0 && wearsDoubleZero(sport, line.pid, line.season, line.fr, span)) look.doubleZero = true;
   look.club = line.abbr;
   look.name = line.name;
   const longSleeves = app.armL === 'long' && app.armR === 'long';

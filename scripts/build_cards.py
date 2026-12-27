@@ -76,7 +76,8 @@ Team: nfl_sources.identity (a 1985 Raiders card is RAI, Los Angeles Raiders).
 num: offense 1999+ the nflverse rosters (most weeks worn); otherwise the number on that season's
 Pro Bowl page, or the register's number when every later season of his was with this franchise
 (the register keeps a player's last number); defense/OL/K from nfl_players_more.json by the same
-rule. ht/wt from the register / roster.
+rule. ht/wt from the register / roster. Reviewed team-season numbers in
+docs/astra/uniform-sources.tsv supersede the register where available.
 stats are season totals (nulls where the source doesn't say):
   all    dr dp  draft round and overall pick (register; null if undrafted or unknown)
   QB     att cmp yds td int  passing (cmp null 1992-1998: the PFR tables drop it); sk sacks taken
@@ -175,6 +176,7 @@ sys.path.insert(0, HERE)
 import build_game_attrs as B  # noqa: E402
 import nfl_more_sources as M  # noqa: E402
 import nfl_sources as S  # noqa: E402
+from uniforms import apply_uniforms  # noqa: E402
 
 DATA = os.path.join(HERE, "..", "src", "data")
 
@@ -322,6 +324,8 @@ def write(sport, groups, lines, promos, legends):
         "promos": [[index[id(ln)], b, lab] for ln, b, lab in promos],
         "legends": [[index[id(ln)], b, "LEGEND"] for ln, b in legends],
     }
+    # Codex (OpenAI), Astra. Only exact, reviewed player-season-team numbers.
+    apply_uniforms(out)
     path = os.path.join(DATA, "cards-%s.json" % sport)
     raw = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
     with open(path, "w", encoding="utf-8") as f:

@@ -1,3 +1,4 @@
+import { kitNumber } from '../game/pixel/uniforms';
 import { scoutReport } from './scout-report';
 import { UniformView, ScoutNote, ComparePlayers } from './PlayerStudio';
 import { matchGrade } from './scouting';
@@ -93,7 +94,7 @@ export function CardDetail({ cc, club, sport, onUse, onSell, onClose, onTrial, o
                 </small>
                 <small>
                   {l.pos.join(' / ')}
-                  {l.num !== null ? ' · #' + l.num : ''}
+                  {l.num !== null ? ' · #' + kitNumber(l) : ''}
                   {l.ht ? ' · ' + (l.sport === 'soccer' ? l.ht + ' cm' : height(l.ht)) : ''}
                   {l.wt ? ' · ' + l.wt + ' lb' : ''}
                   {knownSide ? ' · ' + (side === 'B' ? 'Both feet' : (side === 'L' ? 'Left' : 'Right') + (sport === 'soccer' ? ' foot' : ' hand')) : ''}
