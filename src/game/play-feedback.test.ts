@@ -109,6 +109,47 @@ describe('actual-play coach feedback', () => {
     expect(read.result).toBe('SAVED BY KEEPER');
     a.end!.kind = 'O';
     expect(soccerFeedback(a).next).toContain('last defender');
+    expect(soccerFeedback(a).facts.some((f) => f.label === 'Release')).toBe(false);
+  });
+  it('distinguishes driven misses, accurate saves, keeper claims and losing the rebound', () => {
+    const a = {
+      scenario: 'counter', stamina: 0.72, ball: { flight: { kind: 'shot' } },
+      end: { kind: 'W', text: 'WIDE · GOAL KICK' },
+      lastShot: { kind: 'shot', driven: true, speed: 27.8, off: 0, greened: true, assisted: false,
+        aim: { x: 36.7, h: 1 }, cross: { x: 38.2, h: 1.2 }, gkX: 34 },
+    } as unknown as Attack;
+    const wide = soccerFeedback(a);
+    expect(wide.facts).toContainEqual({ label: 'Shot', value: 'Power strike' });
+    expect(wide.facts).toContainEqual({ label: 'Ball speed', value: '100 km/h' });
+    expect(wide.next).toContain('inside the post');
+    a.end!.text = 'OVER THE BAR · GOAL KICK';
+    expect(soccerFeedback(a).next).toContain('lower');
+    Object.assign(a.end!, { kind: 'S', text: 'SAVED · HELD BY KEEPER' });
+    expect(soccerFeedback(a).next).toContain('moving the keeper');
+    a.lastShot!.aim.x = 34.2;
+    expect(soccerFeedback(a).next).toContain('open post');
+    a.lastShot!.assisted = true;
+    expect(soccerFeedback(a).next).toContain('moving the keeper');
+    a.end!.text = 'KEEPER CLAIMS';
+    expect(soccerFeedback(a).next).toContain('cutback');
+    a.end!.text = 'SMOTHERED BY KEEPER';
+    expect(soccerFeedback(a).next).toContain('Shoot sooner');
+    Object.assign(a.end!, { kind: 'L', text: 'TACKLED BY MARKER' });
+    expect(soccerFeedback(a).next).toContain('sprint');
+    expect(soccerFeedback(a).facts.map((f) => f.label)).toEqual(['Attack', 'Sprint energy']);
+  });
+  it('gives actionable direction for early and late releases and credits a goal', () => {
+    const a = {
+      scenario: 'counter', stamina: 1, ball: { flight: { kind: 'shot' } }, shotBy: 4,
+      end: { kind: 'W', text: 'WIDE · GOAL KICK' },
+      lastShot: { kind: 'shot', by: 4, driven: true, off: -0.12, greened: false, cross: { x: 38.5, h: 0.9 } },
+    } as unknown as Attack;
+    expect(soccerFeedback(a).next).toContain('longer');
+    a.lastShot!.off = 0.12;
+    expect(soccerFeedback(a).next).toContain('sooner');
+    Object.assign(a.end!, { kind: 'G', text: 'GOAL' });
+    a.lastShot!.cross!.x = 36;
+    expect(soccerFeedback(a).next).toContain('wind-up');
   });
   it('does not invent a measured release for an automatic dunk', () => {
     const read = basketballFeedback({

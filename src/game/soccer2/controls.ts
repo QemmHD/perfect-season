@@ -34,6 +34,14 @@ export function fieldGesture(dx: number, dy: number, ms: number, mate: boolean):
   return null;
 }
 
+/** The upward swipe loads the power meter. Keep AUTO through ordinary thumb
+ * drift, including when the player slides back to center after aiming.
+ * The deliberate slide still controls placement across and up the goal. */
+export function powerAim(dx: number, dy: number) {
+  if (!Number.isFinite(dx + dy) || Math.abs(dx) < 14) return null;
+  return { x: Math.max(-1, Math.min(1, dx / 56)), y: Math.max(-0.86, Math.min(0.84, (-dy - 100) / 70)) };
+}
+
 /* ---------- the four buttons ---------- */
 
 export type SlotId = 'A' | 'B' | 'C' | 'D';

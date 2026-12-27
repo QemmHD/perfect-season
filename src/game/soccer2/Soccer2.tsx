@@ -25,7 +25,7 @@ import { soccerFeedback, type PlayFeedback } from '../play-feedback';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { crowd, loadSamples, sfx, vibrate } from '../../lib/sound';
-import { bugTag, fieldGesture, LOFT_HOLD, nextBend, type ControlPhase, type Slot, type SlotId, slotsFor, type Slots, targetsOf } from './controls';
+import { bugTag, fieldGesture, LOFT_HOLD, nextBend, powerAim, type ControlPhase, type Slot, type SlotId, slotsFor, type Slots, targetsOf } from './controls';
 import { PauseSheet } from './PauseSheet';
 import { PausableTimers } from './timers';
 import { haptic, heartbeat, PauseButton, ScoreBug, Stick, type StickOut, ToastLine, usePlaytime } from './v2';
@@ -38,6 +38,7 @@ import { frameAt, Recorder, type Replay, REPLAY_SPEED, replayTime, REPLAYS_IN_AU
 import { useInputInterrupt } from '../useInputInterrupt';
 import { WaitLine } from '../Wait';
 import { decide, pilot } from './autopilot';
+import { finalShot } from './finishing';
 import { bendCurl, callRun, cancelQueued, cancelShoot, ctrlOf, cutWithBall, GX, kickOff, pass, passPlan, passTarget, PL, PW, pressDrive, pressShoot, releaseShoot, setAim, setCurl, setSprint, settle, shotVerdict, snapAim, step, timingWord } from './engine';
 import type { SoccerKits } from './kits';
 import { attackFor, ATTACKS, END_TEXT, isStoppage, minuteOf, newMatch, recordAttack, SCENARIO_HINTS, SCENARIO_NAMES, scenarioToast, SET_PIECE_WAIT, setPieceCountdown, totalOf, type Match } from './match';
@@ -491,7 +492,7 @@ export function Soccer2({
     const why = shotVerdict(a);
     const clutch = isStoppage(match, match.i - 1);
     if (e === 'G') {
-      say('GOAL!', 'big', 2200, by + (a.lastShot?.greened ? ' · PERFECT STRIKE' : ''));
+      say('GOAL!', 'big', 2200, by + (finalShot(a)?.greened ? ' · PERFECT STRIKE' : ''));
       // the scorer's plate in the toast line: "HAALAND 67' · 2ND OF THE MATCH" (V2 B.3.7)
       const sc = a.shotBy !== null ? a.bodies[a.shotBy].p : null;
       if (sc) {
@@ -500,7 +501,11 @@ export function Soccer2({
         showPlate('us', sc.tag + ' ' + minuteOf(match, match.i - 1) + ' · ' + (ORDINAL[n] ?? n + 'TH') + ' OF THE MATCH');
       }
     }
-    else if (e === 'S') say('SAVED', 'bad', 1700, why ?? text);
+    else if (e === 'S') {
+      if (text.startsWith('SMOTHERED')) say('SMOTHERED', 'bad', 1700, 'SHOOT EARLIER OR SQUARE IT');
+      else if (text.startsWith('KEEPER')) say(text, 'bad', 1700, 'TRY A SHORTER PASS');
+      else say('SAVED', 'bad', 1700, why ?? text);
+    }
     else if (e === 'W') {
       // a shot off target ("WIDE · GOAL KICK"), or a ball we put over their line ("GOAL KICK")
       const head = text.startsWith('OVER THE BAR') ? 'OVER THE BAR' : text.startsWith('WIDE') ? 'WIDE' : 'GOAL KICK';
@@ -1003,9 +1008,7 @@ export function Soccer2({
       s.drive = true;
       haptic('tick');
     }
-    // An intentional upward stroke loads the shot. Slide left or right to
-    // choose the post and release in the displayed green band.
-    const aim = { x: Math.max(-1, Math.min(1, dx / 56)), y: Math.max(-0.86, Math.min(0.84, (-dy - 100) / 70)) };
+    const aim = powerAim(dx, dy);
     if (shotDrag.current) shotDrag.current.aim = aim;
     setAim(a, aim);
   };

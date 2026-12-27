@@ -84,7 +84,7 @@ export function PauseSheet({ online, rivalName, quitNote = 'It counts as a loss.
                 <b>Beat a marker.</b> Flick sideways on the pitch to cut. Slow down on the stick to shield the ball.
               </li>
               <li>
-                <b>Power strike.</b> Swipe up on empty grass and hold. Slide across to aim and release in the green. Leave room for the longer wind-up.
+                <b>Power strike.</b> Swipe up on empty grass and hold. Stay straight for AUTO or slide sideways to aim. Release in the green. Leave room for the longer wind-up.
               </li>
               <li>
                 <b>Set pieces.</b> Swipe across the pitch or tap BEND to curve a free kick. The game takes it for you after 12 seconds.
@@ -113,7 +113,7 @@ export function PauseSheet({ online, rivalName, quitNote = 'It counts as a loss.
               <dt>Cut</dt>
               <dd>Flick sideways on the pitch. Each cut costs stamina.</dd>
               <dt>Power strike</dt>
-              <dd>Swipe up on grass and hold. Slide across to aim. Release on green.</dd>
+              <dd>Swipe up on grass and hold for AUTO. Slide to pick a post. Release on green.</dd>
               <dt>Free kick</dt>
               <dd>B crosses, C plays it short, D or a swipe bends it.</dd>
               <dt>Keyboard</dt>

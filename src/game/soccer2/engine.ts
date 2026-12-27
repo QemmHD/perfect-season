@@ -10,6 +10,7 @@
 // Everything random comes from the attack's seeded generator, so an attack replays exactly from
 // its seed and its inputs.
 import { hashString, rng } from '../../engine/rng';
+import { aimedNearKeeper, finalShot } from './finishing';
 import {
   accelOf,
   agility,
@@ -1055,7 +1056,7 @@ export function timingWord(off: number, green: number): 'PERFECT' | 'GOOD' | 'EA
 
 /** Why a shot didn't go in, in a few words for the HUD (null: nothing worth saying). */
 export function shotVerdict(a: Attack): string | null {
-  const s = a.lastShot;
+  const s = finalShot(a);
   const e = a.end;
   if (!s || !e || e.kind === 'G') return null;
   const w = timingWord(s.off, s.green ?? 0.05);
@@ -1063,13 +1064,14 @@ export function shotVerdict(a: Attack): string | null {
   if (e.kind === 'W') {
     if (w === 'LATE') return at.h > GH ? 'LATE RELEASE · IT ROSE OVER' : 'LATE RELEASE · DRAGGED WIDE';
     if (w === 'EARLY') return 'EARLY RELEASE · SCUFFED WIDE';
+    if (at.h > GH) return 'OVER · AIM A LITTLE LOWER';
     if (!s.assisted && Math.abs(s.aim.x - GX) > GHALF - 0.75) return 'TOO FINE · AIM INSIDE THE POST';
-    return at.h > GH ? 'JUST OVER' : 'JUST WIDE';
+    return 'JUST WIDE';
   }
   if (e.kind === 'S') {
-    if (s.gkX !== undefined && Math.abs(s.aim.x - s.gkX) < 1.3 && s.kind !== 'pen') return 'STRAIGHT AT HIM · AIM FOR THE GAP';
     if (w === 'EARLY') return 'EARLY RELEASE · NOT ENOUGH ON IT';
     if (s.kind === 'pen') return null;
+    if (aimedNearKeeper(s)) return 'AIM AWAY FROM THE KEEPER';
     return 'GOOD SAVE';
   }
   if (e.kind === 'B' && s.kind !== 'fk') return 'BLOCKED · GET A YARD OF SPACE';

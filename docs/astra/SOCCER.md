@@ -12,7 +12,7 @@ Codex (OpenAI), 27 December 2026. This update keeps Perfect Season's seven attac
 | Give and go | Sprint forward, play a short PASS, then tap THRU with the stick centered. | The original passer attacks the space beyond his marker. The return can still be intercepted. |
 | Play first time | Tap the receiver, then tap the next teammate just before the ball arrives. | For a first-time finish, start SHOOT during the incoming pass and use the meter. A late press on a low pass lets you settle the ball. |
 | Find the corner | Hold SHOOT, drag toward a post, release in green. Holding still lets the game suggest a side. | A screened keeper still has teammates who can block the shot. Open the lane first. |
-| Hit a power shot | Swipe up from empty grass and hold. Slide across to aim and release in the green. | The ball travels faster. The longer wind-up, greater spread and narrower green reward finding room first. |
+| Hit a power shot | Swipe up from empty grass and hold. Stay straight for AUTO, or slide sideways to pick a post. Release in the green. | The ball travels faster. The longer wind-up, greater spread and narrower green reward finding room first. |
 
 Open Pause → Controls or How to Play for the in-game guide. The joystick and buttons own their touches. Pitch swipes begin on the field. A free kick still accepts a sideways bend and the BEND button. Keyboard controls include arrows or WASD, Shift to sprint, J to pass, K for through balls, Space to shoot, Q/E to cut, R to call a run, X for power and Escape to pause.
 
@@ -22,6 +22,21 @@ Open Pause → Controls or How to Play for the in-game guide. The joystick and b
 - **Ball control and pressure** in [ratings.ts](../../src/game/soccer2/ratings.ts) and the engine. Movement combines a player's pace, dribbling, height and stamina. Fast carries have longer touches. A slow turn can shield the ball. A glancing challenge can knock the ball loose. The nearest defender presses and a teammate covers the lane behind him. Both read position and velocity at intervals influenced by defense and difficulty. A move between reads can beat a challenge.
 - **Support and finishing** in [autopilot.ts](../../src/game/soccer2/autopilot.ts) and the engine. The opening lanes, wide overlaps and back line vary with the seed. Right-flank attacks use the right winger and fullback. Support runners check the offside line before release. The AI looks for clear lanes at either post and weighs an extra pass against a carry or shot. Pressure, shooting across the body, distance, contact timing and release accuracy affect finishing. Headers consider body position, reach and physical ability. A keeper tracks the angle and can anticipate a break.
 - **Inputs and feedback** in [Soccer2.tsx](../../src/game/soccer2/Soccer2.tsx), [controls.ts](../../src/game/soccer2/controls.ts) and [PauseSheet.tsx](../../src/game/soccer2/PauseSheet.tsx). A direct tap remembers the teammate under the finger at touch-down. If the stick lifts first while passing, its last direction survives for 95 ms for that player. The meter reaches the center of the green zone at 620 ms for an ordinary shot and 775 ms for a power shot. First-time shots use estimated time to contact. A shot started just before time runs out can finish its wind-up. Existing sound and haptic calls accompany runs, cuts and loose balls.
+
+## Power shot and Last Play follow-up
+
+Codex (OpenAI) found a touch mismatch in the local phone lab. A straight upward swipe was replacing the keeper-aware target with the middle of the net. [The gesture mapper](../../src/game/soccer2/controls.ts) now keeps AUTO for less than 14 CSS pixels of sideways movement. Sliding to either side still selects the post and height, and returning to center restores AUTO. The same green band, stamina cost, keeper reach and ball physics apply. Chromium touch events and WebKit pointer events both showed a green, assisted release after sliding left, right and back to center.
+
+Each cell below counts goals from 72 seeded, stationary one-on-ones on competitive defense. A live keeper and shooter both had 80 in each attribute. The shooter faced goal near the middle, with small position differences across seeds. Other players were held away. Each release was in green. The low manual power target was 92% of the way to the chosen side of the aiming range. The 1v1 exercise isolates placement and leaves out the risk of a tackle during the longer wind-up.
+
+| Starting depth | Standard AUTO | Straight swipe before | Straight swipe now | Manual power |
+| --- | ---: | ---: | ---: | ---: |
+| 13 m | 49 | 1 | 54 | 53 |
+| 16 m | 17 | 2 | 22 | 29 |
+| 20 m | 9 | 4 | 13 | 12 |
+| 24 m | 2 | 5 | 6 | 4 |
+
+[Last Play](../../src/game/play-feedback.ts) distinguishes placed shots, power strikes and other finishes. Its speed comes from the horizontal launch speed in the shot record, converted from m/s to km/h. [Finishing helpers](../../src/game/soccer2/finishing.ts) let the readout and the result banner distinguish a save from a keeper claim or a tackle after a parry. The game keeps the actual shot for replay. The coaching tip now covers early or late release, wide or high misses, blocks, tackles, smothers and interceptions. [Feedback tests](../../src/game/play-feedback.test.ts) and [flow tests](../../src/game/soccer2/astra-flow.test.ts) cover the controls and reporting. The simulation fingerprints stayed unchanged for this follow-up.
 
 ## Cards, saves and online matches
 
@@ -121,7 +136,7 @@ Receiving checks use uniform 75-grade players with opponents held out of the exe
 Run from the project root with a single test worker on a small machine.
 
 ~~~sh
-PS_SPORT=soccer npx vitest run --maxWorkers 1 --minWorkers 1 src/game/soccer2
+PS_SPORT=soccer npx vitest run --maxWorkers 1 --minWorkers 1 src/game/soccer2 src/game/play-feedback.test.ts
 PS_SPORT=soccer npx vite-node scripts/audit_astra_soccer.ts 150 beeline,pilot,rival,turn,delivery,attributes,range
 ~~~
 

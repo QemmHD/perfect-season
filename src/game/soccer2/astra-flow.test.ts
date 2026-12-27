@@ -1,6 +1,6 @@
 // Codex (OpenAI), Astra. All ball movement here comes from the fixed-step game.
 import { describe, expect, it } from 'vitest';
-import { fieldGesture } from './controls';
+import { fieldGesture, powerAim } from './controls';
 import { rivalLevel } from './autopilot';
 import { aiProgress, aiProgressFor, cardPlayer, cardSquad } from './arcade';
 import { agility, receivingSpeed, tackleWin } from './ratings';
@@ -10,6 +10,8 @@ import {
   ctrlOf,
   cutWithBall,
   dist,
+  GX,
+  keeperSpot,
   kickOff,
   meetPoint,
   offsideLine,
@@ -19,9 +21,11 @@ import {
   pressDrive,
   pressShoot,
   releaseShoot,
+  setAim,
   setSprint,
   setupAttack,
   shotPressure,
+  shotVerdict,
   step,
   TOP,
 } from './engine';
@@ -299,6 +303,59 @@ describe('Astra touch commands', () => {
     expect(driven.cone).toBeGreaterThan(normal.cone);
     expect(driven.stamina).toBeLessThan(normal.stamina);
   });
+  it('leaves a vertical power swipe on AUTO and lets a thumb pick either post or return to AUTO', () => {
+    const a = open();
+    expect(fieldGesture(6, -100, 180, false)).toBe('drive');
+    expect(pressDrive(a)).toBe(true);
+    for (const dx of [0, 6, -13]) expect(powerAim(dx, -100)).toBeNull();
+    for (const side of [-1, 1]) {
+      setAim(a, powerAim(side * 49, -65));
+      expect(a.meter?.aim).toEqual({ x: side * 0.875, y: -0.5 });
+      setAim(a, powerAim(side * 100, -185));
+      expect(a.meter?.aim).toEqual({ x: side, y: 0.84 });
+    }
+    setAim(a, powerAim(0, -120));
+    expect(a.meter?.aim).toBeNull();
+    run(a, 47);
+    expect(releaseShoot(a, null)).toBe(true);
+    expect(a.strike?.info).toMatchObject({ driven: true, assisted: true, greened: true });
+    expect(Math.abs(a.strike!.info.aim.x - GX)).toBeGreaterThan(1);
+  });
+  it('beats a forced center shot in a 1v1 while leaving the keeper a chance and rewarding release timing', () => {
+    // Repeat the same shots with equal ratings, a live keeper and no outfield interference.
+    const us = squadFor('east', 80);
+    const them = squadFor('west', 80);
+    for (const team of [us, them]) for (const p of [team.gk, ...team.def, ...team.mid, ...team.fwd]) {
+      p.ht = 182;
+      for (const key of Object.keys(p.a)) p.a[key] = 80;
+    }
+    const trials = 36;
+    function goals(aim: Pt | null, frames: number) {
+      let n = 0;
+      for (let i = 0; i < trials; i++) {
+        const a = setupAttack('counter', us, them, 'goalshots:' + i, { side: 1, defIQ: 1 });
+        kickOff(a);
+        const c = ctrlOf(a);
+        const gk = slot(a, 'GK');
+        for (const b of a.bodies) if (b !== c && b !== gk) Object.assign(b, { x: 1, y: 62 + b.id, stunUntil: 1e6 });
+        Object.assign(c, { x: GX + ((i % 7) - 3) * 0.15, y: PL - 13, fx: 0, fy: 1 });
+        Object.assign(a.ball, { x: c.x, y: c.y });
+        Object.assign(gk, keeperSpot(a, gk, 0));
+        pressDrive(a);
+        setAim(a, aim);
+        run(a, frames);
+        releaseShoot(a, null);
+        for (let j = 0; j < 90 && !a.end && !a.events.includes('save-parry'); j++) step(a, DT, stop);
+        if (a.end?.kind === 'G') n++;
+      }
+      return n;
+    }
+    const auto = powerAim(0, -100);
+    const green = goals(auto, 47);
+    expect(green).toBeGreaterThan(goals({ x: 0, y: 0 }, 47) + trials / 3);
+    expect(green).toBeGreaterThan(goals(auto, 33) + trials / 6);
+    expect(green).toBeLessThan(trials);
+  });
   it('leaves set pieces to their existing aiming, crossing and bend controls', () => {
     for (const kind of ['corner', 'freekick', 'penalty'] as const) {
       const a = setupAttack(kind, squadFor('east', 78), squadFor('west', 78), kind);
@@ -312,6 +369,25 @@ describe('Astra touch commands', () => {
 });
 
 describe('Astra finishing and defensive reads', () => {
+  it('never blames assisted aim or a previous shot when the keeper claims the next ball', () => {
+    const a = open('feedback');
+    pressShoot(a);
+    run(a, 37);
+    releaseShoot(a, null);
+    const shot = a.strike!.info;
+    a.lastShot = shot;
+    shot.gkX = shot.aim.x;
+    a.end = { kind: 'S', text: 'SAVED · HELD BY KEEPER', t: 1.3, x: GX, y: PL - 1 };
+    expect(shotVerdict(a)).toBe('GOOD SAVE');
+    shot.assisted = false;
+    expect(shotVerdict(a)).toContain('AIM AWAY');
+    a.end.text = 'KEEPER CLAIMS';
+    expect(shotVerdict(a)).toBeNull();
+    a.end.text = 'SMOTHERED BY KEEPER';
+    expect(shotVerdict(a)).toBeNull();
+    Object.assign(a.end, { kind: 'W', text: 'GOAL KICK' });
+    expect(shotVerdict(a)).toBeNull();
+  });
   it('turns a glancing tackle into a live race, clearing the dribbler’s charged shot', () => {
     const a = open('poke');
     const c = ctrlOf(a);

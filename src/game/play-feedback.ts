@@ -2,6 +2,7 @@
 import type { Possession } from './hoops2/types';
 import type { Play } from './football2/types';
 import type { Attack } from './soccer2/types';
+import { aimedNearKeeper, finalShot } from './soccer2/finishing';
 export interface PlayFeedback {
   title: string;
   result: string;
@@ -132,23 +133,31 @@ export function footballFeedback(
     next,
   };
 }
+function soccerTip(e: Attack['end'], s: Attack['lastShot']) {
+  if (e?.kind === 'O') return 'Release the pass before your runner crosses the last defender, or use a runner starting deeper.';
+  if (e?.kind === 'T') return 'Play forward earlier. A quick pass can beat a defender and save sprint energy.';
+  if (e?.kind === 'G') return s?.driven ? 'You found room for the longer wind-up. Watch for that space on the next attack.' : 'Keep creating that angle. Watch the keeper before repeating the same finish.';
+  if (e?.kind === 'B') return 'Take a touch sideways to open a shooting lane, or pass across the box.';
+  if (!s) {
+    if (e?.text.startsWith('SMOTHERED')) return 'The keeper closed you down. Shoot sooner or pass across the box as he rushes out.';
+    if (e?.kind === 'S') return 'The keeper reached the ball first. Try a shorter pass or a low cutback.';
+    if (e?.text.startsWith('TACKLED')) return 'Ease off sprint to keep the ball close. Flick sideways as the defender commits.';
+    if (e?.text.startsWith('INTERCEPTED')) return 'Draw the defender toward you, then tap a teammate with a clear passing lane.';
+    return 'Use PASS to escape pressure or THRU for a runner behind the defense.';
+  }
+  if (!s.greened) return s.off < 0 ? 'Hold a little longer. Release as the marker reaches the green.' : 'Release a little sooner, as the marker reaches the green.';
+  if (e?.kind === 'W') {
+    if (e.text.startsWith('OVER')) return 'Good timing. Aim a little lower to keep the ball under the bar.';
+    if (s.driven) return 'Good timing. Power shots spread more. Aim inside the post or use SHOOT for placement.';
+    return 'Good timing. Leave more room inside the post or take another touch toward goal.';
+  }
+  if (s.kind === 'pen') return 'Try a different corner with the same release timing.';
+  if (aimedNearKeeper(s)) return 'Your aim was close to the keeper. Slide farther toward the open post.';
+  return 'Good timing. Try moving the keeper with a pass across goal before the finish.';
+}
 export function soccerFeedback(a: Attack): PlayFeedback {
-  const s = a.lastShot,
-    e = a.end;
-  const next =
-    e?.kind === 'O'
-      ? 'Release the pass before your runner crosses the last defender, or use a runner starting deeper.'
-      : e?.kind === 'T'
-        ? 'Move the ball forward earlier. A quick pass can beat a defender without spending sprint energy.'
-        : e?.kind === 'B'
-          ? 'A defender was close to the strike. Pass across the box or take a touch into space before shooting.'
-          : s && !s.greened
-            ? 'Aim with the SHOOT thumb while the stick keeps your run; release closer to the green slice.'
-            : e?.kind === 'G'
-              ? 'Keep creating that angle. Watch the keeper before repeating the same finish.'
-              : s
-                ? 'The release was well timed. Find the side the keeper leaves open rather than shooting straight at him.'
-                : 'Use PASS to move away from pressure, or THRU for a runner moving into the space behind the defense.';
+  const s = finalShot(a);
+  const e = a.end;
   return {
     title: 'Last attack',
     result: e?.text ?? 'Attack complete',
@@ -156,13 +165,14 @@ export function soccerFeedback(a: Attack): PlayFeedback {
       { label: 'Attack', value: words(a.scenario) },
       ...(s
         ? [
-            { label: 'Shot', value: words(s.kind) },
+            { label: 'Shot', value: s.driven ? 'Power strike' : s.kind === 'shot' ? 'Placed' : words(s.kind) },
             { label: 'Release', value: releaseText(s.off * 1000, s.greened) },
             { label: 'Aim', value: s.assisted ? 'Assisted' : 'Manual' },
+            ...(Number.isFinite(s.speed) ? [{ label: 'Ball speed', value: Math.round(s.speed * 3.6) + ' km/h' }] : []),
           ]
         : []),
       { label: 'Sprint energy', value: Math.round(a.stamina * 100) + '%' },
     ],
-    next,
+    next: soccerTip(e, s),
   };
 }
