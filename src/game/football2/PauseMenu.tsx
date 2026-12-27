@@ -3,7 +3,7 @@
 // offline, Quit through the host's onQuit with a confirm. Online, pausing stops only your own game:
 // the rival keeps playing, so the menu says so. A native modal dialog keeps the game underneath
 // inert and puts focus back where it was.
-import { CameraSwitch } from './shared-v2';
+import { CameraSwitch, ModelSwitch } from './shared-v2';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import './pause.css';
 
@@ -133,6 +133,7 @@ export function PauseMenu({
               RESUME
             </button>
             <CameraSwitch />
+            <ModelSwitch />
             <button type="button" className="fb2-pm-row" onClick={() => setPage('controls')}>
               <span>
                 CONTROLS<small>Touch skills, sprint and button guide</small>

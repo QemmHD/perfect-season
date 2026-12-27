@@ -2,6 +2,7 @@
 // ("it counts as a loss") and then calls onQuit. Online the match can't stop, so the sheet says the
 // game keeps going and offers Resume (and Forfeit, with its own confirm, once a sport wires it).
 import { CameraSwitch } from './CameraSwitch';
+import { ModelSwitch } from './ModelSwitch';
 import React, { type ReactNode, useEffect, useRef, useState } from 'react';
 
 export function PauseSheet({
@@ -54,6 +55,7 @@ export function PauseSheet({
               RESUME
             </button>
             <CameraSwitch />
+            <ModelSwitch />
             {children && <div className="ps-hud-sheet-items">{children}</div>}
             {leave && (
               <button type="button" className="ps-hud-sheet-btn danger" onClick={() => setConfirm(true)}>

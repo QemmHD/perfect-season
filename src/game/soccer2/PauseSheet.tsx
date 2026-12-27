@@ -3,6 +3,7 @@
 // means) or FORFEIT (online: your rival wins at once). Each way out asks once more. Glass panel, no
 // backdrop blur (V2 C.3's in-match cost rule), no slide under reduced motion.
 import { CameraSwitch } from '../hud/CameraSwitch';
+import { ModelSwitch } from '../hud/ModelSwitch';
 import React, { useEffect, useRef, useState } from 'react';
 
 type View = 'main' | 'how' | 'controls' | 'quit' | 'forfeit';
@@ -38,6 +39,7 @@ export function PauseSheet({ online, rivalName, quitNote = 'It counts as a loss.
               RESUME
             </button>
             <CameraSwitch />
+            <ModelSwitch />
             <button type="button" className="sc2-sheet-btn" onClick={() => setView('how')}>
               HOW TO PLAY
             </button>

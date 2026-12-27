@@ -12,6 +12,7 @@
 // random number, so engine code may call the maths.
 import React, { forwardRef, useImperativeHandle, useRef } from 'react';
 export { CameraSwitch } from '../hud/CameraSwitch';
+export { ModelSwitch } from '../hud/ModelSwitch';
 export { cameraMode } from '../hud/camera-mode';
 export type { CameraMode } from '../hud/prefs';
 import { sfx, vibrate } from '../../lib/sound';

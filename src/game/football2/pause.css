@@ -49,7 +49,11 @@
   padding: calc(env(safe-area-inset-top, 0px) + 16px) 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
   border: 0;
   display: grid;
+  /* A tall menu must begin within the scroll range in landscape. */
   place-items: center;
+  place-items: safe center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(min-content, 1fr);
   background: transparent;
   color: #fff;
   overflow: auto;
