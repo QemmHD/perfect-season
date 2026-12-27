@@ -10,15 +10,15 @@ import * as nfl from './select-nfl';
 describe.skipIf(SPORT !== 'nba')('select-nba: Astra player selection', () => {
   it('hashes every body, every other frame of 3 seeded games to the Astra digest', async () => {
     const r = await goldenNba(nba);
-    expect(r.samples).toBe(94300);
-    expect(r.digest).toBe('b599545a');
+    expect(r.samples).toBe(90880);
+    expect(r.digest).toBe('d6e30099');
   }, 120000);
 });
 
 describe.skipIf(SPORT !== 'nfl')('select-nfl: Astra player selection', () => {
   it('hashes every body, every other frame of 2 seeded games to the Astra digest', async () => {
     const r = await goldenNfl(nfl);
-    expect(r.samples).toBe(75746);
-    expect(r.digest).toBe('13a360ac');
+    expect(r.samples).toBe(81620);
+    expect(r.digest).toBe('28de0d8c');
   }, 120000);
 });

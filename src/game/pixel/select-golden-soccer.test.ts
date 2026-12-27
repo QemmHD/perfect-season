@@ -9,7 +9,7 @@ import * as soccer from './select-soccer';
 describe.skipIf(!SOCCER)('select-soccer: Astra player selection', () => {
   it('hashes every body, every other frame of 16 seeded attacks to the Astra digest', async () => {
     const r = await goldenSoccer(soccer);
-    expect(r.samples).toBe(33201);
-    expect(r.digest).toBe('9ad05fb8');
+    expect(r.samples).toBe(33440);
+    expect(r.digest).toBe('318a5cf9');
   }, 120000);
 });

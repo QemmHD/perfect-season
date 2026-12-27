@@ -3,6 +3,7 @@
 // Inputs are the season line and its matched benchmark, before edition and level bonuses.
 import { pickFor } from '../engine/sport';
 import type { CardLine, RatedCard } from './types';
+import { seasonHonors } from './season-honors';
 import { groupOf } from '../game/football2/ratings';
 import { profileQuality, roleWeights } from './rating-quality';
 
@@ -58,6 +59,44 @@ export function scoutHoops(line: CardLine, source: Grades): Grades {
     a[key] = bounded(a[key] + (trusted ? Math.min(gain * 0.48, 5) : gain));
   };
   production('PAS', Math.min(97, 73 + 2.2 * ast), (ast - 4.2) / 3.4);
+  // A starting big producing 4–6 assists was often a primary half-court
+  // distributor. Account for turnovers where known. A box score can support
+  // the passing grade without making a big a dribbler or a spot-up shooter.
+  if (big && ast > 2.4) {
+    const economy = s.tov == null ? 0 : Math.max(-3, Math.min(3, (ast / Math.max(1, s.tov) - 1.8) * 3));
+    production('PAS', Math.min(95, 63 + 3.65 * ast + economy), (ast - 2.4) / 2.5);
+  }
+  // A vintage vertical or a pre-season projection can overstate in-game
+  // dunk frequency. Only discount driving finishes with a real shot profile
+  // and a sustained role. Retain layup touch, passing and explosiveness.
+  if (guard && s.dunk != null && s.dunk < 0.016 && a.DNK > 74) {
+    const sample = unit((minutes - 650) / 950) * unit(games / 45);
+    const target = 66 + 16 * Math.sqrt(Math.max(0, s.dunk) / 0.016);
+    if (a.DNK > target) a.DNK = bounded(blend(a.DNK, target, sample));
+  }
+  // The archived current season has no team awards yet. A vintage or
+  // incomplete split may also disagree with a confirmed defensive role.
+  // Credit the defense actually played, without giving a point guard blocks.
+  const honors = seasonHonors(line);
+  const first = honors.includes('ALLDEF1');
+  const dpoy = honors.includes('DPOY');
+  if (first || dpoy || honors.includes('ALLDEF2')) {
+    const wing = !big || a.PRD > a.IND;
+    const defense = wing ? 'PRD' : 'IND';
+    const floor = dpoy ? 92 : first ? 88 : 83;
+    const earned = blend(a[defense], floor, unit(minutes / 1350) * unit(games / 42));
+    a[defense] = Math.max(a[defense], bounded(earned));
+    // Detroit switched Rodman onto guards and wings. Garnett played both
+    // sides of the pick-and-roll in Minnesota and Boston. These floors apply
+    // only to their actual All-Defense seasons.
+    if (line.pid === 'rodmade01' && line.fr === 'DET') a.PRD=Math.max(a.PRD, dpoy ? 89 : 86);
+    if (line.pid === 'garneke01') a.PRD=Math.max(a.PRD, dpoy ? 84 : first ? 80 : 76);
+  }
+  // An in-season move can change the role dramatically. In 2020–21 the
+  // same benchmark covers both teams, while shot types differ by ten points.
+  if (line.pid==='griffbl01' && line.season===2021 && line.abbr==='DET' && s.dunk===0) {
+    a.DNK = Math.min(a.DNK,68);
+  }
   production('HND', guard ? 89 : 78, (ast - 5.5) / 3.6);
   if (s.blk != null) production('BLK', Math.min(98, 72 + 7.8 * s.blk), (s.blk - 1.4) / 1.25);
   if (s.stl != null) production('STL', Math.min(97, 74 + 8.2 * s.stl), (s.stl - 1.35) / 1.15);
@@ -81,7 +120,11 @@ export function scoutHoops(line: CardLine, source: Grades): Grades {
     if (measured != null) grade = blend(grade, measured, trust === 'retro' ? 0.68 : trust === 'preseason' ? 0.63 : 0.94);
     // A sub-28% season on a real sample is a weakness. Preserve it through
     // the edition uplift too (65 is the first full-boost bracket).
-    if (s.fg3 < 0.28 && tries >= 75) grade = Math.min(grade, 64);
+    if (s.fg3 < 0.28) {
+      const trust = unit((tries - 32) / 43);
+      const thin = 72 - Math.min(5, Math.max(0, 0.28 - s.fg3) * 76);
+      grade = Math.min(grade, blend(thin,64,trust));
+    }
     if (tries < 75 && (measured ?? 0) < 85) grade = Math.min(grade, 80);
     a['3PT'] = bounded(grade);
   } else if (line.season >= 1980 && measured != null) {
@@ -391,7 +434,7 @@ export function showcase(line: CardLine, pos: string, keys: string[], attrs: Gra
   return out;
 }
 
-export function supported(line: CardLine, pos: string, a: Grades) {
+function coreSkills(line: CardLine, pos: string, a: Grades) {
   const standard = profileQuality(line.sport,pos,a);
   if (groupOf(pos)==='RB' && a.RBK!=null && a.IBL!=null && leadBack(line)) {
     return Math.max(standard, 0.35*a.RBK+0.2*a.IBL+0.16*a.STR+0.14*a.TRK+0.1*a.BTK+0.05*a.CAR);
@@ -402,8 +445,16 @@ export function supported(line: CardLine, pos: string, a: Grades) {
   return standard;
 }
 
+/** A four can earn his minutes through perimeter defense, shooting and
+ * ball skills. Test his wing profile as well as his interior game. Keep the
+ * same test as his level or edition improves. No extra attributes are issued. */
+export function supported(line: CardLine, pos: string, a: Grades) {
+  const grade = coreSkills(line,pos,a);
+  return line.sport === 'nba' && pos === 'PF' ? Math.max(grade, profileQuality('nba','SF',a)) : grade;
+}
+
 export function promoteSpecialist(line:CardLine, pos:string, a:Grades, shown:number): Grades {
-  const base = supported(line,pos,a);
+  const base = coreSkills(line,pos,a);
   if (base >= shown - 2) return a;
   const signature = primary(line,pos);
   const weights = roleWeights(line.sport,pos);
@@ -447,7 +498,7 @@ export function matchGrade(rc: RatedCard): number {
   // Honour the very same season on ALL derived editions and variants.
   // Never lower a grade when a level or edition raised the actual skills.
   if (cap === 99) {
-    const ref=line.ratingReference, honors=line.honors;
+    const ref=line.ratingReference, honors=seasonHonors(line);
     const honor = honors.includes('MVP') || honors.includes('DPOY') ? 93 :
       honors.includes('ALLPRO1') || honors.includes('ALLNBA1') ? 89 : 0;
     // The external season is also a baseline. Otherwise a cold streak would

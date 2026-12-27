@@ -362,8 +362,14 @@ export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
   if (line.sport === 'nba') {
     const h = hooper(nbaLineOf(line), at, line.num);
     for (const [code, field] of NBA_ATTRS) (h as unknown as Record<string, unknown>)[field] = attrs[code];
-    // a high-volume-era sharpshooter keeps Limitless even when his era took fewer threes a game
-    abil = badges(h, attrs['3PT'] >= 90 ? Math.max(5, line.stats.a3 ?? 0) : line.stats.a3 ?? 0);
+    // Deep range requires volume or exceptional shooting from the full
+    // arc. An edition boost alone cannot establish long-distance range.
+    const threes = line.stats.a3 ?? 0;
+    const realArc = line.season < 1995 || line.season > 1997;
+    const volume = threes * (line.games ?? 0);
+    const specialist = attrs['3PT'] >= 90 && volume >= 90 && (line.stats.fg3 ?? 0) >= 0.375;
+    const deep = realArc ? (specialist ? Math.max(5, threes) : threes) : 0;
+    abil = badges(h, deep);
   } else abil = nflAbilities(groupOf(at), attrs);
   if (line.kind === 'promo') abil.push(PROMO_ABILITY);
   if (line.kind === 'legend' || goat) abil.unshift(LEGEND_ABILITY);

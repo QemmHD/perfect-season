@@ -5,6 +5,8 @@ import { getPool, type Pool } from "./pool";
 import { rateCard, TIER_CUTS } from "./rate";
 import { withLeagueForm } from "./league-form";
 import { matchGrade, supported } from "./scouting";
+import { cardSkills } from "./card-skills";
+import { seasonHonors } from "./season-honors";
 import { faceWeights } from "./card-face";
 import type { CardLine } from "./types";
 let pool: Pool;
@@ -28,6 +30,27 @@ describe("all-tier ratings corrections (" + SPORT + ")", () => {
         expect(c.line.pid).toBe(original.pid);
       }
   });
+  it("surfaces on-field strengths without changing saved level targets",()=>{
+    let count=0;
+    for (const c of pool.base.values()) {
+      const previous=c.key.map(k=>k.join('/')).join();
+      const shown=cardSkills(c);
+      const distinct=new Set(shown.map(([k])=>k)).size;
+      if (distinct!==c.key.length || shown.some(([k,,v])=>c.attrs[k]!==v) || c.key.map(k=>k.join('/')).join()!==previous) {
+        throw new Error(c.line.id+' mismatched face');
+      }
+      if(previous!==shown.map(k=>k.join('/')).join())count++;
+    }
+    if (SPORT==='nba'){
+      expect(count).toBeGreaterThan(200);
+      const guarded=season('Herbert Jones',2023);
+      const codes=cardSkills(guarded).map(([k])=>k);
+      expect(codes).toContain('PRD');
+      expect(codes).toContain('STL');
+      const big=[...pool.base.values()].find(r=>r.line.name==='Nikola Jokić' && r.line.kind==='spotlight'&&r.line.season===2025)!;
+      expect(cardSkills(big).map(([k])=>k)).toContain('PAS');
+    }
+  });
   it("applies form to the playable grade even for a player with a higher historical benchmark", () => {
     const candidates = [...pool.base.values()].filter(c =>
       c.line.kind === 'season' && c.line.ratingReference &&
@@ -41,6 +64,18 @@ describe("all-tier ratings corrections (" + SPORT + ")", () => {
       expect(c.formDelta).toBeUndefined();
       expect(cold.line).toBe(c.line);
     }
+  });
+  it.skipIf(SPORT !== 'nba')("credits perimeter defense and shooting at the four without giving away collectible points", () => {
+    const seasonRows=[...pool.base.values()].filter(c => c.line.kind==='season' && c.pos==='PF'
+      && c.line.season>=2020 && (c.line.games??0)>=45 && c.line.ratingReference && c.line.ratingReference.kind!=='preseason');
+    expect(seasonRows.length).toBeGreaterThan(300);
+    const gap=seasonRows.map(c=>matchGrade(c)-c.line.ratingReference!.ovr);
+    expect(gap.filter(x=>x<=-5).length).toBeLessThan(8);
+    expect(gap.filter(x=>x>=5).length).toBeLessThan(8);
+    const wing=seasonRows.find(c=>c.line.name.includes("Anunoby") && c.line.season===2026)!;
+    expect(wing.attrs.PRD).toBeGreaterThanOrEqual(86);
+    expect(matchGrade(wing)).toBeGreaterThanOrEqual(86);
+    expect(wing.attrs.PRD).toBeGreaterThan(wing.attrs.REB);
   });
   it("keeps every special edition at least as strong as its season in a match", () => {
     const errors: string[] = [];
@@ -108,6 +143,35 @@ describe("all-tier ratings corrections (" + SPORT + ")", () => {
     }
   });
   if (SPORT === "nba") {
+    it("credits high-volume post passers and distinguishes driving finishers from jump shooters",()=>{
+       expect(season("David Robinson",1994).attrs.PAS).toBeGreaterThanOrEqual(75);
+       expect(season("Kareem Abdul-Jabbar",1976).attrs.PAS).toBeGreaterThanOrEqual(80);
+       expect(season("Joakim Noah",2014).attrs.PAS).toBeGreaterThanOrEqual(81);
+       const guard=season("James Harden",2024);
+       expect(guard.attrs.LAY).toBeGreaterThan(guard.attrs.DNK+10);
+       expect(guard.abil).not.toContain("posterizer");
+       expect(guard.abil).not.toContain("lob-city");
+    });
+    it("distinguishes abbreviated lines, roles and stints when the reference can’t",()=>{
+       expect(season("Dennis Rodman",1989).attrs.PRD).toBeGreaterThanOrEqual(86);
+       expect(season("Mikal Bridges",2022).abil).toContain("clamps");
+       expect(season("Kevin Garnett",2008).attrs.PRD).toBeGreaterThanOrEqual(82);
+       expect(season("Magic Johnson",1987).attrs["3PT"]).toBeLessThan(70);
+       const shortened=[...pool.base.values()].find(r=>r.line.name==="Scottie Pippen"&&r.line.season===1995&&r.tier==="goat")!;
+       expect(shortened.abil).not.toContain("limitless");
+       const stints=[...pool.base.values()].filter(r=>r.line.name==="Blake Griffin"&&r.line.season===2021&&r.tier!=="promo");
+       const grade=(club:string)=>stints.find(r=>r.line.abbr===club)!.attrs.DNK;
+       expect(grade("BKN")-grade("DET")).toBeGreaterThanOrEqual(10);
+    });
+    it("exposes the published 2025–26 awards, never another year’s honors",()=>{
+       const rows=[...pool.base.values()].filter(c=>c.line.kind==='season' && c.line.season===2026);
+       const winners=(honor:string)=>rows.filter(c=>seasonHonors(c.line).includes(honor));
+       for(const tag of ['ALLNBA1','ALLNBA2','ALLNBA3','ALLDEF1','ALLDEF2'])expect(winners(tag)).toHaveLength(5);
+       for(const tag of ['MVP','CLUTCH','DPOY','ROY','HUSTLE','MIP','SIXTH'])expect(winners(tag)).toHaveLength(1);
+       expect(winners('ROY')[0].line.name).toBe('Cooper Flagg');
+       expect(winners('DPOY')[0].line.name).toBe('Victor Wembanyama');
+       expect(seasonHonors(season("OG Anunoby",2026).line)).toContain('ALLDEF2');
+    });
     it("ordinary overalls cannot turn a middling attribute profile into an all-time superstar", () => {
       expect(season("Bob Rule", 1969).rawOvr).toBeLessThanOrEqual(85);
       expect(season("Neal Walk", 1973).rawOvr).toBeLessThanOrEqual(85);

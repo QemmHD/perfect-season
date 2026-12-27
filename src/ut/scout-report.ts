@@ -11,6 +11,12 @@ function hoop({ attrs: a, pos }: RatedCard): Report {
   const big = pos === 'C' || pos === 'PF';
   if (big && a.PAS >= 85 && a.HND >= 65)
     return report('Point center', 'Catch at the elbow. Call a cut and hit the runner when the low defender steps up.', 'PAS', 'CLS', 'HND');
+  if (pos === 'PF' && a.PRD >= 81 && a.PRD >= a.IND && a.PRD >= a.SDK && a.PRD >= a.REB)
+    return a['3PT'] >= 80
+      ? report('Two-way wing', 'Space the corner. Shoot on the catch or cut behind the closeout.', 'PRD', '3PT', a.STL > a.LAY ? 'STL' : 'LAY')
+      : report('Wing stopper', 'Use this defender to contain the drive. On offense, cut into the open lane after a pass.', 'PRD', 'STL', 'LAY');
+  if (big && a.PAS >= 79 && a.PAS >= a.SDK - 7 && a.PAS > a['3PT'] + 8 && a.PAS >= a.MID - 3)
+    return report('Post playmaker', 'Receive at the elbow. Wait for the help to turn, then find the runner going backdoor.', 'PAS', 'CLS', 'REB');
   if (big && a.SDK >= 90 && a.STR >= 88 && a.SDK >= a['3PT'])
     return report('Power finisher', 'Use a screen to roll inside. Feed the big early and finish before the help arrives.', 'SDK', 'STR', 'CLS');
   if (big && a.BLK >= 83 && a.REB >= 80 && a.IND > a.MID)

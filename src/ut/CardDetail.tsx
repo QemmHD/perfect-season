@@ -1,3 +1,5 @@
+import { cardSkills } from './card-skills';
+import { seasonHonors } from './season-honors';
 import { kitNumber } from '../game/pixel/uniforms';
 import { scoutReport } from './scout-report';
 import { UniformView, ScoutNote, ComparePlayers } from './PlayerStudio';
@@ -23,7 +25,7 @@ import type { ClubCard } from './UltimateTeam';
 const HONOR: Record<string, string> = {
   ALLDEF1: 'All-Defense 1st', ALLDEF2: 'All-Defense 2nd', OPOY: 'Offensive POY',
   BDOR: 'Ballon d’Or', BOOT: 'Golden Boot', DROY: 'Defensive ROY', OROY: 'Offensive ROY',
-  MVP: 'MVP',
+  MVP: 'MVP', CLUTCH: 'Clutch POY', ROY: 'Rookie of the Year', SIXTH: 'Sixth Man', HUSTLE: 'Hustle Award', MIP: 'Most Improved',
   ALLNBA1: 'All-NBA 1st',
   ALLNBA2: 'All-NBA 2nd',
   ALLNBA3: 'All-NBA 3rd',
@@ -50,6 +52,7 @@ export function CardDetail({ cc, club, sport, onUse, onSell, onClose, onTrial, o
   const [selling, setSelling] = useState(false);
   const { rc, oc } = cc;
   const l = rc.line;
+  const honors = seasonHonors(l);
   const value = quickSellValue(rc);
   const cap = rc.tier === 'goat' ? 110 : rc.tier === 'spotlight' ? 105 : 99;
   const keySet = new Set(rc.key.map(([c]) => c));
@@ -57,8 +60,8 @@ export function CardDetail({ cc, club, sport, onUse, onSell, onClose, onTrial, o
   const side = sport === 'soccer' ? app.foot : app.hand;
   const knownSide = app.src === 'curated' && (sport === 'soccer' ? side : side === 'L');
   const grade = matchGrade(rc);
-  const face = breakdown && rc.face ? rc.face : rc.key;
-  const top = [...rc.key].sort((a, b) => b[2] - a[2]).slice(0, 2);
+  const face = breakdown && rc.face ? rc.face : cardSkills(rc);
+  const top = [...face].sort((a, b) => b[2] - a[2]).slice(0, 2);
   const facePos = pickFor(sport, { nba: l.pos[0], nfl: rc.pos, soccer: rc.pos });
   const weights = faceWeights(sport, facePos, rc.attrs);
   const role = breakdown && pickFor<() => string | null>(sport, {
@@ -103,9 +106,9 @@ export function CardDetail({ cc, club, sport, onUse, onSell, onClose, onTrial, o
                   <b className="disp num">{grade}</b>
                   <span><em>Match rating</em><strong>{role ?? scoutReport(rc).role}</strong></span>
                 </div>
-                {l.honors.length > 0 && (
+                {honors.length > 0 && (
                   <span className="ut-honors">
-                    {l.honors.map((h) => (
+                    {honors.map((h) => (
                       <i key={h}>{HONOR[h] ?? h}</i>
                     ))}
                   </span>
@@ -149,7 +152,7 @@ export function CardDetail({ cc, club, sport, onUse, onSell, onClose, onTrial, o
             </div> : <span className="eyebrow">Match skills</span>}
             <p className="note astra-grade-note">{breakdown
               ? rc.ovr + ' UT OVR sets this card’s value for squads and challenges. These scores are relative to UT OVR. Match skills show the exact attributes used on the field.'
-              : 'Key skills in a match, before team bonuses. ' + (sport === 'soccer' ? '' : 'Match rating uses the season and position on the full skill scale.')}</p>
+              : 'Featured skills before team bonuses. Find level targets under All attributes. ' + (sport === 'soccer' ? '' : 'Match rating uses the season and position on the full skill scale.')}</p>
             <div className="ut-keys">
               {face.map(([c, n, v]) => (
                 <span key={c} className={'ut-key' + ((breakdown ? (weights[c] ?? 0) >= 0.15 : top.some(([code]) => code === c)) ? ' main' : '')}>

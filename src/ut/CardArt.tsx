@@ -1,3 +1,4 @@
+import { cardSkills } from './card-skills';
 import { hashString } from '../engine/rng';
 import { cardLook } from '../game/pixel/looks';
 import { appearanceLoaded } from '../game/pixel/appearance';
@@ -222,7 +223,7 @@ export function UtCard({ rc, w, level = 1, attrs, pose = 'stand', tilt, slot, cl
           <b className="utc-name">{name}</b>
           {attrs && (
             <span className="utc-attrs">
-              {rc.key.map(([c, , v]) => (
+              {cardSkills(rc).map(([c, , v]) => (
                 <span key={c}>
                   <b>{v}</b>
                   <i>{c}</i>

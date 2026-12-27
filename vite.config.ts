@@ -59,6 +59,10 @@ export default defineConfig(({ mode }) => {
   const version = buildVersion();
   return {
     base: './',
+    // Astra: load the large roster files through JSON.parse. Every JSON
+    // import uses its default export. This avoids millions of parsed JS
+    // nodes when a phone opens a new sport or the build verifies a roster.
+    json: { stringify: true },
     plugins: [react({ jsxRuntime: 'classic' }), ...(artifact ? [viteSingleFile()] : [pwa(version)])],
     define: { __APP_VERSION__: JSON.stringify(version), __SOCCER__: JSON.stringify(!artifact) },
     // Claude 2026-11-01: the artifact build is one IIFE, which can't hold soccer's lazily loaded data
