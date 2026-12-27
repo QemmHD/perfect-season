@@ -10,7 +10,7 @@ import { hooper, SPOTS } from '../game/hoops2/ratings';
 import type { Hooper } from '../game/hoops2/types';
 import type { Pool } from './pool';
 import { rateCard, toHooper } from './rate';
-import { type Lineup, rateSquad, slotsFor, SOCCER_FORMATIONS, type SquadRating } from './squad';
+import { FORMATIONS, type Formation, type Lineup, rateSquad, slotsFor, SOCCER_FORMATIONS, type SquadRating } from './squad';
 import type { CardForPitch } from '../game/soccer2/arcade';
 import type { CardLine, RatedCard, UtSport } from './types';
 
@@ -48,8 +48,20 @@ export function lineupOf(sq: SquadCards): Lineup {
   return Object.fromEntries(Object.entries(sq).map(([s, c]) => [s, rateCard(c.line, c.level)]));
 }
 
+/** Read the actual eleven, never the receiving phone's editor setting.
+ * Missing, duplicated and mixed-shape lineups keep the old fallback. */
+function shapeOf(sq: SquadCards): Formation | undefined {
+  const cards = Object.values(sq);
+  if (cards.length !== 11 || new Set(cards.map((c) => c.line.pid)).size !== 11) return;
+  return FORMATIONS.find((f) => SOCCER_FORMATIONS[f].every(({ id, pos }) => {
+    const line = sq[id]?.line;
+    return line?.sport === 'soccer' && line.pos.includes(pos!) &&
+      (line.pos[0] === 'GK') === (id === 'GK');
+  }));
+}
+
 export function ratingOf(sport: UtSport, sq: SquadCards): SquadRating {
-  return rateSquad(sport, lineupOf(sq));
+  return rateSquad(sport, lineupOf(sq), sport === 'soccer' ? shapeOf(sq) : undefined);
 }
 
 // ---------- basketball ----------
@@ -142,18 +154,20 @@ export interface Teams {
 // ---------- soccer (Claude 2026-11-01) ----------
 
 /** A squad's cards as the soccer match plays them: rated at their level, in a fixed order (by slot). */
-export function pitchCardsOf(sq: SquadCards): CardForPitch[] {
+export function pitchCardsOf(sq: SquadCards, useFormation = true): CardForPitch[] {
+  const formation = useFormation ? shapeOf(sq) : undefined;
   return Object.entries(sq)
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-    .map(([, c]) => {
+    .map(([slot, c]) => {
       const rc = rateCard(c.line, c.level);
       const l = c.line;
-      return { pid: l.pid, name: l.name, pos: l.pos, ovr: rc.ovr, attrs: { ...rc.attrs }, ht: l.ht, num: l.num, season: l.season, fr: l.fr, abbr: l.abbr, teamName: l.teamName, c1: l.c1, c2: l.c2 };
+      const selection = formation && { formation, slot };
+      return { ...selection, pid: l.pid, name: l.name, pos: l.pos, ovr: rc.ovr, attrs: { ...rc.attrs }, ht: l.ht, num: l.num, season: l.season, fr: l.fr, abbr: l.abbr, teamName: l.teamName, c1: l.c1, c2: l.c2 };
     });
 }
 
-export function teamsOf(sport: UtSport, mine: SquadCards, theirs: SquadCards, seed: string): Teams {
-  if (sport === 'soccer') return { soccerCards: { us: pitchCardsOf(mine), them: pitchCardsOf(theirs) } };
+export function teamsOf(sport: UtSport, mine: SquadCards, theirs: SquadCards, seed: string, useFormation = true): Teams {
+  if (sport === 'soccer') return { soccerCards: { us: pitchCardsOf(mine, useFormation), them: pitchCardsOf(theirs, useFormation) } };
   if (sport === 'nba') {
     const a = fiveOfSquad(mine);
     const b = fiveOfSquad(theirs);

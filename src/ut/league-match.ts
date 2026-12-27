@@ -2,7 +2,6 @@
 import type { Teams } from './teams';
 import type { Pool } from './pool';
 import type { LeagueTeam } from './league-state';
-import { SOCCER_FORMATIONS } from './squad';
 import { rateCard, toHooper } from './rate';
 import { matchGrade } from './scouting';
 import { withLeagueForm } from './league-form';
@@ -23,20 +22,16 @@ export function applyLeagueTeams(
       const rc = pool.base.get(id);
       return rc ? [[rc.line.pid, rc] as const] : [];
     }));
-    // Arcade drafts a 4-3-3 by rating. Pin a multi-position rival to the
-    // role it earned in this XI so it cannot displace a specialist, e.g.
-    // a strong DM/CB at centre-back forcing a CB into midfield.
-    const slots = team?.formation && SOCCER_FORMATIONS[team.formation];
-    const roles = new Map(team?.players.map((p) => [
-      p.cardId, slots?.find((slot) => slot.id === p.slot)?.pos
-    ]));
+    // A saved season opponent has an exact slot for each card. Preserve
+    // every eligible role on the card, even when its active slot is secondary.
+    const slots = new Map(team?.players.map((p) => [p.cardId, p.slot]));
     const them = pitch.them.map((p) => {
       const rc = editions.get(p.pid);
       if (!rc || rc.line.season !== p.season || rc.line.fr !== p.fr) return p;
       const live = withLeagueForm(rc, form[rc.line.id] ?? 0);
-      const role = roles.get(rc.line.id);
-      const pos = role && rc.line.pos.includes(role) ? [role] : p.pos;
-      return { ...p, pos, ovr: live.ovr, attrs: { ...live.attrs } };
+      const slot = slots.get(rc.line.id);
+      const selection = team?.formation && slot ? { slot, formation: team.formation } : {};
+      return { ...p, ...selection, ovr: live.ovr, attrs: { ...live.attrs } };
     });
     return { ...teams, soccerCards: { us: pitch.us, them } };
   }

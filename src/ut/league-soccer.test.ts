@@ -142,7 +142,7 @@ describe.runIf(SPORT === 'soccer')('soccer Club Season', () => {
     expect(JSON.stringify(original)).toBe(before);
   });
 
-  it('keeps versatile rivals in their booked roles when Arcade selects its 4-3-3', () => {
+  it('keeps versatile rivals in their booked roles in open play', () => {
     for (let round = 0; round < 19; round++) {
       const active = { ...initial.league!.active, round };
       const ut = { ...initial, league: { ...initial.league!, active } };
@@ -151,13 +151,18 @@ describe.runIf(SPORT === 'soccer')('soccer Club Season', () => {
       const match = teamsOf('soccer', xi, xi, 'slot assignments');
       const pitch = applyLeagueTeams(match, pool, o.form, o.team).soccerCards!;
       const slots = SOCCER_FORMATIONS[o.team.formation!];
+      const side = cardSquad(pitch.them, { ...o.team, c1: '#000', c2: '#fff' });
+      expect(side.shape?.formation).toBe(o.team.formation);
       for (const p of o.team.players) {
         const card = pool.byId.get(p.cardId)!;
         const player = pitch.them.find((x) => x.pid === card.pid)!;
-        expect(player.pos).toEqual([slots.find((x) => x.id === p.slot)!.pos]);
+        expect(player.slot).toBe(p.slot);
+        expect(player.pos).toEqual(card.pos);
+        const active = side.shape!.slots[p.slot];
+        expect(active.id).toBe(card.pid + ':' + card.season + ':' + card.fr);
+        expect(active.pos).toBe(slots.find((x) => x.id === p.slot)!.pos);
         expect(pitch.us.find((x) => x.pid === card.pid)!.pos).toEqual(card.pos);
       }
-      const side = cardSquad(pitch.them, { ...o.team, c1: '#000', c2: '#fff' });
       expect(side.gk.pos).toBe('GK');
       expect(side.def.map((p) => p.pos)).toEqual(['FB', 'CB', 'CB', 'FB']);
       expect(side.fwd.map((p) => p.pos)).toEqual(['W', 'ST', 'W']);
