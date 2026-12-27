@@ -12,7 +12,7 @@ import { mocapJoints, mocapKey } from '../pixel/mocap';
 import { dribbleStance, motionFor, SpriteBudget } from '../pixel/motion';
 import { drawGate } from '../pixel/ready';
 import { type ArtScale, ART_C, type ArtSprite, blitSprite, quantPx, toView } from '../pixel/art-scale';
-import { drawGroundMark } from '../pixel/ground';
+import { drawGroundMark, MARK_COLOR } from '../pixel/ground';
 import { courtTexture, type FieldTex } from '../pixel/persp';
 import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import * as P from '../pixel/poses';
@@ -125,6 +125,8 @@ export class HoopsRenderer {
     this.wingMarks = [];
     this.memos.clear();
   }
+  /** Selected player in a local defensive series. The offense HUD is untouched. */
+  defense?: { selected: number; pressing: boolean; stealWindow(p: Possession): boolean };
   private budget = new SpriteBudget();
   private looks = new Map<string, Look>();
   private memos = new Map<string, Memo>();
@@ -192,10 +194,15 @@ export class HoopsRenderer {
     const dt = this.lastReal === null ? 0 : Math.max(0, Math.min(0.25, real - this.lastReal));
     this.lastReal = real;
     const sub = subjectOf(p);
+    const guard = this.defense && p.bodies[this.defense.selected];
+    if (guard) {
+      sub.defender = guard;
+      sub.outlets = [guard];
+    }
     const ref = p.ball?.kind === 'shot' ? p.ball.who : p.handler;
     const man = ref !== null ? p.bodies[ref] : null;
-    const yaw = this.replay ? this.cs.yaw : man ? yawFor(man, guardOf(p, man.idx), this.cs.yaw) : this.cs.yaw;
-    const zoom = this.replay ? CAM.replay : this.clutch && !this.reduced ? CAM.clutch : 1;
+    const yaw = this.replay ? this.cs.yaw : man ? yawFor(man, guard ?? guardOf(p, man.idx), this.cs.yaw) : this.cs.yaw;
+    const zoom = this.replay ? CAM.replay : guard ? 0.92 : this.clutch && !this.reduced ? CAM.clutch : 1;
     this.cs = camStep(this.cs, { W: this.W, H: this.H, box: this.box, rim: { ...RIM, h: RIM_H }, subject: sub, mode: cameraMode('nba'), yaw, zoom, spot: this.replay }, dt, this.reduced);
     this.c3 = camOf(this.cs, this.W, this.H, this.box);
   }
@@ -479,6 +486,79 @@ export class HoopsRenderer {
     return target;
   }
 
+  /** A tap may hit a teammate anywhere between the shoes and shoulders.
+   * Prioritize the closest body in a crowded lane and the edge arrows outside. */
+  defenderAt(p: Possession, x: number, y: number): number | null {
+    if (!this.c3 || !this.defense) return null;
+    const edge = wingAt(this.wingMarks, x, y);
+    if (edge !== null && p.bodies[edge]?.side === 'D') return edge;
+    let best: number | null = null, score = 27;
+    for (const d of p.bodies) {
+      if (d.side !== 'D') continue;
+      const foot = this.at(d.cx, d.cz);
+      const head = this.at(d.cx, d.cz, d.h + d.p.ht / 12);
+      const u = Math.max(0, Math.min(1, (foot.y - y) / Math.max(1, foot.y - head.y)));
+      const gap = Math.hypot(x - (foot.x + (head.x - foot.x) * u), y - (foot.y + (head.y - foot.y) * u));
+      const value = gap + 0.10 * Math.abs(y - (head.y + foot.y) / 2);
+      if (value < score) {
+        score = value;
+        best = d.idx;
+      }
+    }
+    return best;
+  }
+
+  private guardMark(ctx: CanvasRenderingContext2D, p: Possession) {
+    const state = this.defense!;
+    const d = p.bodies[state.selected];
+    const f = this.at(d.cx, d.cz);
+    const h = this.at(d.cx, d.cz, d.h + d.p.ht / 12);
+    const target = p.ball?.kind === 'loose' ? p.ball.to : p.handler !== null ? p.bodies[p.handler] : p.ball?.to;
+    const r = Math.max(10, Math.min(29, f.s * 1.65));
+    const color = d.stunUntil > p.t || d.winded ? '#ff9d57' : state.pressing ? '#ffdc89' : MARK_COLOR.you;
+    const aspect = Math.max(0.42, Math.sin(pitchAt(this.c3, d.cx, d.cz)));
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.scale(1, aspect);
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#041b28';
+    ctx.stroke();
+    ctx.lineWidth = 2.3;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    if (target) {
+      const aim = this.at(target.cx, target.cz);
+      ctx.rotate(Math.atan2((aim.y - f.y) / aspect, aim.x - f.x));
+      const reach = state.stealWindow(p);
+      if (reach) {
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 3, -0.94, 0.94);
+        ctx.strokeStyle = MARK_COLOR.target;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+      ctx.fillStyle = reach ? MARK_COLOR.target : color;
+      ctx.beginPath();
+      ctx.moveTo(r + 9, 0);
+      ctx.lineTo(r + 2, -5);
+      ctx.lineTo(r + 2, 5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+    if (h.x > 15 && h.x < this.W - 15) this.chip(d.p.tag, h.x, h.y - 24, color, 4);
+    if (p.ball?.kind === 'loose' && target) {
+      const at = this.at(target.cx, target.cz);
+      ctx.beginPath();
+      ctx.ellipse(at.x, at.y, Math.max(7, at.s), Math.max(3.5, at.s * 0.58), 0, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ffd579';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+
   draw(ctx: CanvasRenderingContext2D, p: Possession, real: number, fx: Fx) {
     // the first frame waits for the clips and looks (players-3, pixel/ready.ts)
     if (!drawGate('nba')) return;
@@ -502,7 +582,7 @@ export class HoopsRenderer {
     ctx.translate(sx, sy);
     this.drawFloorNow(ctx);
     this.drawBoard(ctx);
-    const call = p.playCall;
+    const call = this.defense ? null : p.playCall;
     if (!this.replay && !p.end && !p.meter && !p.finish && call && call.until > p.t && call.kind !== 'space') {
       const actor = p.bodies[call.actor];
       if (actor && actor.idx !== p.handler) {
@@ -514,7 +594,7 @@ export class HoopsRenderer {
         this.chip(call.pop ? 'POP' : call.kind === 'iso' ? 'ISO' : call.kind === 'cut' || call.rolling ? 'CUT' : 'SCREEN', to.x, to.y - 11, '#b4ffe6', 1);ctx.restore();
       }
     }
-    if(!this.replay&&p.ball?.kind==='loose'&&p.rebounder!==undefined){
+    if(!this.defense&&!this.replay&&p.ball?.kind==='loose'&&p.rebounder!==undefined){
       const b=p.bodies[p.rebounder],f=this.at(b.cx,b.cz),to=this.at(p.ball.to.cx,p.ball.to.cz);
       ctx.strokeStyle='#19e3c9';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(f.x,f.y,Math.max(6,f.s*1.7),Math.max(2,f.s*.6),0,0,Math.PI*2);ctx.stroke();
       ctx.strokeStyle='#ffd579bb';ctx.setLineDash([3,3]);ctx.beginPath();ctx.ellipse(to.x,to.y,Math.max(6,to.s*2),Math.max(2,to.s*.7),0,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);
@@ -526,9 +606,10 @@ export class HoopsRenderer {
       const tall = (drawnHeight('nba', b.p.ht) / 12) * f.s;
       drawGroundMark(ctx, { x: f.x, y: f.y, shoulderPx: shoulderWidthPx(b.p.ht, b.p.wt, tall), pitch: pitchAt(this.c3, b.cx, b.cz), lift: b.h / (b.p.ht / 12) });
     }
+    if (this.defense) this.guardMark(ctx, p);
     // A brief mark on the floor where a set defender just stopped
     // the drive. Paint it under the athletes and keep the overlay clear.
-    if (!this.replay && this.showOdds && p.handler !== null) {
+    if (!this.replay && (this.showOdds || this.defense) && p.handler !== null) {
       const wall = wallAt(p);
       if (wall) {
         const h = p.bodies[p.handler];
@@ -620,10 +701,15 @@ export class HoopsRenderer {
     // sweat, sparks and confetti
     fx.juice?.draw(ctx);
     // the shot meter and the contest on the shooter
-    this.drawMeter(ctx, p, real, headOf);
+    if (!this.defense) this.drawMeter(ctx, p, real, headOf);
+    else if ((p.meter || p.finish) && p.handler !== null) {
+      const head = headOf[p.handler];
+      const grade = closeoutCap(contestOf(p, p.bodies[p.handler]), p.meter?.room);
+      if (head) this.chip(CONTEST_TEXT[grade], head.x, head.y - 20, grade === 'open' ? '#ff735d' : grade === 'light' ? '#ffd579' : MARK_COLOR.target, 5);
+    }
     // the pass target (NBA-16): a teal ring at his feet, his name and his shot as it will be when the
     // ball gets there (his man closing out while it's in the air: catchChance), not as he stands now
-    const showTargets = (!p.meter && !p.finish) || canDish(p);
+    const showTargets = !this.defense && ((!p.meter && !p.finish) || canDish(p));
     if (p.target !== null && p.handler !== null && showTargets) {
       const m = p.bodies[p.target];
       const h = headOf[p.target];
@@ -640,7 +726,7 @@ export class HoopsRenderer {
     }
     // the handler's name over his head (the contest grade takes its place while he shoots); at his
     // feet his sprint's stamina while it isn't full, and his shot % from here
-    if (p.handler !== null && !p.ball && !p.meter) {
+    if (!this.defense && p.handler !== null && !p.ball && !p.meter) {
       const b = p.bodies[p.handler];
       const h = headOf[b.idx];
       if (h) this.chip(b.p.tag, h.x, h.y - 21, p.fire === b.idx ? '#ffb02e' : '#ffffff', 4);
@@ -664,11 +750,11 @@ export class HoopsRenderer {
     }
     // Distant outlet arrows double as pass targets. Keep the normal court tap
     // when a teammate is visible, including the one-touch window on a catch.
-    this.wingMarks = !this.replay && !p.end && showTargets && (p.handler !== null || p.ball?.kind === 'pass')
-      ? wings(p.bodies.filter(b => b.side === 'O' && b.idx !== (p.handler ?? p.ball?.who)).map(b => {
+    this.wingMarks = !this.replay && !p.end && (this.defense || (showTargets && (p.handler !== null || p.ball?.kind === 'pass')))
+      ? wings(p.bodies.filter(b => this.defense ? b.side === 'D' : b.side === 'O' && b.idx !== (p.handler ?? p.ball?.who)).map(b => {
           const foot = this.at(b.cx,b.cz);
           const head = this.at(b.cx,b.cz,b.h+b.p.ht/12);
-          return { idx:b.idx, x:foot.x, y:(head.y+foot.y)/2, selected:p.target === b.idx, text:b.p.num === null ? b.p.pos : String(b.p.num) };
+          return { idx:b.idx, x:foot.x, y:(head.y+foot.y)/2, selected:(this.defense?.selected ?? p.target) === b.idx, text:b.p.num === null ? b.p.pos : String(b.p.num) };
         }), this.W, this.box)
       : [];
     drawWings(ctx, this.wingMarks);
