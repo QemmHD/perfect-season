@@ -2096,7 +2096,7 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
   // reaching in on the dribble: a thief against a loose handle
   // (and the help, digging at a drive into the paint: a driver who barrels into traffic gives it up
   // sometimes, Claude 2026-11-01)
-  if (!order && (onBall || trapping || helper) && handler && !p.meter && !p.finish && !p.ball && dist(b, handler) < 2.6) {
+  if (!order && p.t >= (p.checkInUntil ?? 0) && (onBall || trapping || helper) && handler && !p.meter && !p.finish && !p.ball && dist(b, handler) < 2.6) {
     // (0.13 a second before: reach-in steals ended one possession in six for even teams; 0.09 until
     // the AI started driving, Claude 2026-11-01)
     // (by steal rating, but not as steeply: a 90 thief against even handles took 1.7x a 75's

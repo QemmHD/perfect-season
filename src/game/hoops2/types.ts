@@ -222,6 +222,8 @@ export interface PossEnd {
 }
 
 export interface Possession {
+  /** Practice only. The ball stays protected on the initial check-in. */
+  checkInUntil?: number;
   /** Local playable defense only. An absent order keeps the seeded AI path. */
   guard?: { idx: number; target?: Pt; pace: number };
   drive?: import('./spacing').Drive;

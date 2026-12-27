@@ -22,6 +22,10 @@ export interface HoopsStopInput {
   skill: number;
   defIQ: number;
   series: object;
+  /** Optional selected defender for a local card trial. */
+  guest?: string;
+  /** Give a human time to take a stance before an AI skill move can end a drill. */
+  practice?: boolean;
 }
 
 const DT = 1 / 60;
@@ -79,6 +83,21 @@ export function hoopsStop(o: HoopsStopInput): StopSession {
   const s = atIndex(o);
   const p = start(s);
   const guard = new Guard();
+  let played = false;
+  if (o.practice) {
+    // The first crossover can otherwise be stripped on the opening tick.
+    // Bring the ball up to the arc before making a read. Input is live now.
+    // Vary the entry across both slots and the top of the key. This is
+    // a practice-only pilot. Matches retain their exact original draws.
+    p.checkInUntil = .5;
+    s.ai.nextThink = .54 + s.ai.rand() * .2;
+    const lane = s.ai.rand() * 2 - 1;
+    s.ai.goal = { cx: 17 + lane * lane, cz: p.bodies[0].cz + 5.8 * lane };
+  }
+  if (o.guest) {
+    const guest = p.bodies.find(b => b.side === 'D' && b.p.id === o.guest);
+    if (guest) guard.selected = guest.idx;
+  }
   let renderer: HoopsRenderer | undefined;
   let ticks = 0, blocked = false, disposed = false;
   let result: StopResult | null = null;
@@ -134,6 +153,7 @@ export function hoopsStop(o: HoopsStopInput): StopSession {
   }
 
   return {
+    get played() { return played; },
     step(input: StopInput) {
       if (disposed || result) return result;
       const tap = input.tap && renderer ? renderer.defenderAt(p, input.tap.x, input.tap.y) : null;
@@ -141,6 +161,7 @@ export function hoopsStop(o: HoopsStopInput): StopSession {
       const d = p.bodies[guard.selected];
       const stick = renderer?.stickToCourt(input.x, input.y, d) ?? { cx: -input.y, cz: input.x };
       guard.control(p, input, stick);
+      if (p.guard) played = true;
       if (!p.end) step(p, DT, decide(p, s.ai));
       guard.follow(p);
       if (renderer) sound();

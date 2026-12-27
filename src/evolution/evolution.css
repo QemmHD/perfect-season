@@ -1,5 +1,6 @@
 .evo-top button,
 .evo-segment button,
+.camp-modes button,
 .camp-overlay > button,
 .rivals-rung > button,
 .evo-section-label > button,
@@ -166,6 +167,34 @@
   background: #173a42;
   color: #b9fff5;
   box-shadow: 0 2px 10px #0004;
+}
+/* Codex (OpenAI) · Keep both sides of a sport within one thumb tap. */
+.camp-modes {
+  display: flex;
+  border-bottom: 1px solid var(--evo-line);
+  margin-bottom: 14px;
+}
+.camp-modes button {
+  flex: 1;
+  min-height: 46px;
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--evo-muted);
+  letter-spacing: .85px;
+  border-bottom: 3px solid transparent;
+}
+.camp-modes button[aria-pressed='true'] {
+  background: linear-gradient(transparent, #f8bc3810);
+  color: var(--gold);
+  border-color: currentColor;
+}
+.camp-modes span {
+  margin-left: 4px;
+  display: inline-block;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: #ffffff0c;
+  font-size: 10px;
 }
 .camp-drills {
   display: grid;

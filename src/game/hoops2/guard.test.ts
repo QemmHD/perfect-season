@@ -381,3 +381,33 @@ describe('playable local basketball defense', () => {
     }
   });
 });
+
+describe('Lockdown practice', () => {
+  it('allows a defender to take a stance before the first reach and ignores a bare switch', () => {
+    const o = fixture('take-a-stance', .7, 0);
+    const snapshot = JSON.stringify(o.defense);
+    const turn = hoopsStop({ ...o, practice:true, guest:o.defense[3].id });
+    expect(turn.played).toBe(false);
+    turn.step({ ...idle, pressC:true });
+    expect(turn.played).toBe(false);
+    expect(turn.view().ready).toBeLessThan(1);
+    turn.step(press);
+    expect(turn.played).toBe(true);
+    expect(turn.view().b).toBe('PRESS');
+    turn.dispose();
+    expect(JSON.stringify(o.defense)).toBe(snapshot);
+  });
+  it('gives time to react, then accepts the first real result only', () => {
+    for (let i=0; i<24; i++) {
+      const turn = hoopsStop({ ...fixture('start-'+i,.68,.4), practice:true });
+      const action = [idle, tap, press][i%3];
+      for (let t=0;t<30;t++) expect(turn.step(action)).toBeNull();
+      let result;
+      for (let t=0; t<MAX_STEPS && !result; t++) result = turn.step(action);
+      expect(result).toBeTruthy();
+      expect(turn.step(tap)).toBe(result);
+      expect(turn.played).toBe(action !== idle);
+      turn.dispose();
+    }
+  });
+});

@@ -1,3 +1,5 @@
+import { DefenseCamp } from './DefenseCamp';
+import { defenseDrills, defenseReview, defending, defensiveTips } from './defense-camp';
 import { reviewDrill } from './rep-review';
 import { progressChanged } from '../lib/save-events';
 import { ArrowMark, DrillMark, MedalMark } from './Marks';
@@ -29,7 +31,7 @@ import { loadAttrs } from '../game/attrs';
 import { matchdayArt } from '../ui/MatchdayArt';
 import { Confetti } from '../ui/common';
 import { getPool } from '../ut/pool';
-import { cardToHooper, cardToFb, lineupOf, fiveOfSquad, offenseOfSquad, pitchCardsOf, type Teams } from '../ut/teams';
+import { cardToHooper, cardToFb, lineupOf, fiveOfSquad, offenseOfSquad, defenseOfSquad, pitchCardsOf, type Teams } from '../ut/teams';
 import { setSoccerFormation, startersComplete } from '../ut/squad';
 import {
   HOOPS_DRILLS,
@@ -38,7 +40,8 @@ import {
   type DrillDef,
 } from './training';
 
-const DRILLS = pick({ nba: HOOPS_DRILLS, nfl: FOOTBALL_DRILLS, soccer: SOCCER_DRILLS });
+const attacks = pick({ nba: HOOPS_DRILLS, nfl: FOOTBALL_DRILLS, soccer: SOCCER_DRILLS });
+const DRILLS = [...attacks, ...defenseDrills[SPORT]];
 const STORE = 'perfect-season:training:' + SPORT;
 function bests(): Record<string, number> {
   try {
@@ -53,6 +56,7 @@ export function Training({
   autoplay = false,
   fromClub = false,
   useSquad = false,
+  startOnDefense = false,
   trial,
 }: {
   profile: Profile;
@@ -60,6 +64,7 @@ export function Training({
   autoplay?: boolean;
   fromClub?: boolean;
   useSquad?: boolean;
+  startOnDefense?: boolean;
   trial?: ClubCard;
 }) {
   const [drill, setDrill] = useState<DrillDef | null>(null),
@@ -74,6 +79,7 @@ export function Training({
     [loading, setLoading] = useState(false),
     [error, setError] = useState('');
   const alive = useRef(true);
+  const attributes = useRef<Awaited<ReturnType<typeof loadAttrs>> | null>(null);
   const [soccer, setSoccer] = useState<SoccerGame | null>(null);
   useEffect(() => {
     alive.current = true;
@@ -82,6 +88,10 @@ export function Training({
   const star = trial?.rc;
   const guest = star?.line.pid;
   const plan = star && cardTrial(star);
+  const [defensive, setDefensive] = useState(() => plan ? defending(plan.drills[0]) : startOnDefense);
+  const available = plan ? plan.drills.map(id => DRILLS.find(d => d.id === id)!) : DRILLS;
+  const fronts = available.filter(d => !defending(d.id));
+  const backs = available.filter(d => defending(d.id));
   const lineup = useMemo(() => campSide(0.94, guest ? [guest] : []), [guest]);
   const [starters, setStarters] = useState<string[]>([]);
   const rivals = useMemo(() => campRival(pressure, starters.length > 0 ? starters :
@@ -89,7 +99,7 @@ export function Training({
   const successes = results.filter((r) => r.success).length,
     done = results.length >= 10;
   useEffect(() => {
-    if (!done || !drill) return;
+    if (!done || !playing || !drill) return;
     const next = {
       ...records,
       [drill.id]: Math.max(records[drill.id] ?? 0, successes),
@@ -108,8 +118,11 @@ export function Training({
       let t: Teams | null = null;
       let skip: string[] = [];
       // Start loading during the briefing instead of revealing a dark court under a live clock.
-      void pixelReady(SPORT);
-      if (!SOCCER && !star) void loadAttrs();
+      const warm = pixelReady(SPORT);
+      if (!SOCCER && defending(d.id)) {
+        attributes.current = await loadAttrs();
+        if (!alive.current) return;
+      } else if (!SOCCER && !star) void loadAttrs();
       if (SOCCER) {
         const game = soccer ?? await loadSoccerGame();
         if (!alive.current) return;
@@ -122,7 +135,11 @@ export function Training({
         const level=trial.oc.level;
         if(FOOTBALL){
           const seed='trial:'+d.id;
-          t=trialFootball(offenseOf(lineup,attrs,seed),defenseOf(rivals,attrs,'def:'+seed),cardToFb(line,level,pos));
+          const hero=cardToFb(line,level,pos);
+          if (defending(d.id)) {
+            const local=trialFootball(offenseOf(rivals,attrs,seed), defenseOf(lineup,attrs,'camp:def'),hero);
+            t={defense:local.rivalDefense};
+          } else t=trialFootball(offenseOf(lineup,attrs,seed),defenseOf(rivals,attrs,'def:'+seed),hero);
         } else {
           const hero=cardToHooper(line,level,pos);
           t={five:trialFive(fiveOf(lineup,attrs),hero)};
@@ -143,9 +160,10 @@ export function Training({
           );
         skip = Object.values(cards).map((c) => c.line.pid);
         if (SOCCER) t = { soccerCards: { us: pitchCardsOf(cards), them: [] } };
-        else if (FOOTBALL) t = { offense: offenseOfSquad(cards, 'camp') };
+        else if (FOOTBALL) t = defending(d.id) ? { defense: defenseOfSquad(cards,'camp:def') } : { offense: offenseOfSquad(cards, 'camp') };
         else t = fiveOfSquad(cards);
       }
+      if (defending(d.id)) await warm;
       if (!alive.current) return;
       setStarters(skip);
       setTeams(t);
@@ -165,7 +183,7 @@ export function Training({
   const attempt = (a: Attempt) =>
     setResults((r) => (r.length < 10 ? [...r, a] : r));
   if (brief && drill) {
-    const tips = SOCCER ? soccerTips(drill.id) : FOOTBALL
+    const tips = defending(drill.id) ? defensiveTips(SPORT,drill.id) : SOCCER ? soccerTips(drill.id) : FOOTBALL
       ? drill.id === 'kick'
         ? [
             'Tap KICK on the gold button to start the meter.',
@@ -234,10 +252,19 @@ export function Training({
     // guest. Pick contrasting practice whites or darks for their opponents.
     const home={c1:'#082f38',c2:'#19e3c9'};
     const alternate={c1:'#8e6c32',c2:'#f5b83d'};
-    const against=plan?.versus;
+    const against=plan?.versus && !defending(drill.id);
     const contrast=star&&colorsClash(star.line.c1,'#f6f6f2') ? home : {c1:'#f6f6f2',c2:'#0b2631'};
     const own=star ? against ? contrast : star.line : home;
     const opp=star ? against ? star.line : contrast : alternate;
+    if (defending(drill.id)) return (
+      <DefenseCamp key={round} drill={drill} attrs={attributes.current} lineup={lineup} rivals={rivals}
+        soccer={soccer} teams={teams} trial={trial} own={own} opp={opp} pressure={pressure} round={round}
+        index={results.length} successes={successes} attempt={attempt} leave={()=>setPlaying(false)}
+        restart={() => {
+          setResults([]);
+          setRound(n=>n+1);
+        }}/>
+    );
     if (SOCCER && soccer) {
       const ourClub = { name: 'Camp', abbr: 'YOU', c1: '#19e3c9', c2: '#082f38' };
       const rivalClub = { name: 'Training', abbr: 'DEF', c1: '#9b7bff', c2: '#5b3fd1' };
@@ -340,7 +367,7 @@ export function Training({
     );
   }
   if (done && drill && playing) {
-    const review=reviewDrill(drill.id,results);
+    const review=defending(drill.id) ? defenseReview(SPORT,drill.id,results) : reviewDrill(drill.id,results);
     return (
       <div className="screen evo-screen camp-results">
         {star ? <img src={portraitUrl(star.line)} className="trial-bust" alt={star.line.name} /> : <div className="camp-medal">
@@ -350,7 +377,7 @@ export function Training({
           {successes >= drill.target ? 'DRILL CONQUERED' : 'KEEP BUILDING'}
         </span>
         <h1 className="disp">
-          {successes >= 8
+          {successes >= Math.max(8,drill.target)
             ? 'DIALED IN.'
             : successes >= drill.target
               ? 'GAME READY.'
@@ -401,13 +428,13 @@ export function Training({
             <img className="matchday-photo" src={matchdayArt[SPORT]} alt="" draggable="false" />
             <img className="trial-player" src={portraitUrl(star.line)} alt="" draggable="false"/>
             <div className="camp-title">
-              <span className="eyebrow">{plan.versus?'PLAY AGAINST':'PLAY WITH'} · {star.pos}</span>
+              <span className="eyebrow">{plan.versus?'PLAY AS OR FACE':'PLAY WITH'} · {star.pos}</span>
               <h1 className={star.line.name.length>16?"disp trial-long":"disp"}>{star.line.name}</h1>
               <p>{star.line.abbr} · {seasonText(star.line)}</p>
               <b className="trial-grade"><em className="disp">{matchGrade(star)}</em> {scoutReport(star).role}</b>
             </div>
           </div>
-          <p className="trial-cue">{plan.cue}{(FOOTBALL && star.pos!=='K' || plan.versus) && ' Follow the white ring.'}</p>
+          <p className="trial-cue">{plan.cue}{(FOOTBALL && star.pos!=='K' && !plan.versus) && ' Follow the white ring.'}</p>
         </> : <div className={'camp-hero matchday-art art-' + SPORT}>
           <img className="matchday-photo" src={matchdayArt[SPORT]} alt="" draggable="false" />
           <div className="camp-title">
@@ -429,7 +456,7 @@ export function Training({
             </div>
           </div>}
           <div>
-            <span className="eyebrow">DEFENSIVE PRESSURE</span>
+            <span className="eyebrow">PRACTICE DIFFICULTY</span>
             <div className="evo-segment">
               {['RELAXED', 'GAME DAY', 'INTENSE'].map((v, i) => (
                 <button
@@ -443,11 +470,21 @@ export function Training({
             </div>
           </div>
         </div>
+        {backs.length > 0 && fronts.length > 0 &&
+          <div className="camp-modes" role="group" aria-label="Drill type">
+            <button aria-pressed={!defensive} onClick={() => setDefensive(false)}>
+              {SOCCER ? 'ATTACK' : 'OFFENSE'} <span>{fronts.length}</span>
+            </button>
+            <button aria-pressed={defensive} onClick={() => setDefensive(true)}>
+              DEFENSE <span>{backs.length}</span>
+            </button>
+          </div>}
         <div className="camp-drills">
-          {(plan ? plan.drills.map(id=>DRILLS.find(d=>d.id===id)!) : DRILLS).map((d, i) => (
+          {(defensive ? backs : fronts).map((d, i) => (
             <button
               key={d.id}
               className="camp-drill"
+              data-drill={d.id}
               disabled={loading}
               onClick={() => start(d)}
               style={{ '--drill-index': i } as React.CSSProperties}
@@ -483,7 +520,7 @@ export function Training({
           </p>
         )}
         <p className="camp-footnote">
-          {trial ? '10 attempts per drill. Your squad, XP and coins stay the same.' : 'Ten attempts. Real match controls. Unlimited retries.'}
+          {trial ? '10 attempts per drill. Your squad, XP and coins stay the same.' : 'Ten attempts. Unlimited retries. Only stops you play count in defensive drills.'}
         </p>
       </div>
     </div>

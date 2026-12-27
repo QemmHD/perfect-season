@@ -282,3 +282,36 @@ describe('one defender controls a real play', () => {
     expect(s.view().cue).toBe('Throwaway');
   });
 });
+
+describe('Third Down camp', () => {
+  it('starts on a selected defensive card and only counts live input', () => {
+    const cfg = config('third-down-first');
+    const ref = new FootballStop(cfg);
+    const guest = ref.play.bodies.find(b => b.side === 'D' && b.slot !== 'MLB')!.p.id;
+    ref.dispose();
+    const turn = new FootballStop({ ...cfg, practice:{yards:6, guest} });
+    expect(turn.selected.p.id).toBe(guest);
+    expect(turn.view().clock).toContain('3RD & 6');
+    turn.step({...idle,pressC:true});
+    turn.step({...idle,pressA:true});
+    expect(turn.played).toBe(false);
+    turn.step({...idle,b:true});
+    expect(turn.played).toBe(true);
+    turn.dispose();
+    expect(cfg.series.checkpoint).toBeUndefined();
+  });
+  it('ends after the one legal down without settling a drive or accepting a late action', () => {
+    for (let i=0; i<50; i++) {
+      const cfg = config('third-down-'+i);
+      const turn = new FootballStop({...cfg,practice:{yards:i%10+1}});
+      let result: StopResult | null = null;
+      for (let t=0; t<3600 && !result; t++) result = turn.step(idle);
+      expect(result).toBeTruthy();
+      expect(['SACK','HELD','INT','FUM','SAF','FIRST','TD']).toContain(result!.mark);
+      expect(turn.step({...idle,pressA:true})).toBe(result);
+      expect(turn.played).toBe(false);
+      expect(cfg.series.checkpoint).toBeUndefined();
+      turn.dispose();
+    }
+  });
+});

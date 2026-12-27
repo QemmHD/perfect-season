@@ -33,6 +33,8 @@ export interface FootballStopInput {
   defIQ: number;
   drives?: number;
   series?: FootballStopSeries;
+  /** Practice only. A fresh third down ends at the line to gain. No fixture ledger. */
+  practice?: { yards: number; guest?: string };
 }
 
 const DT = 1 / 60;
@@ -158,6 +160,9 @@ export class FootballStop implements StopSession {
   private pause = 0;
   private final: DriveEnd | null = null;
   private result: StopResult | null = null;
+  private drillResult?: StopResult;
+  private manual = false;
+  get played() { return this.manual; }
   private kickError = 0;
   private swatId = -1;
   private swatUntil = -1;
@@ -179,7 +184,13 @@ export class FootballStop implements StopSession {
       cp.state.drives === drives && cp.state.defIQ === defIQ && !cp.state.over;
     const rand = this.ai.rand;
     this.ai.rand = () => { this.rolls++; return rand(); };
-    if (cp && take) {
+    if (config.practice) {
+      const g = this.game = newGame(offense, defense, key, DRIVES, defIQ);
+      g.ballOn = 63;
+      g.down = 3;
+      g.toGo = config.practice.yards;
+      g.clock = null;
+    } else if (cp && take) {
       this.game = { ...cp.state, off: offense, def: defense, ends: cp.state.ends.slice() };
       for (let i = 0; i < cp.rolls; i++) this.ai.rand();
     } else {
@@ -193,6 +204,10 @@ export class FootballStop implements StopSession {
     const g = this.game;
     const fourth = g.down === 4 ? fourthDown(g) : 'go';
     const p = this.play = startPlay(g, fourth === 'go' ? chooseCall(g, this.ai) : 'run');
+    const guest = this.config.practice?.guest;
+    if (guest && this.picks === 0) {
+      this.presnap = p.bodies.find(b => b.side === 'D' && b.p.id === guest)?.slot ?? this.presnap;
+    }
     this.selected = p.bodies.find(b => b.slot === this.presnap)!;
     this.aim = null;
     this.sheds.clear();
@@ -317,6 +332,7 @@ export class FootballStop implements StopSession {
         this.nextAt = p.t + COOLDOWN;
         if (p.t >= 0.27 && b.act === 'block') {
           this.sheds.add(b.id);
+          this.manual = true;
           // Work through the contact. A shed buys time, never a free hit.
           const blocker = engagedWith(p, b);
           const move = blocker ? b.p.a.BSH : Math.max(b.p.a.FMV ?? 0, b.p.a.PMV ?? 0);
@@ -364,6 +380,16 @@ export class FootballStop implements StopSession {
     const result = afterPlay(this.game, end);
     this.last = result.flag ? 'Flag · ' + result.flag.kind : end.kind === 'sack' ? 'Sack · ' + end.gain + ' yd'
       : end.kind === 'incomplete' ? end.text : end.gain + ' yd' + (result.firstDown ? ' · First down' : '');
+    if (this.config.practice) {
+      // A replayed down isn't an attempt. Use the same foul enforcement as a match.
+      if (result.flag && !result.firstDown) { this.pause = 44; return; }
+      const mark = result.driveOver ?? (result.firstDown ? 'FIRST' : end.kind === 'sack' ? 'SACK' : 'HELD');
+      const title = mark === 'HELD' ? 'FOURTH DOWN' : mark === 'FIRST' ? 'FIRST DOWN' :
+        mark === 'SACK' ? 'SACK' : TITLES[mark];
+      this.drillResult = { mark, title, detail: this.last };
+      this.pause = 31;
+      return;
+    }
     if (result.driveOver) this.finish(result.driveOver);
     else this.pause = 44;
   }
@@ -382,6 +408,7 @@ export class FootballStop implements StopSession {
         b.vy *= 0.91;
       }
       if (--this.pause > 0) return null;
+      if (this.drillResult) return this.result = this.drillResult;
       if (this.final) return this.complete();
       this.lineUp();
       return null;
@@ -416,6 +443,7 @@ export class FootballStop implements StopSession {
     // Both decisions see the same frame. No action can anticipate a throw
     // just because the AI happened to run first on the main thread.
     const input = this.input(i);
+    if (input) this.manual = true;
     const lane = decide(p, this.game, this.ai);
     step(p, DT, lane, input);
     this.effects();

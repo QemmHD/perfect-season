@@ -58,7 +58,8 @@ function framePitch(r: SoccerRenderer, canvas: HTMLCanvasElement, frame: StopFra
 }
 
 export function soccerStop(input: SoccerStopInput): StopSession {
-  const { advance, view, selectedId, attack } = defensiveTurn(input);
+  const turn = defensiveTurn(input);
+  const { advance, view, selectedId, attack, approach } = turn;
   let renderer: SoccerRenderer | undefined;
   let result: StopResult | null = null;
   let hold = 0;
@@ -66,6 +67,7 @@ export function soccerStop(input: SoccerStopInput): StopSession {
   let frameKey = '';
 
   return {
+    get played() { return turn.played; },
     view() {
       const current = view();
       return result ? { ...current, cue: result.title, ready: 0, readyB: 0 } : current;
@@ -103,7 +105,7 @@ export function soccerStop(input: SoccerStopInput): StopSession {
       r.frameInfo.reduced = frame.reduced;
       r.draw(ctx, attack, {
         names: false, flash: 0, target: null, ours: false,
-        defender: selectedId(), keepOut: r.frameInfo.controls
+        defender: selectedId(), approach: approach(), keepOut: r.frameInfo.controls
       }, kitOf);
     },
     dispose() {

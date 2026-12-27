@@ -3,7 +3,7 @@
 // scripts/soccer/cam.ts harness (one copy of the maths, none replicated). Pure: no DOM.
 import { project, type PCam } from '../pixel/persp';
 import { decide, pilot } from './autopilot';
-import { artOf, ballR, camStep, type CamView, heightK, newCamState, spriteVisible, standsShare, subjectOf, widthAt } from './camera';
+import { artOf, ballR, camStep, type CamView, heightK, newCamState, pitchArt, spriteVisible, standsShare, subjectOf, widthAt } from './camera';
 import { GH, GHALF, GX, kickOff, PL, setupAttack, step } from './engine';
 import { ctrlTagSpot } from './render';
 import type { Attack, Body, Scenario, Squad } from './types';
@@ -37,8 +37,7 @@ export function controlRects(p: Preset): Rect[] {
 const inBox = (q: { x: number; y: number }, b: Rect, m = 0) => q.x >= b.x - m && q.x <= b.x + b.w + m && q.y >= b.y - m && q.y <= b.y + b.h + m;
 
 /** The goal mouth on screen (posts at the line, the bar lifted like the drawing). */
-export function goalOnScreen(cam: PCam) {
-  const hk = heightK(cam.W);
+export function goalOnScreen(cam: PCam, hk = heightK(cam.W)) {
   const pts = [project(cam, GX - GHALF, PL), project(cam, GX + GHALF, PL), project(cam, GX - GHALF, PL, GH * hk), project(cam, GX + GHALF, PL, GH * hk)];
   return { width: pts[1].x - pts[0].x, pts };
 }
@@ -66,16 +65,17 @@ export interface KickOffRow {
 /** One scenario's first frame on a preset. */
 export function kickOffRow(p: Preset, a: Attack): KickOffRow {
   const view = viewOf(p);
-  const cam = camStep(newCamState(), a, view, 1 / 60, a.t);
+  const st = newCamState();
+  const cam = camStep(st, a, view, 1 / 60, a.t);
   const c = subjectOf(a);
   const pc = project(cam, c.x, c.y);
-  const art = artOf(p.W);
+  const art = artOf(p.W) * pitchArt(st.push);
   const mates = a.bodies.filter((b) => b.side === c.side && b.role !== 'gk' && b !== c);
   const on = (b: Body) => {
     const q = project(cam, b.x, b.y);
     return q.x >= 0 && q.x <= p.W && q.y >= p.ins.t && q.y <= p.H - p.ins.b;
   };
-  const g = goalOnScreen(cam);
+  const g = goalOnScreen(cam, heightK(cam.W) * pitchArt(st.push));
   let minPx = Infinity;
   for (const b of a.bodies) if (on(b)) minPx = Math.min(minPx, spriteVisible(b.p.ht / 100, project(cam, b.x, b.y).s, art));
   return {
@@ -131,10 +131,10 @@ export function midAttack(p: Preset, sc: Scenario, pairs: [Squad, Squad][], seed
       out.standsMax = Math.max(out.standsMax, standsShare(cam));
       if (Math.hypot(c.x - GX, PL - c.y) <= 25) {
         out.nearFrames++;
-        if (goalOnScreen(cam).pts.every((g) => g.x >= 0 && g.x <= p.W && g.y >= 0 && g.y <= p.H)) out.goalIn++;
+        if (goalOnScreen(cam, heightK(cam.W) * pitchArt(st.push)).pts.every((g) => g.x >= 0 && g.x <= p.W && g.y >= 0 && g.y <= p.H)) out.goalIn++;
       }
       if (!a.meter) {
-        const head = q.y - spriteVisible(c.p.ht / 100, q.s, art);
+        const head = q.y - spriteVisible(c.p.ht / 100, q.s, art * pitchArt(st.push));
         const tag = ctrlTagSpot(c.p.tag, q.x, q.y, head, q.s, p.W, ctrls);
         out.tagFrames++;
         if (ctrls.some((r) => tag.x < r.x + r.w && r.x < tag.x + tag.w && tag.y < r.y + r.h && r.y < tag.y + tag.h)) out.tagHits++;

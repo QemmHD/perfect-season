@@ -45,10 +45,16 @@ interface Props {
   points: (mark: string) => number | null;
   finish: (mark: string | null) => void;
   quit: () => void;
+  practice?: {
+    title: string;
+    tips: string[];
+    finish: (mark: string, active: boolean) => void;
+    restart: () => void;
+  };
 }
 
 export function DefenseTurn(props: Props) {
-  const { index, total, mine, rival, rivalName } = props;
+  const { index, total, mine, rival, rivalName, practice } = props;
   const live = useRef(props);
   live.current = props;
   const root = useRef<HTMLDivElement>(null);
@@ -58,6 +64,7 @@ export function DefenseTurn(props: Props) {
   const keys = useRef(new Set<string>());
   const done = useRef(false);
   const paused = useRef(false);
+  const active = useRef(false);
   const [sheet, setSheet] = useState(false);
   const [opening, setOpening] = useState(true);
   const [view, setView] = useState<StopView>(intro);
@@ -188,7 +195,8 @@ export function DefenseTurn(props: Props) {
         frame.now = now / 1000;
         elapsed += elapsedFrame;
         if (ended && elapsed >= 1.38) {
-          live.current.finish(ended.mark);
+          if (live.current.practice) live.current.practice.finish(ended.mark, active.current);
+          else live.current.finish(ended.mark);
           return;
         }
         if (!ended && elapsed >= lead) {
@@ -199,7 +207,9 @@ export function DefenseTurn(props: Props) {
             const x = Number(k.has('d')) - Number(k.has('a'));
             const y = Number(k.has('s')) - Number(k.has('w'));
             const mag = Math.max(1, Math.hypot(x, y));
-            ended = session.step(k.size ? { ...i, x: x / mag, y: y / mag } : i);
+            const input = k.size ? { ...i, x: x / mag, y: y / mag } : i;
+            ended = session.step(input);
+            if (practice && session.played) active.current = true;
             i.pressA = i.pressB = i.pressC = false;
             i.tap = undefined;
             bank -= DT;
@@ -210,7 +220,7 @@ export function DefenseTurn(props: Props) {
             if (score === null) throw new Error('Unexpected defensive result');
             done.current = true;
             elapsed = 0;
-            if (!score) {
+            if (!score && (!practice || active.current)) {
               haptic('double');
               crowd.swell(0.65);
               sfx.cheer(0.52);
@@ -248,7 +258,12 @@ export function DefenseTurn(props: Props) {
   }, []);
 
   const cost = result ? props.points(result.mark) ?? 0 : 0;
+  const completed = result && cost === 0 && active.current;
   const hint = view.cue || intro.cue;
+  const heading = result
+    ? practice ? !active.current ? 'COACH COVERED' : completed ? 'REP WON' : 'REP MISSED'
+      : cost ? rivalName.slice(0, 12) + '  +' + cost : 'DEFENSIVE STOP'
+    : practice ? 'REP ' + (index+1) + ' / ' + total : index+1 === total ? 'FINAL STOP' : 'YOUR TURN';
   const coach = () => {
     if (paused.current) resume();
     live.current.finish(null);
@@ -257,7 +272,8 @@ export function DefenseTurn(props: Props) {
     <div className="arcade-full hg2 ps-geo stop-turn" ref={root} data-sheet-noswipe data-stop={result ? 'result' : opening ? 'intro' : 'live'}>
       <span className="stop-insets" ref={insets} aria-hidden="true"/>
       <canvas className="hg2-canvas" ref={canvas} onPointerDown={(e) => tap(e.clientX, e.clientY)}/>
-      <ScoreBug you={mine} rival={rival + cost} rivalName={rivalName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'CPU'} period={'DEF ' + (index + 1) + '/' + total}
+      <ScoreBug you={mine + (practice && completed ? 1 : 0)} rival={practice ? rival : rival + cost}
+        rivalName={practice ? 'GOAL' : rivalName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 3) || 'CPU'} period={(practice ? 'REP ' : 'DEF ') + (index + 1) + '/' + total}
         sub={view.clock} progress={(index + (result ? 1 : 0)) / total}/>
       <div className="ps-toast-slot">
         {!result && <div className="ps-toast stop-cue"><span>{hint}</span></div>}
@@ -277,23 +293,29 @@ export function DefenseTurn(props: Props) {
         </>
       )}
       {(opening || result) && !sheet && !failed && (
-        <div className={'stop-ribbon' + (cost ? ' conceded' : '')} key={result ? 'end' : 'start'} role="status">
+        <div className={'stop-ribbon' + (cost || (practice && result && !active.current) ? ' conceded' : '')} key={result ? 'end' : 'start'} role="status">
           <span className="stop-shield"><Shield/></span>
-          <span><small>{result ? cost ? rivalName.slice(0, 12) + '  +' + cost : 'DEFENSIVE STOP' : (index + 1 === total ? 'FINAL STOP' : 'YOUR TURN')}</small>
-            <b>{result ? result.title : 'ON DEFENSE'}</b>
-            {result?.detail && <em>{result.detail}</em>}
+          <span><small>{heading}</small>
+            <b>{result ? result.title : practice?.title ?? 'ON DEFENSE'}</b>
+            {result && practice && !active.current ? <em>Take control to earn a stop</em> :
+              result?.detail && <em>{result.detail}</em>}
           </span>
         </div>
       )}
-      <PauseSheet open={(sheet && !failed)} online={false} onResume={resume} onQuit={props.quit} quitNote="Leaving counts as a loss. You won’t earn rewards.">
-        <ul className="ps-hud-help"><li>{help[0]}</li><li>{help[1]}</li></ul>
+      <PauseSheet open={(sheet && !failed)} online={false} onResume={resume} onQuit={practice ? undefined : props.quit} quitNote="Leaving counts as a loss. You won’t earn rewards.">
+        <ul className="ps-hud-help">{(practice?.tips ?? help).map(tip => <li key={tip}>{tip}</li>)}</ul>
+        {practice ? <>
+          <button className="ps-hud-sheet-btn stop-coach" onClick={practice.restart}>RESTART DRILL</button>
+          <button className="ps-hud-sheet-btn" onClick={props.quit}>BACK TO CAMP</button>
+        </> : <>
         <button className="ps-hud-sheet-btn stop-coach" onClick={coach}>SWITCH TO {offense} ONLY</button>
         <p className="ps-hud-sheet-note">Your coach takes over defense for the rest of this game. Completed stops still count.</p>
+        </>}
       </PauseSheet>
-      {failed && <div className="ps-hud-sheet-back"><div className="ps-hud-sheet" role="alertdialog" aria-label="Continue this match">
+      {failed && <div className="ps-hud-sheet-back"><div className="ps-hud-sheet" role="alertdialog" aria-label={practice ? 'Leave practice' : 'Continue this match'}>
         <h2>DEFENSE UNAVAILABLE</h2>
-        <p className="ps-hud-sheet-note">Your score is safe. Let the coach finish on defense.</p>
-        <button className="ps-hud-sheet-btn primary" onClick={coach}>CONTINUE</button>
+        <p className="ps-hud-sheet-note">{practice ? 'Your personal best is safe.' : 'Your score is safe. Let the coach finish on defense.'}</p>
+        <button className="ps-hud-sheet-btn primary" onClick={practice ? props.quit : coach}>{practice ? 'BACK TO CAMP' : 'CONTINUE'}</button>
       </div></div>}
     </div>, document.body
   );

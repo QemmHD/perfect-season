@@ -21,7 +21,7 @@ function hoops(rc: RatedCard): Trial {
       : Math.max(a.DDK, a.SDK, a.LAY) > a['3PT'] + 4
         ? ['finish', 'shoot', 'pass']
         : ['shoot', 'finish', 'pass'];
-  return { drills, cue: 'Start every possession with the ball. Use the same shot timing and moves as a match.' };
+  return { drills: [...drills, 'defend'], cue: 'Start with the ball on offense or take control of your card on defense.' };
 }
 
 function football({ pos }: RatedCard): Trial {
@@ -56,15 +56,15 @@ function football({ pos }: RatedCard): Trial {
     case 'DT':
     case 'LB':
       return {
-        drills: ['run', 'throw'],
+        drills: ['defend', 'run', 'throw'],
         versus: true,
-        cue: 'Your card plays for the defense. Run at the front or try to throw before the rush gets home.',
+        cue: 'On Third Down you control your card. In the other drills, try to beat the rush.',
       };
     default:
       return {
-        drills: ['throw'],
+        drills: ['defend', 'throw'],
         versus: true,
-        cue: 'Your card plays in the secondary. Read the coverage and try to complete a pass against it.',
+        cue: 'Cover a receiver as your card on Third Down, or try to complete a pass against it.',
       };
   }
 }
@@ -72,15 +72,15 @@ function football({ pos }: RatedCard): Trial {
 function soccer({ pos }: RatedCard): Trial {
   if (pos === 'GK')
     return {
-      drills: ['penalties', 'delivery', 'break'],
+      drills: ['saves', 'penalties', 'delivery', 'break'],
       versus: true,
-      cue: 'Face your keeper on every attack. Pick a corner and see what gets through.',
+      cue: 'Make the saves yourself in Last Line or face your keeper in a finishing drill.',
     };
   if (pos === 'CB' || pos === 'FB' || pos === 'DM')
     return {
-      drills: ['break'],
+      drills: ['defend', 'break'],
       versus: true,
-      cue: 'Your card defends the first attack. Try to beat the tackle or thread a pass through.',
+      cue: 'Defend the break as your card or try to beat it as the attacker.',
     };
   return {
     drills: pos === 'ST' ? ['break', 'penalties', 'delivery'] : ['break', 'delivery', 'penalties'],
