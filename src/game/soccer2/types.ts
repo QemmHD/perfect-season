@@ -87,8 +87,11 @@ export interface Body {
   stunUntil: number;
   /** next tackle he may try */
   tackleReady: number;
-  /** an attacker's run in behind: where to, and when it was started */
+  /** an attacker's run into space and when to check back if the pass never comes */
   run: Pt | null;
+  runUntil?: number;
+  /** distance carried under control, for the stride of the dribble */
+  carried?: number;
   /** a tackle he's gathering for (Infinity: none) */
   commit: number;
   /** his one try at the ball in flight: -1 not yet, 0 missed it, 1 used on a shot */
@@ -121,7 +124,15 @@ export interface Ball {
   last: number | null;
   /** what it is doing in flight; `bounces`: how often it has bounced since (a shot or parry that has
    * bounced twice is a loose ball again: engine.ts deadShot) */
-  flight: null | { kind: PassKind | 'shot' | 'cross' | 'parry' | 'clear' | 'throw'; from: number; to: number | null; at: number; bounces?: number };
+  flight: null | {
+    kind: PassKind | 'shot' | 'cross' | 'parry' | 'clear' | 'throw';
+    from: number;
+    to: number | null;
+    at: number;
+    bounces?: number;
+    /** Where to meet this pass on the run. Still a real flight that defenders can cut out. */
+    lead?: Pt & { at: number };
+  };
 }
 
 /** SHOOT held: the power meter. top is where the green slice sits (seconds after the press). */
@@ -195,7 +206,7 @@ export interface Attack {
   /** a shot waiting to be struck: the leg swings, the ball goes at `at` */
   strike: null | { at: number; by: number; vx: number; vy: number; vh: number; curl: number; dip: number; info: ShotInfo };
   /** a pass waiting to be struck */
-  kick: null | { at: number; by: number; to: number | null; kind: PassKind | 'cross' | 'throw'; vx: number; vy: number; vh: number; curl: number; /** a person's lofted through ball (THRU held; render only) */ loftedThrough?: true };
+  kick: null | { at: number; by: number; to: number | null; kind: PassKind | 'cross' | 'throw'; vx: number; vy: number; vh: number; curl: number; lead?: Pt; /** a person's lofted through ball (THRU held; render only) */ loftedThrough?: true };
   /** the free ball's predicted path (a point every 1/30 s), for runs onto it and the keeper */
   path: { t: number; x: number; y: number; h: number; v: number }[] | null;
   /** when that path starts (attack time) */
@@ -214,9 +225,21 @@ export interface Attack {
   shotBy: number | null;
   /** the last release of SHOOT, for the meter's read-out after the strike */
   release?: { at: number; off: number; green: number; top: number };
-  /** a pass the person played: the stick's way when it went (the receiver runs onto the ball until
-   * the stick moves off it) */
+  /** The last manual pass direction. A new thumb direction prepares the receiver's first touch. */
   passStick?: Pt | null;
+  /** A pass queued for this receiver on this flight only, in attack seconds. */
+  oneTouch?: {
+    by: number;
+    flightAt: number;
+    expires: number;
+    kind: PassKind | 'loftedThrough';
+    dir: Pt | null;
+    target?: number;
+  };
+  /** The last defensive read. The marker and cover hold their jobs between decisions. */
+  press?: { by: number; until: number; close: number; cover: number; x: number; y: number; vx: number; vy: number; at: number };
+  /** Next look for an off-ball runner. */
+  scanAt?: number;
   /** a penalty's keeper told which way to go (a person keeping in a shootout): -1 left, 0 stay, 1 right */
   guess?: number;
   /** restarts earned in this attack (R-2: a corner off a defender or a parry, a quick throw-in), at

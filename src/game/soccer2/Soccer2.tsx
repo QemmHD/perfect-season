@@ -38,7 +38,7 @@ import { frameAt, Recorder, type Replay, REPLAY_SPEED, replayTime, REPLAYS_IN_AU
 import { useInputInterrupt } from '../useInputInterrupt';
 import { WaitLine } from '../Wait';
 import { decide, pilot } from './autopilot';
-import { bendCurl, cancelShoot, ctrlOf, GX, kickOff, pass, passPlan, passTarget, PL, PW, pressShoot, releaseShoot, setAim, setCurl, setSprint, settle, shotVerdict, snapAim, step, timingWord } from './engine';
+import { bendCurl, cancelQueued, cancelShoot, ctrlOf, GX, kickOff, pass, passPlan, passTarget, PL, PW, pressShoot, releaseShoot, setAim, setCurl, setSprint, settle, shotVerdict, snapAim, step, timingWord } from './engine';
 import type { SoccerKits } from './kits';
 import { attackFor, ATTACKS, END_TEXT, isStoppage, minuteOf, newMatch, recordAttack, SCENARIO_HINTS, SCENARIO_NAMES, scenarioToast, SET_PIECE_WAIT, setPieceCountdown, totalOf, type Match } from './match';
 import { SoccerRenderer } from './render';
@@ -306,6 +306,7 @@ export function Soccer2({
     if (a) {
       setSprint(a, false);
       cancelShoot(a);
+      cancelQueued(a);
     }
   };
   useInputInterrupt(clearInput);
@@ -697,11 +698,11 @@ export function Soccer2({
     if (!a || !canvas || !live()) return;
     const r = canvas.getBoundingClientRect();
     const id = renderer.bodyAt(a, ((cx - r.left) * renderer.W) / r.width, ((cy - r.top) * renderer.H) / r.height);
-    const c = a.ball.owner !== null ? a.bodies[a.ball.owner] : a.taker !== null ? a.bodies[a.taker] : null;
+    const c = a.ball.owner !== null ? a.bodies[a.ball.owner] : a.taker !== null ? a.bodies[a.taker] : a.ball.flight?.to === a.ctrl ? ctrlOf(a) : null;
     if (id === null || !c || id === c.id) return;
     const to = a.bodies[id];
     const corner = a.setPiece?.kind === 'corner';
-    if (pass(a, corner ? 'lofted' : 'ground', { x: to.x - c.x, y: to.y - c.y }, !corner)) {
+    if (pass(a, corner ? 'lofted' : 'ground', { x: to.x - c.x, y: to.y - c.y }, !corner, id)) {
       sfx.click();
       haptic('tick');
     }

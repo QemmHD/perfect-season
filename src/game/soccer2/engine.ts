@@ -12,6 +12,7 @@
 import { hashString, rng } from '../../engine/rng';
 import {
   accelOf,
+  agility,
   blockChance,
   dribblePace,
   gkArm,
@@ -29,6 +30,7 @@ import {
   JOG,
   jumpReach,
   passError,
+  receivingSpeed,
   rt,
   shotCone,
   shotSpeed,
@@ -224,11 +226,16 @@ export const ownerOf = (a: Attack): Body | null => (a.ball.owner === null ? null
 
 /** The offside line: the second-last defender (the keeper usually the last), never short of halfway. */
 export function offsideLine(a: Attack): number {
-  const ys = a.bodies
-    .filter((b) => b.side === 'D')
-    .map((b) => b.y)
-    .sort((p, q) => q - p);
-  return Math.max(PL / 2, ys[1] ?? PL / 2);
+  let deepest = -Infinity;
+  let second = PL / 2;
+  for (const b of a.bodies) {
+    if (b.side !== 'D') continue;
+    if (b.y > deepest) {
+      second = Math.max(second, deepest);
+      deepest = b.y;
+    } else if (b.y > second) second = b.y;
+  }
+  return second;
 }
 
 export interface AttackOpts {
@@ -472,6 +479,7 @@ function endAttack(a: Attack, kind: AttackEnd, text: string) {
   if (a.end) return;
   a.end = { kind, text, x: a.ball.x, y: a.ball.y, t: a.t };
   a.phase = 'dead';
+  a.oneTouch = undefined;
   a.meter = null;
   a.sprinting = false;
   a.events.push('end:' + kind);
@@ -520,10 +528,56 @@ export function passTarget(a: Attack, dir: Pt | null, kind: PassKind = 'ground')
 }
 
 /** How long a pass of `kind` takes to cover `d` metres (the lead on a moving receiver). */
-function passTime(kind: PassKind | 'cross', d: number, box = false): number {
+function passTime(kind: PassKind | 'cross', d: number, box = false, endSpeed = 9): number {
   if (kind === 'lofted' || kind === 'cross') return box ? lerp(1.15, 1.85, d / 40) : lerp(0.95, 1.6, d / 40);
-  const v0 = Math.min(26, groundSpeedFor(d, kind === 'through' ? 6 : 9));
-  return (2 * d) / (v0 + (kind === 'through' ? 6 : 9));
+  const v0 = Math.min(26, groundSpeedFor(d, endSpeed));
+  return (2 * d) / (v0 + endSpeed);
+}
+
+/** Astra, Codex (OpenAI). Nearest defender to the corridor between two points. A defender
+ * moving across the path will still be moving when the ball gets there. No hidden target snap. */
+export function laneSpace(a: Attack, from: Pt, to: Pt): number {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len2 = dx * dx + dy * dy || 1;
+  let clear2 = 36;
+  for (const b of a.bodies) {
+    if (b.side !== 'D' || a.t < b.stunUntil) continue;
+    const k = ((b.x - from.x) * dx + (b.y - from.y) * dy) / len2;
+    if (k < 0.06 || k > 1.12) continue;
+    const lead = Math.min(0.32, k * 0.9);
+    const x = b.x + lead * b.vx - from.x - dx * Math.min(k, 1);
+    const y = b.y + lead * b.vy - from.y - dy * Math.min(k, 1);
+    clear2 = Math.min(clear2, x * x + y * y);
+  }
+  return Math.sqrt(clear2);
+}
+
+/** A runner checks the far shoulder of his marker. Find a small lateral correction inside
+ * the same passing lane. A better passer sees more of the gap and weights it into the run. */
+function leadSpot(a: Attack, from: Pt, q: Body, passer: SoccerPlayer): Pt {
+  const d = dist(from, q);
+  const pace = topSpeed(q.p);
+  const forward = q.run && q.run.y > q.y + 1 ? norm(q.run.x - q.x, q.run.y - q.y) : norm((GX - q.x) * 0.016, 1);
+  const momentum = clamp((q.vx * forward.x + q.vy * forward.y) / pace, -1, 1);
+  const range = clamp((d - 4) / 22, 0, 1);
+  const lead = clamp(pace * (0.56 + 0.5 * range + 0.33 * momentum), 2.5, 11.5);
+  const y = clamp(q.y + forward.y * lead, 1, PL - 2.8);
+  const x = clamp(q.x + forward.x * lead + q.vx * 0.17, 1.2, PW - 1.2);
+  let best = { x, y };
+  let score = Math.min(2.5, laneSpace(a, from, best));
+  if (score < 2.5) {
+    const width = Math.min(lead * 0.5, d * 0.17, 1.65 + rt(passer.a.PAS) * 2.15);
+    for (const side of [-1, 1]) {
+      const alt = { x: clamp(x + width * side, 1.2, PW - 1.2), y };
+      const s = Math.min(2.5, laneSpace(a, from, alt)) - 0.48;
+      if (s > score) {
+        best = alt;
+        score = s;
+      }
+    }
+  }
+  return best;
 }
 
 /**
@@ -535,22 +589,22 @@ function passSpot(a: Attack, from: Pt, to: Body, kind: PassKind): Pt {
   const sp = a.setPiece;
   const lead = Math.hypot(to.vx, to.vy) > 1 ? { x: to.vx, y: to.vy } : { x: 0, y: 0 };
   const lofted = kind === 'lofted' || (sp?.kind === 'corner' && kind !== 'ground');
-  if (kind === 'through') {
-    const ahead = norm(GX - to.x, PL - to.y);
-    const fwd = norm(ahead.x * 0.35, 1);
-    return { x: clamp(to.x + fwd.x * 8 + lead.x * 0.4, 2, PW - 2), y: clamp(to.y + 8 + Math.max(0, lead.y) * 0.4, 0, PL - 3.5) };
-  }
+  const passer = (ownerOf(a) ?? ctrlOf(a)).p;
+  if (kind === 'through') return leadSpot(a, from, to, passer);
   const box = sp?.kind === 'corner' || inBox(to);
   let spot: Pt = { x: to.x, y: to.y };
   for (let i = 0; i < 2; i++) {
-    const T = lofted ? lerp(0.95, 1.55, dist(from, to) / 40) * 0.8 : passTime(kind, dist(from, spot)) * 0.9;
+    const d = dist(from, spot);
+    const T = lofted
+      ? lerp(0.95, 1.55, dist(from, to) / 40) * 0.8
+      : Math.min(0.68, passTime(kind, d, false, receivingSpeed(passer, d, false)) * 0.55);
     spot = { x: to.x + lead.x * T, y: to.y + lead.y * T };
   }
   if (lofted) {
     spot = { x: clamp(spot.x, 1, PW - 1), y: clamp(spot.y, 1, PL - 1.5) };
     // a cross aims at his head, a yard short of where he is, so he attacks it
     if (box) spot = { x: spot.x + (from.x < GX ? -0.6 : 0.6), y: spot.y - 0.8 };
-  }
+  } else spot = { x: clamp(spot.x, 0.6, PW - 0.6), y: clamp(spot.y, 1, PL - 1.2) };
   return spot;
 }
 
@@ -593,7 +647,13 @@ export function passPlan(a: Attack, kind: PassKind, dir: Pt | null): PassPlan | 
     const vNow = norm(q.x - from.x, q.y - from.y);
     const ang = Math.min(Math.acos(clamp(v.x * d.x + v.y * d.y, -1, 1)), Math.acos(clamp(vNow.x * d.x + vNow.y * d.y, -1, 1)));
     if (ang > cone) continue;
-    const s = ang / cone + dist(from, spot) / 90;
+    // A tap or an exact direction still wins. When two players overlap, favour the
+    // through runner and prefer a free corridor to passing into a defender's feet.
+    const loose = Math.min(1, ang / (cone * 0.38));
+    const closed = Math.max(0, 1.8 - laneSpace(a, from, spot));
+    const off = q.y > Math.max(offsideLine(a) + 0.15, from.y);
+    const s = ang / cone + dist(from, spot) / 110
+      + loose * ((kind === 'lofted' ? 0 : closed * 0.08) + (off ? 0.26 : 0) - (kind === 'through' && q.run ? 0.19 : 0));
     if (!best || s < best.s) best = { q, spot, ang, s };
   }
   if (best) {
@@ -626,7 +686,23 @@ export function passPlan(a: Attack, kind: PassKind, dir: Pt | null): PassPlan | 
  * from a corner); through: into the space ahead of a runner. `free` (a person's pass, Claude
  * 2026-11-02): it goes the stick's way with a gentle assist (passPlan) instead of to the teammate
  * nearest that way; the autopilot and a corner's "stick picks the man" keep the teammate pick. */
-export function pass(a: Attack, how: PassKind | 'loftedThrough', dir: Pt | null, free = false): boolean {
+export function pass(a: Attack, how: PassKind | 'loftedThrough', dir: Pt | null, free = false, target?: number): boolean {
+  if (a.ball.owner === null && !a.setPiece && free) {
+    const f = a.ball.flight;
+    if (!f || f.to !== a.ctrl || a.first || a.strike || a.kick || a.meter || a.end || a.phase !== 'live') return false;
+    if (f.kind !== 'ground' && f.kind !== 'through' && f.kind !== 'lofted' && f.kind !== 'cross') return false;
+    // A short buffer tied to this ball. The thumb can set up a return ball while the
+    // receiver is still meeting the first pass, without losing the assisted run.
+    const q = ctrlOf(a);
+    const near = dist(q, a.ball) < clamp(Math.hypot(a.ball.vx, a.ball.vy) * 0.52, 3.2, 8.5);
+    if (!near || q.side !== 'A' || (target !== undefined && (target === q.id || a.bodies[target]?.side !== 'A'))) return false;
+    a.oneTouch = { by: q.id, flightAt: f.at, expires: a.t + 0.56, kind: how, dir: dir && { ...dir }, target };
+    return true;
+  }
+  return playPass(a, how, dir, free, target, false);
+}
+
+function playPass(a: Attack, how: PassKind | 'loftedThrough', dir: Pt | null, free: boolean, target: number | undefined, first: boolean): boolean {
   if (a.end || a.phase !== 'live' || a.strike || a.kick || a.meter) return false;
   const sp = a.setPiece;
   const c = ownerOf(a) ?? (sp && a.taker !== null ? a.bodies[a.taker] : null);
@@ -639,19 +715,27 @@ export function pass(a: Attack, how: PassKind | 'loftedThrough', dir: Pt | null,
   const p = c.p;
   const from = { x: a.ball.x, y: a.ball.y };
   const corner = sp?.kind === 'corner';
-  const plan = free && !corner ? passPlan(a, kind, dir) : null;
-  const to = plan ? plan.to : passTarget(a, dir, kind);
+  const tapped = target === undefined ? null : a.bodies[target];
+  if (target !== undefined && (!tapped || tapped.side !== 'A' || tapped === c || dist(tapped, c) < 1.2)) return false;
+  const plan = free && !corner && !tapped ? passPlan(a, kind, dir) : null;
+  const to = tapped ?? (plan ? plan.to : passTarget(a, dir, kind));
   if (!plan && !to) return false;
   const lofted = kind === 'lofted' || (corner && kind !== 'ground') || loftThru;
   const spot = plan ? plan.spot : passSpot(a, from, to!, kind);
-  if (kind === 'through' && to) to.run = { ...spot };
+  if (kind === 'through' && to) {
+    to.run = { ...spot };
+    to.runUntil = a.t + 2.4;
+  }
   let vx: number, vy: number, vh: number;
   // the passer's error: off line by PAS (worse on the run and under pressure)
   const pressed = nearestDefender(a, c).d < 2.2;
-  const err = (passError(p) * (pressed ? 1.35 : 1) * (a.sprinting ? 1.15 : 1) * Math.PI) / 180;
-  const ang = gauss(a.rand) * err;
   const d = dist(from, spot);
   const dirv = norm(spot.x - from.x, spot.y - from.y);
+  const turn = Math.max(0, -c.fx * dirv.x - c.fy * dirv.y);
+  const rushed = first ? 1.06 + turn * 0.22 + (kind === 'through' ? turn * 0.23 : 0) : 1;
+  const sprinting = a.sprinting && Math.hypot(c.vx, c.vy) > topSpeed(c.p) * 0.78;
+  const err = (passError(p) * rushed * (pressed ? 1.35 : 1) * (sprinting ? 1.15 : 1) * Math.PI) / 180;
+  const ang = gauss(a.rand) * err;
   const ca = Math.cos(ang);
   const sa = Math.sin(ang);
   const rd = { x: dirv.x * ca - dirv.y * sa, y: dirv.x * sa + dirv.y * ca };
@@ -659,37 +743,43 @@ export function pass(a: Attack, how: PassKind | 'loftedThrough', dir: Pt | null,
   if (lofted) {
     const dd = d * (1 + gauss(a.rand) * err * 0.6);
     const tgt = { x: from.x + rd.x * dd, y: from.y + rd.y * dd };
-    const v = loftVelocity(from, tgt, passTime('lofted', d, box));
+    const airTime = loftThru ? clamp(0.65 + d / 30, 1.15, 1.9) : passTime('lofted', d, box);
+    const v = loftVelocity(from, tgt, airTime);
     vx = v.vx;
     vy = v.vy;
     vh = v.vh;
   } else {
     // and the weight: a person's pass is over- or under-hit by PAS too (about 11% at PAS 40, 2.5% at 99)
     const dw = free ? d * (1 + gauss(a.rand) * passError(p) * 0.016 * (pressed ? 1.3 : 1)) : d;
-    const v0 = Math.min(26, groundSpeedFor(Math.max(2, dw), kind === 'through' ? 6 : 9));
+    const v0 = Math.min(26, groundSpeedFor(Math.max(2, dw), receivingSpeed(p, d, kind === 'through')));
     vx = rd.x * v0;
     vy = rd.y * v0;
-    vh = kind === 'through' && d > 22 ? 0.6 : 0;
+    vh = 0;
   }
   const curl = lofted && corner ? (from.x < GX ? -1 : 1) * 0.12 : 0;
-  a.kick = { at: a.t + 0.1, by: c.id, to: to ? to.id : null, kind: lofted ? (box && !loftThru ? 'cross' : 'lofted') : kind, vx, vy, vh, curl };
+  const delay = first ? 0.045 : kind === 'ground' && d < 17 && !sp ? 0.068 : 0.1;
+  a.kick = { at: a.t + delay, by: c.id, to: to ? to.id : null, kind: lofted ? (box && !loftThru ? 'cross' : 'lofted') : kind, vx, vy, vh, curl };
+  if (kind === 'through' && to && !sp) a.kick.lead = spot;
   if (loftThru) a.kick.loftedThrough = true;
   act(c, 'kick', a.t);
   if (to) a.ctrl = to.id;
-  a.passStick = free && dir && Math.hypot(dir.x, dir.y) > 0.2 ? { x: dir.x, y: dir.y } : free ? null : undefined;
+  a.passStick = free && dir && Math.hypot(dir.x, dir.y) > 0.2 ? norm(dir.x, dir.y) : free ? null : undefined;
+  a.oneTouch = undefined;
+  if (first) a.events.push('one-touch');
   a.events.push('windup-pass');
   return true;
 }
 
 /** Press SHOOT: the power meter starts (on the ball, at a set piece, or for a first-time hit). */
 export function pressShoot(a: Attack): boolean {
-  if (a.end || a.phase !== 'live' || a.meter || a.strike || a.kick) return false;
+  if (a.end || a.phase !== 'live' || a.meter || a.strike || a.kick || a.first) return false;
   const c = ctrlOf(a);
   const sp = a.setPiece;
   const own = a.ball.owner === c.id;
   const taking = !!sp && a.taker === c.id && sp.kind !== 'corner';
   const incoming = !own && !sp && a.ball.flight && a.ball.flight.to === c.id;
   if (!own && !taking && !incoming) return false;
+  a.oneTouch = undefined;
   let green = greenHalf(c.p);
   const near = nearestDefender(a, c).d;
   if (!sp && near < 2) green *= 0.75;
@@ -737,6 +827,12 @@ export function setAim(a: Attack, aim: Pt | null) {
 
 export function cancelShoot(a: Attack) {
   a.meter = null;
+}
+
+/** Clear pending first-touch inputs when the user pauses, loses focus or concedes a restart. */
+export function cancelQueued(a: Attack) {
+  a.first = null;
+  a.oneTouch = undefined;
 }
 
 /** Sideways bend for the next set-piece kick (a swipe across the screen). */
@@ -1150,6 +1246,10 @@ function setPath(a: Attack, path: PathPt[]) {
 export function meetPoint(a: Attack, b: Body, maxH = 1.7): PathPt | null {
   const path = a.path;
   if (!path) return null;
+  const f = a.ball.flight;
+  if (f?.lead && f.to === b.id && f.lead.at >= a.t + 0.08) {
+    return { ...f.lead, h: 0, v: 0, t: f.lead.at - a.t };
+  }
   const sp = topSpeed(b.p) * 0.95;
   const now = a.t - a.pathAt;
   let last: PathPt | null = null;
@@ -1161,6 +1261,31 @@ export function meetPoint(a: Attack, b: Body, maxH = 1.7): PathPt | null {
     if (need <= q.t - now) return { ...q, t: q.t - now };
   }
   return last && last.h <= maxH ? { ...last, t: Math.max(0, last.t - now) } : null;
+}
+
+/** A through runner wants the ball over his shoulder. The old earliest-reachable search ran
+ * him BACK down the incoming pass, even if the pass itself was perfect. Pick the playable
+ * point on its real trajectory nearest the intended lead. Leave late balls and interceptions live. */
+function onTheRun(path: PathPt[], spot: Pt, to: Body): Pt & { at: number } | null {
+  const pace = topSpeed(to.p);
+  const dir = norm(spot.x - to.x, spot.y - to.y);
+  const start = clamp(to.vx * dir.x + to.vy * dir.y, -pace, pace);
+  const accel = accelOf(to.p);
+  const full = (pace - start) / accel;
+  let best: (Pt & { at: number }) | null = null;
+  let bestScore = Infinity;
+  for (const point of path) {
+    if (point.h > 1.08 || point.t < 0.15 || point.y >= PL || point.x <= 0 || point.x >= PW) continue;
+    const t = Math.min(point.t, full);
+    const reach = start * t + accel * t * t * 0.5 + (point.t - t) * pace;
+    const miss = Math.max(0, dist(to, point) - reach - 0.62);
+    const score = dist(spot, point) + miss * 2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = { x: point.x, y: point.y, at: point.t };
+    }
+  }
+  return best;
 }
 
 function steer(b: Body, tx: number, ty: number, speed: number, dt: number, arrive = true) {
@@ -1194,6 +1319,8 @@ export function step(a: Attack, dt: number, stick: Pt | null) {
   a.t += dt;
   const t = a.t;
   const ball = a.ball;
+  const queued = a.oneTouch;
+  if (queued && (queued.expires < t || queued.flightAt !== ball.flight?.at || queued.by !== a.ctrl)) a.oneTouch = undefined;
   // the attack's clock: it holds for a set piece, a shot being struck and a shot or parry on its way,
   // and runs again once the ball is slower than DEAD.speed (a dying shot doesn't stop time: R-1)
   const onItsWay = !!ball.flight && (ball.flight.kind === 'shot' || ball.flight.kind === 'parry') && Math.hypot(ball.vx, ball.vy, ball.vh) >= DEAD.speed;
@@ -1223,10 +1350,11 @@ export function step(a: Attack, dt: number, stick: Pt | null) {
       b.y += b.vy * dt;
       continue;
     }
-    if (b.act === 'tackle' || b.act === 'down' || b.act === 'dive') act(b, 'idle', t);
+    if (b.act === 'tackle' || b.act === 'down' || b.act === 'dive' ||
+        ((b.act === 'kick' || b.act === 'header') && t - b.actAt > 0.37)) act(b, 'idle', t);
     if (b.role === 'gk') keeper(a, b, dt);
     else if (b.side === 'D') defend(a, b, dt);
-    else if (b.id === a.ctrl && stick && !receiving(a, b, stick)) human(a, b, stick, sprint, dt);
+    else if (b.id === a.ctrl && stick && !receiving(a, b)) human(a, b, stick, sprint, dt);
     else attackOffBall(a, b, dt, b.id === a.ctrl ? sprint : false);
     // nobody leaves the pitch by much (the touchline, the goal line)
     b.x = clamp(b.x + b.vx * dt, -1.5, PW + 1.5);
@@ -1274,7 +1402,7 @@ export function step(a: Attack, dt: number, stick: Pt | null) {
     if (!a.end && ball.owner === null && a.t - a.pathAt > 0.5 && ball.flight?.kind !== 'shot') setPath(a, tracePath(ball));
   }
   if (a.end) return;
-  if (ball.owner === null && !a.strike && !a.kick) contact(a);
+  if (ball.owner === null && !a.strike && !a.kick) contact(a, stick);
   if (a.end) return;
   if (ball.x < -0.2 || ball.x > PW + 0.2) {
     overTheTouchline(a);
@@ -1287,20 +1415,11 @@ export function step(a: Attack, dt: number, stick: Pt | null) {
   else if (t > a.clock * 3 + 30) endAttack(a, 'T', 'TIME UP');
 }
 
-/**
- * The pass is coming to the man the stick is on: he runs onto it himself (the meet point) while the
- * stick is centred or still held the way the pass went; moving the stick off that way takes him over
- * (Claude 2026-11-02: before, a thumb still on the stick after the pass ran the receiver off the ball).
- */
-function receiving(a: Attack, b: Body, stick: Pt): boolean {
+/** Stay on the pass while the user prepares the next turn or return ball. */
+function receiving(a: Attack, b: Body): boolean {
+  if (a.kick && a.kick.to === b.id && a.kick.by !== b.id) return true;
   const f = a.ball.flight;
-  if (a.ball.owner === b.id || !f || f.to !== b.id || f.kind === 'shot' || f.kind === 'clear' || f.kind === 'parry') return false;
-  if (Math.hypot(stick.x, stick.y) < 0.12) return true;
-  const ps = a.passStick;
-  if (!ps) return false;
-  if (Math.hypot(stick.x - ps.x, stick.y - ps.y) < 0.6) return true;
-  a.passStick = null;
-  return false;
+  return !!f && a.ball.owner === null && f.to === b.id && f.kind !== 'shot' && f.kind !== 'clear' && f.kind !== 'parry';
 }
 
 function launchPass(a: Attack) {
@@ -1321,6 +1440,10 @@ function launchPass(a: Attack) {
   const line = offsideLine(a);
   a.offIds = k.kind === 'throw' ? [] : a.bodies.filter((q) => q.side === 'A' && q.id !== by.id && q.y > line + 0.15 && q.y > b.y && q.y > PL / 2).map((q) => q.id);
   setPath(a, tracePath(b, 4));
+  if (k.lead && k.to !== null && a.path) {
+    const dest = onTheRun(a.path, k.lead, a.bodies[k.to]);
+    if (dest) b.flight.lead = { ...dest, at: a.t + dest.at };
+  }
   if (a.setPiece) {
     a.setPiece = null;
     a.taker = null;
@@ -1513,7 +1636,7 @@ function deadShot(a: Attack) {
 }
 
 /** Who gets to a free ball: a pass arriving, a loose ball, a rebound. */
-function contact(a: Attack) {
+function contact(a: Attack, stick: Pt | null) {
   const b = a.ball;
   const f = b.flight;
   // a shot in the air is the keeper's and the blockers' business (duringFlight)
@@ -1615,6 +1738,8 @@ function contact(a: Attack) {
         return;
       }
     }
+    const queued = a.oneTouch;
+    a.oneTouch = undefined;
     // a hard ball is harder to kill: a poor first touch lets it run
     if (speed > 15 && a.rand() > lerp(0.55, 0.97, rt(q.p.a.DRI))) {
       const fwd = facingOf(q);
@@ -1636,12 +1761,36 @@ function contact(a: Attack) {
     a.offIds = [];
     a.ctrl = q.id;
     q.run = null;
+    q.carried = 0;
+    if (queued && queued.by === q.id && queued.flightAt === f?.at && !air) {
+      // A first-time redirect uses the incoming ball's actual contact point. Never
+      // pass it forward from a guessed location or on an interception or offside.
+      if (playPass(a, queued.kind, queued.dir, true, queued.target, true)) return;
+    }
+    if (f?.to === q.id && stick && a.passStick !== undefined) openFirstTouch(q, stick, a.passStick, speed);
     a.events.push(air ? 'chest' : 'control');
     return;
   }
 }
 
 /* ---------- the man on the ball ---------- */
+
+/** Ease into a new direction selected while the ball was coming. Keep momentum on a
+ * through ball if the thumb never changed. A hard return ball takes longer to cushion. */
+function openFirstTouch(b: Body, stick: Pt, previous: Pt | null, speed: number) {
+  const length = Math.min(1, Math.hypot(stick.x, stick.y));
+  if (length < 0.22) return;
+  const wish = norm(stick.x, stick.y);
+  if (previous && previous.x * wish.x + previous.y * wish.y > 0.87) return;
+  const change = clamp(1 - b.fx * wish.x - b.fy * wish.y, 0, 2);
+  const control = agility(b.p);
+  const k = clamp(0.52 + control * 0.33 - change * 0.08 - Math.max(0, speed - 10) * 0.012, 0.3, 0.86);
+  const pace = Math.min(topSpeed(b.p) * 0.72, (1.3 + control * 1.9 + Math.hypot(b.vx, b.vy) * 0.34) * length);
+  b.vx += (wish.x * pace - b.vx) * k;
+  b.vy += (wish.y * pace - b.vy) * k;
+  b.fx = wish.x;
+  b.fy = wish.y;
+}
 
 function human(a: Attack, b: Body, stick: Pt, sprint: boolean, dt: number) {
   const mag = Math.min(1, Math.hypot(stick.x, stick.y));
@@ -1684,10 +1833,17 @@ function attackOffBall(a: Attack, b: Body, dt: number, sprint: boolean) {
     // the brain owns him (autopilot): it sets his velocity through dribble(); hold course
     return;
   }
+  if (a.kick?.to === b.id && a.kick.lead) {
+    steer(b, a.kick.lead.x, a.kick.lead.y, top, dt);
+    return;
+  }
   if (f && f.to === b.id && a.path) {
     const m = meetPoint(a, b, f.kind === 'ground' || f.kind === 'through' ? 1.1 : 2.6);
     if (m) {
-      steer(b, m.x, m.y, top * (sprint || dist(b, m) > 4 ? 1 : 0.9), dt);
+      if (f.lead && f.lead.at > a.t + 0.08) {
+        const need = dist(b, m) / Math.max(0.05, m.t);
+        steer(b, m.x, m.y, clamp(need * 1.04, 0.55 * top, top), dt, false);
+      } else steer(b, m.x, m.y, top * (sprint || dist(b, m) > 4 ? 1 : 0.9), dt);
       return;
     }
   }
@@ -1859,7 +2015,7 @@ function setPieceAfterFoul(a: Attack, kind: 'freekick' | 'penalty', at: Pt) {
   a.taker = taker.id;
   a.ctrl = taker.id;
   a.meter = null;
-  a.first = null;
+  cancelQueued(a);
   const ball = a.ball;
   ball.owner = null;
   ball.flight = null;
@@ -1953,7 +2109,7 @@ function setPieceAfterOut(a: Attack, kind: 'corner' | 'throw', side: number) {
   const ball = a.ball;
   const out = { x: ball.x, y: ball.y };
   a.meter = null;
-  a.first = null;
+  cancelQueued(a);
   a.strike = null;
   a.kick = null;
   a.path = null;
