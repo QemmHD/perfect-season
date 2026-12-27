@@ -11,6 +11,8 @@ const browser = await launch();
 try {
   for (const sport of ['nba', 'nfl', 'soccer']) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: !!process.env.PS_QA_PROXY });
+    await context.route(url => url.origin !== new URL(base).origin, route => route.abort('blockedbyclient'));
+    await context.routeWebSocket(/.*/, ws => ws.close());
     const page = await context.newPage(), errors = [];
     page.on('pageerror', e => errors.push(e.message));
     const u = new URL(base);
@@ -18,24 +20,27 @@ try {
     await page.goto(u.href, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'NEXT', exact: true }).waitFor();
     const selected = manifest['src/data/' + sport + '.json'].file;
-    await page.waitForFunction(async file => {
+    await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
-      return !!(await caches.match(new URL(file, location.href).href));
-    }, selected, { timeout: 45000 });
+      if (!navigator.serviceWorker.controller) await new Promise(resolve =>
+        navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true }));
+    });
+    assert.equal(await page.evaluate(async file => !!(await caches.match(new URL(file,location.href))), selected), true, 'selected draft precached');
     const loaded = await page.evaluate(() => performance.getEntriesByType('resource').map(e => new URL(e.name).pathname));
     assert.ok(loaded.some(p => p.endsWith('/' + selected)), 'selected sport fetched');
     for (const other of ['nba','nfl','soccer'].filter(s => s !== sport)) {
       const file = manifest['src/data/' + other + '.json'].file;
       assert.ok(!loaded.some(p => p.endsWith('/' + file)), 'unused sport not fetched by page');
-      // Claude review: NBA/NFL draft data is install-cached so an offline sport switch never boots blank;
-      // soccer's stays on demand (as on main). Neither is parsed by another sport's page.
-      assert.equal(await page.evaluate(async file => !!(await caches.match(new URL(file, location.href).href)), file), other !== 'soccer', other === 'soccer' ? 'soccer data not precached' : 'NBA/NFL draft data precached');
+      // Install every draft. Only the active sport parses its own data.
+      assert.equal(await page.evaluate(async file => !!(await caches.match(new URL(file, location.href).href)), file), true, other + ' draft data precached');
     }
     const admin = manifest['src/ui/Admin.tsx'].file;
     assert.ok(!loaded.some(p => p.endsWith('/' + admin)), 'owner UI not executed at startup');
     // The first offline draft game must not silently fall back to missing player attributes.
     const attrs = manifest['src/data/' + sport + '-attrs.json']?.file;
     if (attrs) assert.equal(await page.evaluate(async file => !!(await caches.match(new URL(file, location.href).href)), attrs), true, 'real draft attributes precached');
+    const forms = manifest['src/data/astra/draft-' + sport + '.json?raw']?.file;
+    if (forms) assert.equal(await page.evaluate(async file => !!(await caches.match(new URL(file, location.href).href)), forms), true, 'real draft form precached');
     await context.setOffline(true);
     if (attrs) {
       const valid = await page.evaluate(async file => {
@@ -47,9 +52,8 @@ try {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'NEXT', exact: true }).waitFor();
     assert.equal(await page.evaluate(() => localStorage.getItem('perfect-season:sport')), sport);
-    // Claude review: switching to the other NBA/NFL sport while offline must still boot the app.
-    if (sport !== 'soccer') {
-      const other = sport === 'nba' ? 'nfl' : 'nba';
+    // A first switch must work offline, including an unvisited soccer roster.
+    for (const other of ['nba', 'nfl', 'soccer'].filter(s => s !== sport)) {
       const plain = new URL(base);
       plain.search = new URLSearchParams({ ns: 'inspect', relay: 'ws://localhost:7777' });
       await page.evaluate(s => localStorage.setItem('perfect-season:sport', s), other);

@@ -55,12 +55,64 @@
         z-index: 2;
         pointer-events: none;
       }
+      /* The module graph can fail before React's error boundary exists. */
+      #root:not(:empty) + #boot-retry {
+        display: none;
+      }
+      #boot-retry:not([hidden]) {
+        box-sizing: border-box;
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        padding: max(18px, env(safe-area-inset-top)) 24px max(18px, env(safe-area-inset-bottom));
+        background: radial-gradient(ellipse at top, #103039, #04121a 70%);
+        color: #f3fcff;
+        font: 700 17px/1.3 -apple-system, system-ui, sans-serif;
+        text-align: center;
+      }
+      #boot-retry p {
+        max-width: 270px;
+        margin: 8px 0 22px;
+        color: #b5c7d1;
+        font: 500 14px/1.5 -apple-system, system-ui, sans-serif;
+      }
+      #boot-retry button {
+        min-height: 48px;
+        width: min(240px, 74vw);
+        border: 0;
+        border-radius: 14px;
+        background: #19e3c9;
+        color: #04121a;
+        font: 900 14px -apple-system, system-ui, sans-serif;
+      }
     </style>
   </head>
   <body>
     <!-- Claude (studio overhaul, shell-3): one flat plate under the iOS status bar, outside the scaled stage -->
     <div class="status-plate" aria-hidden="true"></div>
     <div id="root"></div>
+    <aside id="boot-retry" hidden role="alert">
+      <strong>Perfect Season is taking a while</strong>
+      <p>Check your connection and try again. Retrying keeps your saved game.</p>
+      <button type="button" onclick="location.reload()">TRY AGAIN</button>
+    </aside>
+    <script>
+      // A failed entry download or sport import must never leave an empty
+      // Home Screen app. Never reload without a tap, even on a slow network.
+      (() => {
+        const root = document.getElementById('root');
+        const retry = () => {
+          if (!root.hasChildNodes()) document.getElementById('boot-retry').hidden = false;
+        };
+        window.addEventListener('vite:preloadError', retry, { once: true });
+        window.addEventListener('error', e => {
+          if (e.target instanceof HTMLScriptElement && e.target.type === 'module') retry();
+        }, true);
+        setTimeout(retry, 12000);
+      })();
+    </script>
     <script type="module" src="./src/main.tsx"></script>
   </body>
 </html>

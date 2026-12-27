@@ -29,25 +29,38 @@ function pwa(version: string): Plugin {
     name: 'perfect-season-pwa',
     apply: 'build',
     enforce: 'post',
+    transformIndexHtml() {
+      return [{ tag: 'meta', attrs: { name: 'ps-build', content: version }, injectTo: 'head' }];
+    },
     generateBundle(_options, bundle) {
-      // Codex: large sport-only data is fetched on first use, not downloaded for every sport at
-      // install. Runtime cacheFirst retains used files; update.ts also warms pre-worker startup assets.
-      // Keep NBA/NFL attrs in install: a first offline draft match must retain its real ratings.
-      // Classify using Rollup's source module IDs, never the emitted filename/chunk name.
-      // Claude review 2026-11-08: the NBA/NFL draft datasets stay in install too. The page awaits its
-      // sport's dataset before anything renders, so an offline switch to a sport not yet opened on this
-      // build was a blank screen (main precached both). Only the selected one is still parsed at startup.
-      const onDemandModule = /[\\/](?:game[\\/]soccer2[\\/]|game[\\/]pixel[\\/]pitch\.ts|data[\\/](?:cards-(?:nba|nfl|soccer)|soccer|astra[\\/]draft-soccer)\.json)/;
-      const onDemand = (f: string) => {
-        const o = bundle[f];
-        if (o.type === 'asset') return /(^|[\\/])soccer-[^\\/]*\.mp3$/.test(f);
-        return o.moduleIds.length > 0 && o.moduleIds.every((id) => onDemandModule.test(id));
-      };
-      const optional = new Set(Object.keys(bundle).filter(onDemand));
-      const own = Object.keys(bundle).filter((f) => f !== 'index.html' && !f.endsWith('.map') && !optional.has(f));
-      const shell = ['manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
-      const precache = ['./', ...own, ...shell].map((f) => (f === './' ? f : './' + f));
-      const sw = readFileSync('pwa/sw.js', 'utf8').replace('__VERSION__', version).replace('__PRECACHE__', JSON.stringify(precache));
+      // Codex (OpenAI): every draft can start offline. Archive data follows
+      // the first UT open in each sport. Registry-only tables load on demand.
+      // Classify the source modules so chunk renaming cannot drop a dependency.
+      const groups: Record<string, string[]> = { nba: [], nfl: [], soccer: [] };
+      const online: string[] = [];
+      const own: string[] = [];
+      for (const [file, o] of Object.entries(bundle)) {
+        if (file === 'index.html' || file.endsWith('.map')) continue;
+        const src = o.type === 'chunk' ? o.moduleIds.map(id => id.replace(/\\/g, '/').split('?')[0]) : [];
+        const sport = Object.keys(groups).find(key => src.length && src.every(id =>
+          id.endsWith('/data/cards-' + key + '.json') || id.endsWith('/data/season-references-' + key + '.json') ||
+          (key === 'nfl' && id.endsWith('/data/nfl-combine.json'))));
+        const url = './' + file;
+        if (sport) {
+          // The first file signals that the sport has been opened, even for
+          // legacy installs that precached the references but never the cards.
+          if (src.some(id => id.endsWith('/data/cards-' + sport + '.json'))) groups[sport].unshift(url);
+          else groups[sport].push(url);
+        } else if (src.length && src.every(id => /\/data\/(?:numbered-|astra\/eligibility-)(nba|nfl|soccer)\.json$/.test(id))) {
+          online.push(url);
+        } else own.push(url);
+      }
+      const shell = ['./', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
+      const sw = readFileSync('pwa/sw.js', 'utf8')
+        .replace('__VERSION__', version)
+        .replace('__PRECACHE__', JSON.stringify([...shell, ...own]))
+        .replace('__GROUPS__', JSON.stringify(groups))
+        .replace('__ONLINE__', JSON.stringify(online));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: sw });
       this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version }) + '\n' });
     },

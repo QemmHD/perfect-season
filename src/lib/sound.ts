@@ -1075,8 +1075,11 @@ function silencePackCues() {
    Siri, coming back to the app), so the crowd is back even before the next sound effect. */
 const GESTURES = ['pointerdown', 'touchend', 'keydown', 'click'] as const;
 let loadStarted = false;
-function unlock() {
+function unlock(event: Event) {
   if (ctx && ctx.state === 'running' && loadStarted) return;
+  // A failed startup can still register this listener. Retry is about to
+  // reload the page, so leave the audio queue for the first in-game tap.
+  if (event.target instanceof Element && event.target.closest('#boot-retry')) return;
   const c = ac();
   if (!c) return;
   try {

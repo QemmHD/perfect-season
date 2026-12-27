@@ -1,7 +1,10 @@
-// Keeps the installed web app current. The service worker serves the newest page on every
-// launch; this covers an app that iOS resumes from the background instead of relaunching.
-
-export const APP_VERSION = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
+// Codex (OpenAI). An installed release serves its matching shell immediately.
+// App applies an available release on a menu, after the worker finishes installing.
+// Avoid embedding a timestamp in a common JS chunk and changing every
+// importer hash on a release that only updates the HTML or worker.
+export const APP_VERSION = import.meta.env.PROD && import.meta.env.MODE !== 'artifact'
+  ? (typeof document !== 'undefined' && document.querySelector<HTMLMetaElement>('meta[name="ps-build"]')?.content) || 'dev'
+  : typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 
 const enabled =
   import.meta.env.PROD &&
@@ -10,33 +13,63 @@ const enabled =
   'serviceWorker' in navigator &&
   (location.protocol === 'https:' || location.hostname === 'localhost');
 
-let registration: ServiceWorkerRegistration | null = null;
-
-export function registerServiceWorker(): void {
-  if (!enabled) return;
-  navigator.serviceWorker
-    .register('./sw.js')
-    .then((r) => {
-      registration = r;
-      // Codex: the first page's modules can finish before the worker controls it. Preserve those
-      // already-used hashed assets too, so excluding other sports from install never loses this
-      // sport on the next offline launch. Static assets only: no profiles, API requests or secrets.
-      return navigator.serviceWorker.ready.then(async () => {
-        const assets = [...new Set(performance.getEntriesByType('resource').map(entry => entry.name))]
-          .filter(name => {
-            const url = new URL(name);
-            return url.origin === location.origin && /\/assets\/[^/]+-[\w-]+\.(?:js|css)$/.test(url.pathname);
-          });
-        const cache = await caches.open('ps-app-' + APP_VERSION);
-        await Promise.all(assets.map(url => cache.add(new Request(url, { cache: 'force-cache' }))));
-      });
-    })
-    .catch(() => {
-      // no worker (private mode, blocked storage): the game still works online
-    });
+let registration: Promise<ServiceWorkerRegistration | undefined> | undefined;
+function registered() {
+  return registration ??= navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {
+    registration = undefined;
+    return undefined;
+  });
 }
 
-/** Asks the server which build is live. True when it is newer than the one running. */
+export function registerServiceWorker(): void {
+  if (enabled) void registered();
+}
+
+// UT can open before the first service worker controls this page. Only warm
+// the sport that actually finished loading. The worker chooses the exact URLs.
+export function keepArchive(sport: string): void {
+  if (!enabled) return;
+  void registered().then(async r => {
+    if (!r) return;
+    const ready = await navigator.serviceWorker.ready;
+    const tell = (worker: ServiceWorker | null) => worker?.postMessage({ type: 'ps-archive', sport, version: APP_VERSION });
+    tell(ready.active);
+    // The old worker can still be serving an upgraded page on the first
+    // migration. Tell the replacement once it owns that page, too.
+    if (ready.installing || ready.waiting) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => tell(navigator.serviceWorker.controller), { once: true });
+    }
+  }).catch(() => undefined);
+}
+
+/** Resolve only when a controller actually serves this version. A stale
+ * version.json or failed deploy must not bounce the player between reloads. */
+function installed(version: string): Promise<boolean> {
+  const sw = navigator.serviceWorker;
+  return new Promise(resolve => {
+    let port: MessagePort | undefined;
+    const done = (ready: boolean) => {
+      clearTimeout(timer);
+      sw.removeEventListener('controllerchange', check);
+      port?.close();
+      resolve(ready);
+    };
+    const check = () => {
+      const worker = sw.controller;
+      if (!worker) return;
+      port?.close();
+      const channel = new MessageChannel();
+      port = channel.port1;
+      port.onmessage = e => { if (e.data === version) done(true); };
+      worker.postMessage({ type: 'ps-version' }, [channel.port2]);
+    };
+    const timer = window.setTimeout(() => done(false), 45000);
+    sw.addEventListener('controllerchange', check);
+    check();
+  });
+}
+
+/** Detect releases on launch and when iOS resumes a backgrounded game. */
 export async function newerVersionLive(): Promise<boolean> {
   if (!enabled || !navigator.onLine) return false;
   try {
@@ -44,8 +77,10 @@ export async function newerVersionLive(): Promise<boolean> {
     if (!res.ok) return false;
     const live = ((await res.json()) as { version?: string }).version;
     if (!live || live === APP_VERSION) return false;
-    registration?.update().catch(() => undefined);
-    return true;
+    const r = await registered();
+    if (!r) return false;
+    if (!r.installing) void r.update().catch(() => undefined);
+    return await installed(live);
   } catch {
     return false;
   }
@@ -54,12 +89,10 @@ export async function newerVersionLive(): Promise<boolean> {
 const UPDATED = 'perfect-season:updated';
 const MISSING = 'perfect-season:missing-files';
 
-/**
- * This build's code or data couldn't be fetched: most likely a newer build went live and the old
- * files are gone from the server and the cache. Reloads into the live build (at most once a
- * minute, so a phone that's simply offline doesn't loop); false when it just tried that.
- */
+/** A failed online chunk gets one reload per minute. Offline, show the
+ * existing retry UI immediately so a missing archive never forces a restart. */
 export function reloadForMissingFiles(): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
   try {
     const last = Number(sessionStorage.getItem(MISSING) || 0);
     if (Date.now() - last < 60000) return false;
@@ -71,22 +104,21 @@ export function reloadForMissingFiles(): boolean {
   return true;
 }
 
-/** Reloads into the new build and leaves a note so the app can say it updated. */
+/** Remember where we started so only a real version change shows a toast. */
 export function applyUpdate(): void {
   try {
-    sessionStorage.setItem(UPDATED, '1');
+    sessionStorage.setItem(UPDATED, APP_VERSION);
   } catch {
-    // ignore
+    // Storage may be blocked on a private device.
   }
   location.reload();
 }
 
-/** True once, right after applyUpdate() reloaded the app. */
 export function justUpdated(): boolean {
   try {
-    const v = sessionStorage.getItem(UPDATED);
+    const previous = sessionStorage.getItem(UPDATED);
     sessionStorage.removeItem(UPDATED);
-    return v === '1';
+    return !!previous && previous !== APP_VERSION;
   } catch {
     return false;
   }

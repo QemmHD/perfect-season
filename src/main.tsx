@@ -31,12 +31,12 @@ document.addEventListener('touchstart', () => {}, { passive: true });
 // no pinch-zoom, like a native app (iOS ignores user-scalable=no, so stop its gesture events)
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 
-/** Waits for the Archivo faces (the condensed display type has no good fallback), at most 2.2s. */
+/** Waits for the Archivo faces (the condensed display type has no good fallback), at most 1s. */
 function fontsReady(): Promise<void> {
   const f = (document as Document & { fonts?: FontFaceSet }).fonts;
   if (!f?.load) return Promise.resolve();
-  const loads = Promise.all([f.load('italic 900 48px Archivo'), f.load('800 14px Archivo'), f.load('700 14px Archivo')]).then(() => undefined);
-  const timeout = new Promise<void>((r) => window.setTimeout(r, 2200));
+  const loads = Promise.all([f.load('italic 900 48px Archivo', 'PS'), f.load('800 14px Archivo', 'PS'), f.load('700 14px Archivo', 'PS')]).then(() => undefined);
+  const timeout = new Promise<void>((r) => window.setTimeout(r, 1000));
   return Promise.race([loads, timeout]).catch(() => undefined);
 }
 
@@ -74,8 +74,11 @@ function Root() {
   useEffect(() => {
     const t0 = performance.now();
     void fontsReady().then(() => {
-      // let the ball finish its spin, even when the fonts were cached
-      window.setTimeout(() => setReady(true), Math.max(0, 700 - (performance.now() - t0)));
+      // Keep the team's launch spin, with a shorter hand-off for installed
+      // repeat visits. A reduced-motion launch can show the menu immediately.
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const floor = reduced ? 0 : navigator.serviceWorker?.controller ? 300 : 700;
+      window.setTimeout(() => setReady(true), Math.max(0, floor - (performance.now() - t0)));
     });
   }, []);
   useEffect(() => {
