@@ -10,9 +10,11 @@ import * as nfl from './select-nfl';
 describe.skipIf(SPORT !== 'nba')('select-nba: Astra player selection', () => {
   it('hashes every body, every other frame of 3 seeded games to the Astra digest', async () => {
     const r = await goldenNba(nba);
-    // Astra pressure recovery (981a1d4). Same seeds, 27 fewer ten-athlete frame samples.
-    expect(r.samples).toBe(95500);
-    expect(r.digest).toBe('293d8c8f');
+    // Codex (OpenAI), 1507d38. Seven of these 30 starters were playing
+    // with position-dependent attributes. The same IDs now keep their real
+    // profiles. Those three games run 89 more sampled frames of ten bodies.
+    expect(r.samples).toBe(96390);
+    expect(r.digest).toBe('2db4140c');
   }, 120000);
 });
 

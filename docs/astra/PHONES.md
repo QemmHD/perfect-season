@@ -56,6 +56,12 @@ The issue number is permanent. The second number is the active supply of that ex
 
 <img alt="Club gallery" src="club.jpg" width="250"> <img alt="Selecting a duplicate copy by serial" src="copies.jpg" width="250"> <img alt="Milestones and team collections" src="rewards.jpg" width="250">
 
+## Game Changers
+
+**Lockdown** has a dedicated defensive group each day. **Prime Time** includes one guaranteed special each week. The owner can preview or send one directly from Pack Studio. [Contents, prices and compatibility](PACKS.md)
+
+<img src="game-changers.png" width="290" alt="Pack Studio preview and gift actions on a short phone"> <img src="prime-time.png" width="238" alt="Prime Time special pack in the soccer preview">
+
 ## Owner preview
 
 Pack Studio previews the reveal locally. This is separate from sending a real gift.
