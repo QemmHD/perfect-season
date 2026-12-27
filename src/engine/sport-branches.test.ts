@@ -12,12 +12,7 @@ const SKIP_FILES = [
   'ut/nfl-combine.ts',
   'ut/nfl-identity.ts',
   'engine/sport.ts',
-  // hidden in soccer (Play leaves them out, docs/SOCCER.md): Club Season and Moments
-  'ut/league.ts',
-  'ut/league-state.ts',
-  'ut/league-form.ts',
-  'ut/league-match.ts',
-  'ut/LeagueSeason.tsx',
+  // Moments currently has no soccer schedule. All Club Season files run for soccer.
   'ut/moments.ts',
   'ut/Moments.tsx',
 ];

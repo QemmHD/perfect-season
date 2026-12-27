@@ -1,4 +1,5 @@
 import { settleCup, validCupRequest, type CupRequest } from './cup';
+import { SOCCER_GOAL_LIMIT } from './league-state';
 import { settleLeague, validLeagueRequest, type LeagueRequest } from './league';
 import { settleEvent } from './events';
 import { settleCircuit } from './circuit';
@@ -131,6 +132,9 @@ export function settle(
     forfeit?: boolean;
   },
 ): Settled {
+  // Validate the same regulation score accepted by the season engine before
+  // issuing any rewards. Shootout kicks settle won and never add to goals.
+  const soccerSeason = !!r.league && ut.league?.active.sport === 'soccer';
   const activeCircuit = r.circuit ? hqOf(ut).circuit.active : undefined;
   if (
     ((r.forfeit || r.quit) && r.won) ||
@@ -160,8 +164,10 @@ export function settle(
         (r.us !== r.them && r.won !== r.us > r.them) ||
         r.how !== 'played' ||
         !validLeagueRequest(ut, r.league) ||
+        typeof r.won !== 'boolean' ||
+        (soccerSeason && (r.quit || r.forfeit) && r.them - r.us < 3) ||
         ![r.us, r.them].every(
-          (x) => Number.isInteger(x) && x >= 0 && x <= 1000,
+          (x) => Number.isInteger(x) && x >= 0 && x <= (soccerSeason ? SOCCER_GOAL_LIMIT : 1000),
         ))) ||
     (r.matchId && ut.settled?.includes(r.matchId)) ||
     (r.circuit &&

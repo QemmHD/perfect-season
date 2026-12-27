@@ -398,3 +398,211 @@
 .league-page details[open] > summary::after {
   content: '−';
 }
+
+/* Codex (OpenAI) · Matchday, Club Season and player scouting.
+   The app supplies the stage scale, safe areas, fonts and the bottom dock. */
+.league-page :is(b,h2,h3,small) {
+  overflow-wrap: anywhere;
+}
+.league-page .league-banner,
+.league-page .league-scorecard {
+  flex: none;
+  position: relative;
+  overflow: hidden;
+  border-radius: 17px;
+  border: 1px solid #f2bb4c44;
+  background-color: #092332;
+  isolation: isolate;
+  box-shadow: inset 0 1px #d8fbfa10;
+}
+.league-page :is(.league-banner,.league-scorecard)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: linear-gradient(100deg,#061820f2 0%,#072230d4 47%,#11273022),
+    linear-gradient(0deg,#030d19a3,transparent 72%), url('../assets/astra/arena.webp');
+  background-position: 50% 42%;
+  background-size: cover;
+}
+.league-page .league-banner::after {
+  position: absolute;
+  z-index:-1;
+  inset:0;
+  content:'';
+  background:radial-gradient(ellipse 39% 98% at 82% 60%,#eaa03459,transparent);
+}
+.league-banner {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0,1fr) 33%;
+  align-items:center;
+  padding: 17px 14px 16px 19px;
+}
+.league-banner .eyebrow {
+  font-size:10px;
+  letter-spacing:.09em;
+  color: #b7d3dc;
+}
+.league-banner h2.disp {
+  margin:9px 0 0;
+  color: #f3faff;
+  font: italic 950 clamp(30px,8.2vw,39px)/.98 var(--display);
+  letter-spacing: -.03em;
+}
+.league-banner h2 em {
+  color:var(--gold);
+  font-size:1.29em;
+}
+.league-banner svg {
+  max-width:100%;
+  justify-self:center;
+  transform:rotate(5deg);
+  filter:drop-shadow(0 7px 6px #0007);
+}
+.league-page .league-facts {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:0;
+  padding:5px 0;
+  align-items:center;
+  background:none;
+  border:0;
+}
+.league-page .league-facts > span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background:none;
+  border:0;
+  padding:3px 0;
+  gap:4px;
+  border-radius:0;
+}
+.league-page .league-facts > span + span {
+  border-left:1px solid var(--line);
+}
+.league-page .league-facts .disp {
+  color:var(--gold);
+  font-size:32px;
+  line-height:1;
+}
+.league-page .league-facts i {
+  color:#b0c6cd;
+  font: 800 10px/1.2 var(--display);
+  letter-spacing:.09em;
+}
+.league-page .league-how p,
+.league-page .league-difficulty,
+.league-scout p {
+  color:#b6ced6;
+  font-size:12px;
+  line-height:1.45;
+  margin:7px 0 0;
+}
+.league-page .league-difficulty {
+  margin-top:10px;
+  min-height:2.9em;
+}
+.league-page .utb-levels {
+  padding-top:9px;
+  gap:5px;
+}
+.league-page .utb-levels .utb-level {
+  min-height:44px;
+  min-width:0;
+  padding-inline:2px;
+}
+.league-page .league-scorecard {
+  padding:15px 17px;
+  border-color:#60cabe38;
+}
+.league-page .league-scorecard::before {
+  background-image: linear-gradient(93deg, #0b3038ea, #061521cc), url('../assets/astra/arena.webp');
+}
+.league-page .league-scorecard > .eyebrow { color:#8ef7e4 }
+.league-page .league-record { margin:9px 0 11px }
+.league-page .league-record > b { font-size:49px }
+.league-page .league-record > span { color:#c5dae3 }
+.league-page .league-scorecard > small { color:#cedfe6; font-size:11px }
+.league-page .league-tabs { flex:none; max-width:100%; padding:3px; gap:1px }
+.league-page .league-tabs button { padding-inline:3px; letter-spacing:0; white-space:nowrap; }
+.league-page .league-tabs button:nth-child(2) { flex-grow:1.25 }
+.league-page .league-next .league-matchup { margin:16px 0 }
+.league-page .league-next .league-matchup b { font-size:38px }
+.league-page .league-next.hq-panel { padding:16px 16px 8px }
+.league-actions { display:flex; gap:6px; }
+.league-actions .hq-text-button { flex:1; min-width:0; font-size:11px; padding:0; }
+.league-scout {
+  display:grid;
+  grid-template-columns:72px minmax(0,1fr);
+  gap:14px;
+  align-items:center;
+  position:relative;
+  padding:15px 16px 15px 11px;
+  background:linear-gradient(110deg, #153b42 0%,#0e252f 46%,#0c2029 100%);
+  border:1px solid #6bbdb737;
+  border-radius:16px;
+}
+.league-face {
+  min-width:0;
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:6px;
+}
+.league-face img { width:72px; height:78px; filter:drop-shadow(0 4px 4px #02121780) }
+.league-face b {
+  padding:4px 8px;
+  border-radius:6px;
+  background:#05141ccc;
+  font: italic 900 13px/1 var(--display);
+  color:var(--gold);
+  white-space:nowrap;
+}
+.league-scout h3 {
+  font:italic 900 19px/1.05 var(--display);
+  color:#fff;
+  margin:5px 0;
+  text-transform:uppercase;
+}
+.league-scout .eyebrow {
+  color:#52f1ce;
+  font:800 10px/1.2 var(--display);
+  letter-spacing:.075em;
+  text-transform:uppercase;
+}
+.league-scout small { display:block; margin-top:4px; color:#d2e8f0 }
+.league-scout > div:last-child > b { color:#ffcb68; font:800 11px/1.35 var(--display) }
+.league-honors { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px }
+.league-honors:empty { display:none }
+.league-honors b { border-radius:7px; background:#f9bb351f; padding:7px 10px; color:var(--gold); font:800 11px/1 var(--display) }
+.league-table th > button { min-height:44px; font-size:11.5px; }
+.league-categories { display:flex; flex-wrap:wrap; gap:5px; margin:12px 0 10px }
+.league-categories button {
+  min-height:44px;
+  flex:1 0 auto;
+  padding:0 10px;
+  color:#cae0e8;
+  background:#102f39;
+  border-radius:11px;
+  font:800 11px/1 var(--display);
+  border:1px solid #84b2b945;
+}
+.league-categories button[aria-pressed=true] {
+  background:var(--teal);
+  color:#061c22;
+  border-color:#92fcdf;
+}
+.league-page .league-leaders > p,
+.league-bracket > p { color:var(--sub); font-size:11px; margin:8px 0 13px }
+.league-leaders .league-player > b { color:var(--gold); font-size:12px }
+.league-pens { display:block; color:var(--teal); font:800 9px/1.3 var(--display); text-align:center; margin-top:2px }
+.league-bracket h3 { margin:0; font-size:22px }
+.league-page .league-schedule-row b { overflow-wrap:anywhere }
+.league-select select { max-width:100% }
+@media (max-width: 350px) {
+  .league-page .league-tabs button { font-size:10px; padding-inline:1px; }
+  .league-banner h2.disp { font-size:29px }
+}

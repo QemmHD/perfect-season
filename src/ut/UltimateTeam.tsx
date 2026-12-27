@@ -1496,6 +1496,7 @@ export default function UltimateTeam(props: {
                 rating.ovr,
                 level,
                 favoriteFor(SPORT),
+                profile.name ?? undefined,
               ),
             );
           } catch {

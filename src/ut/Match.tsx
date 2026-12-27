@@ -2,6 +2,7 @@ import { cupOpponent, CUP_ROUNDS, cupOf, type CupRequest } from './cup';
 import { MatchDebrief } from './MatchDebrief';
 import { rememberUtReturn } from './return-view';
 import { leagueOpponent, type LeagueRequest } from './league';
+import type { LeagueTeam } from './league-state';
 import { applyLeagueTeams } from './league-match';
 import { withLeagueForm } from './league-form';
 import { Promotion } from './Rivals';
@@ -71,7 +72,6 @@ import { decide, PAID_GAMES_A_DAY, settle, type UtMatchRequest } from './play';
 import { byValue, getPool, type Pool } from './pool';
 import { weekOf } from './sbc';
 import {
-  rateSquad,
   CHEM_BONUS,
   setSoccerFormation,
   type SquadRating,
@@ -124,6 +124,7 @@ const VS_MS = 2800;
 
 interface Side {
   form?: Record<string, number>;
+  seasonTeam?: LeagueTeam;
   name: string;
   sq: SquadCards;
   wire: SquadWire;
@@ -435,12 +436,8 @@ export default function UtMatch(props: {
         return;
       }
       const sq = squadFromWire(pool, season.squad);
-      const rated = Object.fromEntries(
-        Object.entries(lineupOf(sq)).map(([slot, rc]) => [
-          slot,
-          rc ? withLeagueForm(rc, season.form[rc.line.id] ?? 0) : null,
-        ]),
-      );
+      // The opponent has its own saved formation, chemistry and form. Never
+      // re-rate its XI with our editor's formation on the way to the match.
       setSetup({
         seed: 'league:' + req.league.game,
         me,
@@ -448,9 +445,10 @@ export default function UtMatch(props: {
           name: season.team.name,
           sq,
           wire: season.squad,
-          rating: rateSquad(SPORT, rated),
+          rating: season.rating,
           fav: season.team.abbr,
           form: season.form,
+          seasonTeam: season.team,
         },
         online: null,
         rung: {
@@ -665,7 +663,7 @@ export default function UtMatch(props: {
     if (!setup) return null;
     const base = teamsOf(SPORT, setup.me.sq, setup.rival.sq, setup.seed);
     return setup.league && pool
-      ? applyLeagueTeams(base, pool, setup.rival.form ?? {})
+      ? applyLeagueTeams(base, pool, setup.rival.form ?? {}, setup.rival.seasonTeam)
       : base;
   }, [setup, pool]);
   const kits = useMemo(
@@ -1528,8 +1526,8 @@ function ResultView({
       )}
       {out.draft ? null : out.forfeit ? (
         <p className="utm-note">
-          You quit this game: it counts as a loss and pays no coins, XP or
-          season points.
+          You quit this game. It counts as a loss and pays no coins, XP or
+          Season Points.
         </p>
       ) : out.capped ? (
         <p className="utm-note">

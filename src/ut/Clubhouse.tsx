@@ -235,30 +235,32 @@ export function PlayHQ({
           },
         ]
       : []),
+    {
+      id: 'league',
+      tag: pickFor(pool.sport, {
+        nba: '82 games · playoffs',
+        nfl: '17 games · playoffs',
+        soccer: '38 matches · playoffs',
+      }),
+      title: 'Club Season',
+      purpose: pool.sport === 'soccer'
+        ? 'Play 19 clubs home and away. Scout each rival and reach the top eight.'
+        : 'Build a record, scout opponents and chase the playoffs.',
+      session: pickFor(pool.sport, {
+        nba: '82-game season',
+        nfl: '17-game season',
+        soccer: '38-match season',
+      }),
+      team: 'Your squad',
+      difficulty: 'Adaptive AI',
+      group: 'runs' as const,
+      icon: <IconLeague size={23} />,
+      status: st.league,
+      go: () => onGo('league'),
+      tone: 'gold',
+    },
     ...(pool.sport !== 'soccer'
       ? [
-          {
-            id: 'league',
-            tag: pickFor(pool.sport, {
-              nba: '82 games · playoffs',
-              nfl: '17 games · playoffs',
-              soccer: 'Full season',
-            }),
-            title: 'Club Season',
-            purpose: 'Build a record, scout opponents and chase the playoffs.',
-            session: pickFor(pool.sport, {
-              nba: '82-game season',
-              nfl: '17-game season',
-              soccer: 'Full season',
-            }),
-            team: 'Your squad',
-            difficulty: 'Adaptive AI',
-            group: 'runs' as const,
-            icon: <IconLeague size={23} />,
-            status: st.league,
-            go: () => onGo('league'),
-            tone: 'gold',
-          },
           {
             id: 'events',
             tag: 'Beat all-time teams',
