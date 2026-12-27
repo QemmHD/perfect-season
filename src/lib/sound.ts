@@ -17,6 +17,8 @@ export function setFeedback(sound: boolean, haptics: boolean) {
   soundOn = sound;
   hapticsOn = haptics;
   if (!sound) crowd.stop();
+  syncMusic();
+  if (!sound) silencePackCues();
 }
 
 // a hidden page (another app, a locked phone) goes quiet, and picks up where it was when it's back
@@ -170,6 +172,8 @@ interface SampleDef {
 
 /** Every recording the games play. */
 export const SAMPLES = {
+  unseal: { files: ['astra-foil'], gain: 1.12, pitch: 0, vol: 0 },
+  arrival: { files: ['astra-break'], gain: 0.95, pitch: 0, vol: 0 },
   crowd: { files: { arena: ['crowd-arena'], stadium: ['crowd-stadium'], pitch: ['soccer-chant'] }, gain: 1, pitch: 0, vol: 0 },
   cheer: { files: { arena: ['cheer-arena'], stadium: ['cheer-stadium'], pitch: ['cheer-stadium'] }, gain: 0.3, pitch: 0.03 },
   roar: { files: { arena: ['roar-arena'], stadium: ['roar-stadium'], pitch: ['soccer-roar'] }, gain: 0.6, pitch: 0.02 },
@@ -199,6 +203,7 @@ export type SampleName = keyof typeof SAMPLES;
 // build has no room for them, so it keeps the synthesized sounds.
 const URLS: Record<string, string> = {};
 if (import.meta.env.MODE !== 'artifact') {
+  URLS['menu'] = new URL('../assets/astra/menu.mp3', import.meta.url).href;
   const found = import.meta.glob<string>('../assets/sfx/*.mp3', { eager: true, query: '?url', import: 'default' });
   for (const [path, url] of Object.entries(found)) URLS[path.slice(path.lastIndexOf('/') + 1, -4)] = url;
 }
@@ -300,7 +305,7 @@ const lastFile = new Map<SampleName, string>();
  * Play a recording. Returns null when it isn't decoded (yet), so the caller plays its stand-in;
  * asking for one that isn't loaded starts loading it.
  */
-export function sample(name: SampleName, opts: { gain?: number; rate?: number; at?: number; variant?: number } = {}): { src: AudioBufferSourceNode; gain: GainNode } | null {
+export function sample(name: SampleName, opts: { gain?: number; rate?: number; at?: number; offset?: number; variant?: number } = {}): { src: AudioBufferSourceNode; gain: GainNode } | null {
   const c = ac();
   if (!c) return null;
   const d = SAMPLES[name] as SampleDef;
@@ -330,7 +335,7 @@ export function sample(name: SampleName, opts: { gain?: number; rate?: number; a
     const g = c.createGain();
     g.gain.value = Math.max(0, d.gain * (opts.gain ?? 1) * (1 + (Math.random() * 2 - 1) * v));
     src.connect(g).connect(busOf(c));
-    src.start(c.currentTime + (opts.at ?? 0));
+    src.start(c.currentTime + (opts.at ?? 0), opts.offset ?? 0);
     return { src, gain: g };
   } catch {
     return null;
@@ -738,6 +743,7 @@ function fadeOut(b: Bed, c: AudioContext, fade: number) {
 
 /** A recording just finished decoding: a noise crowd that was standing in hands over to it. */
 function loaded(file: string) {
+  if (file === 'menu') syncMusic();
   const c = ctx;
   if (!c || !bed || bed.recorded || filesOf('crowd', bed.venue)[0] !== file) return;
   const old = bed;
@@ -801,6 +807,80 @@ export const crowd = {
   },
 };
 
+// Codex (OpenAI) · Astra. Original 112 BPM instrumental. One short stereo
+// loop shares the existing gesture-unlocked context. The first tap is never
+// delayed by a download. No timers, network, or media elements in a game.
+let menus = false;
+let musicAllowed = false;
+let duckCount = 0;
+let song: { source: AudioBufferSourceNode; volume: GainNode } | undefined;
+let position = 0;
+let started = 0;
+function syncMusic() {
+  const c = ctx;
+  if (!c) return;
+  if (!menus || !musicAllowed || !soundOn) {
+    if (song) {
+      const { source, volume } = song;
+      song = undefined;
+      const fade = soundOn ? 0.26 : 0.035;
+      position = (position + c.currentTime - started) % (source.buffer?.duration || 26);
+      try {
+        volume.gain.cancelScheduledValues(c.currentTime);
+        volume.gain.setTargetAtTime(0.0001, c.currentTime, fade / 4);
+        source.stop(c.currentTime + fade);
+      } catch { /* already closed */ }
+    }
+    return;
+  }
+  if (!loadStarted) return;
+  const audio = buffers.get('menu');
+  if (!audio) {
+    void loadFile('menu');
+    return;
+  }
+  try {
+    if (!song) {
+      const source = c.createBufferSource();
+      const volume = c.createGain();
+      source.buffer = audio;
+      source.loop = true;
+      source.loopStart = 0;
+      source.loopEnd = audio.duration;
+      volume.gain.value = 0.0001;
+      source.connect(volume).connect(c.destination);
+      started = c.currentTime;
+      source.start(started, position);
+      song = { source, volume };
+    }
+    song.volume.gain.setTargetAtTime(duckCount > 0 ? 0.023 : 0.158, c.currentTime, duckCount ? 0.065 : 0.24);
+  } catch { /* audio support is optional */ }
+}
+
+export function menuMusic(active: boolean, enabled: boolean) {
+  menus = active;
+  musicAllowed = enabled;
+  syncMusic();
+}
+
+/** Give the entrance its own space, then bring the song back at the same beat. */
+export function duckMusic(): () => void {
+  duckCount++;
+  syncMusic();
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    duckCount = Math.max(0, duckCount - 1);
+    syncMusic();
+  };
+}
+
+const packCues = new Set<() => void>();
+function silencePackCues() {
+  for (const stop of packCues) stop();
+}
+
 /* Taps unlock audio: the first one with sound on (iOS also wants a sound started inside the tap)
    starts loading this sport's recordings, and any tap wakes audio the phone has suspended (a call,
    Siri, coming back to the app), so the crowd is back even before the next sound effect. */
@@ -820,7 +900,10 @@ function unlock() {
   }
   if (!loadStarted) {
     loadStarted = true;
-    window.setTimeout(() => void loadSamples(), 0);
+    window.setTimeout(() => {
+      syncMusic();
+      void loadSamples();
+    }, 0);
   }
 }
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -833,6 +916,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
       sfx,
       crowd,
       nameOf: (b: AudioBuffer) => [...buffers].find(([, x]) => x === b)?.[0] ?? null,
+      music: () => song ? { enabled: musicAllowed, ducked: duckCount > 0, gain: song.volume.gain.value, loop: song.source.loop } : null,
       bed: () => bed && { recorded: bed.recorded, venue: bed.venue, gain: bed.out.gain.value },
     };
 }
@@ -843,7 +927,12 @@ export const _test = {
     buffers.set(file, buf);
     loaded(file);
   },
+  startMusic() { loadStarted = true; syncMusic(); },
   reset() {
+    silencePackCues();
+    menus = musicAllowed = false;
+    syncMusic();
+    position = started = duckCount = 0;
     crowd.stop(0);
     ctx = null;
     bus = null;
@@ -868,6 +957,24 @@ export const _test = {
 export function packSound(cue: 'charge' | 'surge' | 'reveal', premium = false): () => void {
   const c = ac();
   if (!c) return () => {};
+  // Use the new foley when decoded. The existing synth remains the offline fallback.
+  const take = cue === 'surge' ? null : sample(cue === 'charge' ? 'unseal' : 'arrival', {
+    gain: premium ? 1.05 : 0.8,
+    // The crack peaks at 850ms in the raw foil sound. The visible seam parts at 40% of the tear.
+    offset: cue === 'charge' ? (premium ? 0.43 : 0.58) : 0,
+  });
+  if (take) {
+    const stop = () => {
+      if (!packCues.delete(stop)) return;
+      try {
+        take.gain.gain.setTargetAtTime(0.0001, c.currentTime, 0.009);
+        take.src.stop(c.currentTime + 0.04);
+      } catch { /* ended */ }
+    };
+    packCues.add(stop);
+    take.src.onended = () => { packCues.delete(stop); };
+    return stop;
+  }
   const bus = c.createGain(),
     filter = c.createBiquadFilter(),
     nodes: OscillatorNode[] = [];
@@ -893,10 +1000,8 @@ export function packSound(cue: 'charge' | 'surge' | 'reveal', premium = false): 
     o.stop(now + duration + 0.03);
     nodes.push(o);
   }
-  let stopped = false;
-  return () => {
-    if (stopped) return;
-    stopped = true;
+  const stop = () => {
+    if (!packCues.delete(stop)) return;
     const at = c.currentTime;
     bus.gain.cancelScheduledValues(at);
     bus.gain.setValueAtTime(0.0001, at);
@@ -906,4 +1011,7 @@ export function packSound(cue: 'charge' | 'surge' | 'reveal', premium = false): 
       } catch {}
     }
   };
+  nodes[0].onended = () => { packCues.delete(stop); };
+  packCues.add(stop);
+  return stop;
 }

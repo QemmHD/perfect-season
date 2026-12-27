@@ -39,6 +39,11 @@ export const BUILD = ['lean', 'avg', 'muscular', 'stocky', 'heavy'] as const;
 /** Football: hair out of the back of the helmet. */
 export const HELMET_HAIR = ['none', 'locs', 'flow', 'curly'] as const;
 export const HAND = ['R', 'L'] as const;
+/** Stylised portrait contour. */
+// Portrait and high-resolution gameplay accents. Existing codes omit the tail.
+export const CREST = ['wave','quiff','crop','swept','locks','part','bun','tied'] as const;
+export const BROW = ['flat','sharp','calm','arched','high','bridge'] as const;
+export const FACE = ['taper', 'square', 'long', 'round'] as const;
 /** Soccer: the preferred foot (B both). */
 export const FOOT = ['R', 'L', 'B'] as const;
 
@@ -81,6 +86,11 @@ export interface Appearance {
   helmetHair?: HelmetHair;
   /** a curated silhouette override; otherwise the build comes from height and weight (buildOf) */
   build?: Build;
+  /** An art direction hint for jaw and brow contour, independent of skin and kit.
+   * Appended to the compact record so earlier files remain readable. */
+  face?: (typeof FACE)[number];
+  crest?: (typeof CREST)[number];
+  brow?: (typeof BROW)[number];
   hand: 'R' | 'L';
   foot?: 'R' | 'L' | 'B';
   src: 'curated' | 'default';
@@ -119,6 +129,9 @@ export const FIELDS: readonly (readonly [keyof LookFields, readonly string[]])[]
   ['build', BUILD],
   ['hand', HAND],
   ['foot', FOOT],
+  ['face', FACE],
+  ['crest', CREST],
+  ['brow', BROW],
 ];
 
 /** The only keys an appearance may carry. No race, ethnicity, nationality or anything like them. */

@@ -2,6 +2,7 @@
 // and defense of FbPlayers. Each card is rated at the spot it plays and its level, with the same
 // code both phones run, so two phones build the same teams from the same squad. A squad travels as
 // card ids and levels (SquadWire).
+import { matchGrade } from './scouting';
 import { hashString } from '../engine/rng';
 import { depth } from '../game/football2/squad';
 import type { Defense, FbPlayer, Offense } from '../game/football2/types';
@@ -67,7 +68,7 @@ function reserve(spot: string): Hooper {
 /** The five in the game's order (PG, SG, SF, PF, C) and the bench (best first). */
 export function fiveOfSquad(sq: SquadCards): { five: Hooper[]; bench: Hooper[] } {
   const benchSlots = slotsFor('nba').filter((s) => s.unit === 'bench' && sq[s.id]);
-  const bench = benchSlots.map((s) => sq[s.id]).sort((a, b) => rateCard(b.line, b.level).ovr - rateCard(a.line, a.level).ovr);
+  const bench = benchSlots.map((s) => sq[s.id]).sort((a, b) => matchGrade(rateCard(b.line, b.level)) - matchGrade(rateCard(a.line, a.level)));
   const used = new Set<CardLine>();
   const five = SPOTS.map((spot) => {
     let c: { line: CardLine; level: number } | undefined = sq[spot];
@@ -93,7 +94,7 @@ const SIZE: Record<string, [number, number]> = { QB: [75, 222], RB: [71, 212], W
 export function cardToFb(line: CardLine, level: number, pos: string): FbPlayer {
   const rc: RatedCard = rateCard(line, level, pos);
   const [ht, wt] = SIZE[pos] ?? [74, 220];
-  return { id: line.id, name: line.name, tag: tagOf(line.name), num: line.num, ht: line.ht ?? ht, wt: line.wt ?? wt, pos, ovr: rc.ovr, a: { ...rc.attrs }, abil: rc.abil.slice() };
+  return { id: line.id, name: line.name, tag: tagOf(line.name), num: line.num, ht: line.ht ?? ht, wt: line.wt ?? wt, pos, ovr: matchGrade(rc), a: { ...rc.attrs }, abil: rc.abil.slice() };
 }
 
 /** an empty spot: a depth player well below the squad (the squad builder asks for every spot filled) */

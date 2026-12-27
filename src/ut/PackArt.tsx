@@ -1,34 +1,36 @@
-import { SPORT_LABEL } from '../engine/sport';
-// Existing foil wrapper, moved without visual changes by Codex so clubhouse/rewards share it.
+// Codex (OpenAI) · Astra. A packet's wrapper follows the product, never the result.
 import React from 'react';
+import { SPORT_LABEL } from '../engine/sport';
+import crown from '../assets/astra/crown.webp';
+import laurel from '../assets/astra/laurel.webp';
+import { matchdayArt } from '../ui/MatchdayArt';
 import './pack-art.css';
 import type { UtSport } from './types';
-export function PackArt({
-  kind,
-  label,
-  sport,
-  small
-}: {
+
+const foils: Record<string,string> = {
+  roster: 'silver', captains: 'gold', dynasty: 'premium', 'admin-goat': 'goat', 'admin-icon': 'icon',
+  'admin-squad': 'gold', 'admin-icon-team': 'icon', 'admin-card': 'gold', 'event-spotlight':'spotlight',
+};
+
+export function PackArt({ kind, label, sport, small }: {
   kind: string;
   label: string;
   sport: UtSport;
   small?: boolean;
 }) {
-  // Claude wave 3: Live Calendar packs share one wrapper per kind (live / live-plus / live-pick)
-  const base = kind.startsWith('studio:') ? kind.split(':')[1] : kind.startsWith('admin-card:')?'admin-card':kind;
-  const kindForArt = ({roster:'silver',captains:'gold',dynasty:'premium','admin-goat':'premium','admin-icon':'premium','admin-squad':'gold','admin-icon-team':'premium','admin-card':'gold'} as Record<string,string>)[base] ?? base;
-  kind=kindForArt;
-  const k = kind.startsWith('position') ? 'position' : kind.startsWith('live') ? kind.split(':')[0] : kind;
+  const parts = kind.split(':');
+  const base = parts[0] === 'studio' ? parts[1] || 'studio' : parts[0];
+  const k = base.startsWith('position') ? 'position' : foils[base] ?? base;
+  const cover = k === 'goat' ? crown : k === 'icon' ? laurel : matchdayArt[sport];
+  const stamp = k === 'icon' || k === 'goat' ? k.toUpperCase() : label.replace(/ (REWARD|PACK)$/i, '');
   return (
-    <span
-      className={'ut-pack p-' + k + (small ? ' small' : '')}
-      aria-hidden="true"
-    >
+    <span className={'ut-pack foil-pack p-' + k + (small ? ' small' : '')} aria-hidden="true">
       <span className="ut-pack-crimp" />
       <span className="ut-pack-body">
+        <img src={cover} draggable="false" alt="" />
         <i className="ut-pack-sport">{SPORT_LABEL[sport]}</i>
         <b className="disp">UT</b>
-        <i className="ut-pack-label">{label}</i>
+        <i className="ut-pack-label">{stamp}</i>
       </span>
       <span className="ut-pack-crimp bottom" />
       <span className="ut-pack-foil" />

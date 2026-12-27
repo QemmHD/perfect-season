@@ -525,3 +525,87 @@
   z-index: 1;
   opacity: 0.8;
 }
+
+/* Codex (OpenAI) · Astra entrance. The same tunnel perspective carries the seal,
+   the clue and the final card. Lighting stays neutral until the foil opens. */
+.ut-cinema .arena-portal {
+  pointer-events:none; position:absolute; inset:0; overflow:hidden; z-index:0;
+  background:#020c17;
+}
+.ut-cinema .arena-tunnel {
+  position:absolute; left:0; right:0; top:10%; height:68%;
+  background:url('../assets/astra/arena.webp') 50% 50%/max(180%, 590px) 100% no-repeat;
+  mask-image:linear-gradient(transparent,#000 22%,#000 86%,transparent);
+  -webkit-mask-image:linear-gradient(transparent,#000 22%,#000 86%,transparent);
+  opacity:.91; transform:scale(1.02);
+}
+.ut-cinema .arena-portal::after {
+  content:''; position:absolute; inset:0;
+  background:linear-gradient(0deg,#010810 0%,#010811ce 23%,transparent 45%,#07162500 66%,#0109129e 84%),
+    radial-gradient(ellipse at center,#0610212b 48%,#011020a8 95%);
+}
+.ut-cinema.ph-walkout .arena-tunnel {
+  opacity:.64;
+  animation:arena-push 3.4s cubic-bezier(.24,.57,.18,.98) both;
+}
+.ut-cinema.ph-tear .arena-tunnel { animation:arena-press var(--tear-ms) both; }
+.ut-cinema .arena-ribbon {
+  position:absolute; top:19%; bottom:31%; width:48%; left:4%; opacity:.42;
+  background:linear-gradient(180deg,var(--cinema),transparent 93%);
+  clip-path:polygon(0 0,6% 0,100% 100%,34% 100%);
+  transform-origin:0 0; animation:arena-lights 5.5s ease-in-out infinite alternate;
+}
+.ut-cinema .arena-ribbon.right { right:4%; left:auto; transform-origin:100% 0; clip-path:polygon(94% 0,100% 0,66% 100%,0 100%); animation-name:arena-right; animation-delay:-1s; }
+.ut-cinema.st-3 .arena-ribbon,.ut-cinema.st-4 .arena-ribbon { --cinema:var(--rare-light,var(--stage,#ffe6b0)); }
+.ut-cinema.ut-clued::before { content:none; }
+.ut-cinema.ph-walkout .ut-walk { background:transparent; }
+.ut-cinema.ph-walkout .ut-walk-ovr { text-shadow:0 2px 4px #000; }
+.ut-cinema.ph-walkout .ut-walk-beams { opacity:.14; }
+.ut-cinema.ph-walkout .ut-rare-orbit { opacity:.34; }
+.ut-cinema .ut-tear { min-height:0; gap:20px; }
+.ut-cinema .ut-tear-name {
+  max-width:90%; font-size:clamp(25px,8vw,34px); text-align:center;
+  text-shadow:0 3px #08101c,0 1px 12px #000; line-height:1.1;
+}
+.ut-cinema .ut-tear .ut-cinema-open {
+  display:flex; flex-direction:row; justify-content:center; gap:19px;
+  color:#041b25; background:linear-gradient(172deg,#9effef,var(--teal) 68%);
+  min-width:205px; min-height:56px; border-radius:14px;
+  box-shadow:0 4px #077769,0 8px 30px #00e5bd22;
+  font:italic 900 19px/1 var(--display); font-stretch:75%; letter-spacing:.025em;
+}
+.ut-cinema .ut-tear .ut-cinema-open > span { color:inherit; font:900 27px/1 var(--display); }
+.ut-cinema .ut-tear-glow { opacity:.48; }
+.ut-cinema.ph-pack .ut-cinema-charge { display:none; }
+.ut-cinema.ph-tear .ut-tear { position:relative; }
+.ut-cinema.ph-tear .ut-cinema-charge { margin:0; position:absolute; bottom:47px; }
+.ut-cinema.ph-tear .ut-tear .ut-tear-hint { display:flex; align-items:center; height:56px; color:var(--teal); font-size:10px; letter-spacing:2px; }
+.ut-cinema .ut-skip { min-height:44px; }
+.ut-cinema .ut-cinema-doors i {
+  background:linear-gradient(112deg,#06192a 28%,#153644 28.5%,#071923 30% 50%,#b49151 50.5%,#030c1d 51% 80%,#14565e 80.5%,#0a3038 81%);
+  border-right:2px solid #ffda87;
+}
+.ut-cinema .ut-cinema-doors i:last-child { background:linear-gradient(-112deg,#06192a 28%,#153644 28.5%,#071923 30% 50%,#b49151 50.5%,#030c1d 51% 80%,#14565e 80.5%,#0a3038 81%); border-left:2px solid #ffda87; border-right:0; }
+.ut-cinema .ut-rare-number small { font-size:10px; color:#b1c5cf; }
+.ut-cinema .ut-rare-number .eyebrow { font-size:9px; }
+.ut-cinema .ut-walk .ut-cinema-next { min-height:46px; background:#091e28; border-color:#4e8f88; }
+.ut-cinema .ut-walk-card { filter:drop-shadow(0 12px 12px #0009); }
+@keyframes arena-push { from{transform:scale(.82); opacity:.29} 60%{opacity:.5} to{transform:scale(1.12)} }
+@keyframes arena-lights { from{transform:rotate(-24deg)} to{transform:rotate(10deg)} }
+@keyframes arena-right { from{transform:rotate(24deg)} to{transform:rotate(-10deg)} }
+@keyframes arena-press { 0%,28%{transform:scale(1.02)} 45%{opacity:.38;transform:scale(.8)} to{transform:scale(1.55);opacity:.14} }
+@media (max-height:700px) {
+  .ut-cinema .ut-tear { gap:14px; }
+  .ut-cinema.ph-walkout .ut-walk { padding:calc(var(--sat) + 59px) 12px calc(var(--sab) + 70px); gap:6px; }
+  .ut-cinema.ph-walkout .ut-walk-card { zoom:.82; }
+  .ut-cinema.ph-walkout .ut-walk-tier { font-size:31px; }
+  .ut-cinema.ph-walkout .ut-walk-ovr > b { font-size:41px; }
+  .ut-cinema .ut-walk .ut-cinema-next { bottom:calc(var(--sab) + 10px); }
+}
+@media (max-height:610px) {
+  .ut-cinema.ph-walkout .ut-walk-card { zoom:.75; }
+  .ut-cinema .ut-rare-number { gap:2px; }
+  .ut-cinema .ut-rare-number strong { font-size:21px; }
+  .ut-cinema .ut-rare-number small { font-size:9px; }
+  .ut-cinema .ut-rare-edition { font-size:8px; }
+}

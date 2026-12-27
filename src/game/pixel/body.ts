@@ -3,14 +3,23 @@
 // it), shaded in three tones from a light above and in front, then outlined. The grid is drawn
 // scaled up with smoothing off, so every pixel stays crisp. Uniform colors, number, hair and size
 // all come from the look, so any player can wear any team's home or away set.
+import { heldBall, type Equipment } from './equipment';
+import { identityHead, SKIN, JERSEY, TRIM, SHORTS, SOCK, SHOE, HAIR, HELMET, MASK, PANTS, EYE, NUM, NUMLINE,
+  STRIPE, BAND, SOLE, SKINDARK, BUZZ, GLOVE, SLEEVE, LEG, GLASS, FLASH, LINER, LIP, BROW, LEATHER, PANEL, PEBBLE, LACE, SEAM, GLOW, SLOTS } from './identity';
+import { boot, kit, lettering, palm, panel } from './kit';
+import { accentHex } from './looks';
 import type { Appearance } from './appearance';
 import { luma, OUTLINE, type RGB, mix, onColor, ramp3, rgb } from './color';
 import { headCols, headRows, LIMB_SCALE, padsWidthPx, snapCentre, torsoWidthPx } from './proportions';
 import { ball, type Buf, buffer, capsule } from './raster';
-import { type Joints, joints, type P2, type Pose, project, type Shape, shapeOf, type V3, type View } from './rig';
+import { type Joints, joints, mirrorMotion, type P2, type Pose, project, type Shape, shapeOf, type V3, type View } from './rig';
 
 export interface Look {
   sport: 'nba' | 'nfl' | 'soccer';
+  /** Optional season for uniform cut, and lettering for a close-up. */
+  season?: number;
+  club?: string;
+  name?: string;
   /** inches and pounds */
   ht: number;
   wt: number;
@@ -38,33 +47,16 @@ export interface Look {
   gloves?: string;
   /** the appearance record this look was made from (looks.ts), for drawing its full detail */
   app?: Appearance;
+  /** The card camera favours facial details, even when viewed in the club grid. */
+  portrait?: boolean;
+  /** Static posed equipment only. In a live match the engine owns the ball. */
+  prop?: Equipment;
+  /** Football inspection view. Pads and colours stay, helmet comes off. */
+  bareHead?: boolean;
   /** a cosmetic ground-ring colour (Ultimate Team rewards), for the ground mark */
   ring?: string;
 }
 
-// palette slots
-const SKIN = 1;
-const JERSEY = 2;
-const TRIM = 3;
-const SHORTS = 4;
-const SOCK = 5;
-const SHOE = 6;
-const HAIR = 7;
-const HELMET = 8;
-const MASK = 9;
-const PANTS = 10;
-const EYE = 11;
-const NUM = 12;
-const NUMLINE = 13;
-const STRIPE = 14;
-const BAND = 15;
-const SOLE = 16;
-const SKINDARK = 17;
-const BUZZ = 18;
-const GLOVE = 19;
-const SLOTS = 20;
-
-/** The main materials' palette slots, for tests and tools that read a Raster's `slot`. */
 export const MATERIAL_SLOT = { skin: SKIN, jersey: JERSEY, trim: TRIM, shorts: SHORTS, socks: SOCK, shoes: SHOE, hair: HAIR, helmet: HELMET, pants: PANTS } as const;
 
 // 3x5 and 4x7 digits for jersey numbers
@@ -93,6 +85,39 @@ const D47: Record<string, string> = {
   '9': '0110100110010111000100010110',
 };
 
+// Integer-aligned stencil on the jersey. Rounding each column independently used to
+// merge the two digits as the shoulders turned. A stencil also avoids strings and sets
+// in the live render loop. Thin piping follows the numbers only on the larger views.
+function shirtDigits(b: Buf, n: number, cx: number, cy: number, width: number, px: number) {
+  if (!Number.isInteger(n) || n < 0 || n > 99) return;
+  const txt = String(n);
+  const bold = px >= 80 && width >= 21;
+  const regular = !bold && px >= 45 && width >= 11;
+  const fw = regular || bold ? 4 : 3;
+  const fh = fw === 4 ? 7 : 5;
+  const mult = bold ? 2 : 1;
+  const font = fw === 4 ? D47 : D35;
+  const gap = bold ? 2 : 1;
+  const w = txt.length * fw * mult + (txt.length - 1) * gap;
+  if (width < w + 0.5 || px < 23) return;
+  const x0 = Math.round(cx - w / 2), y0 = Math.round(cy - fh * mult / 2);
+  if (x0 < 1 || x0 + w >= b.w || y0 < 1 || y0 + fh * mult >= b.h) return;
+  for (let j = 0; j < txt.length; j++) {
+    const glyph = font[txt[j]];
+    for (let y = 0; y < fh * mult; y++) for (let x = 0; x < fw * mult; x++) {
+      if (glyph[Math.floor(y / mult) * fw + Math.floor(x / mult)] !== '1') continue;
+      const i = (y + y0) * b.w + x0 + j * (fw * mult + gap) + x;
+      if (b.slot[i] !== JERSEY && b.slot[i] !== NUMLINE) continue;
+      b.slot[i] = NUM;
+      b.tone[i] = 1;
+      if (bold) for (let d = 0; d < 4; d++) {
+        const k = i + (d === 0 ? -1 : d === 1 ? 1 : d === 2 ? -b.w : b.w);
+        if (b.slot[k] === JERSEY) b.slot[k] = NUMLINE;
+      }
+    }
+  }
+}
+
 /** Paint the number onto the torso's pixels, squeezed by how square-on the chest is to us. */
 function number(b: Buf, n: number, cx: number, cy: number, width: number, squeeze: number) {
   const s = String(n);
@@ -100,15 +125,12 @@ function number(b: Buf, n: number, cx: number, cy: number, width: number, squeez
   const font = big ? D47 : D35;
   const fw = big ? 4 : 3;
   const fh = big ? 7 : 5;
+  const mul = width >= 25 && big ? 2 : 1;
   const gap = 1;
   const total = s.length * fw + (s.length - 1) * gap;
   if (total * Math.max(0.55, squeeze) > width + 1) return;
-  const cols: number[] = [];
-  for (let i = 0; i < s.length; i++) {
-    for (let c = 0; c < fw; c++) cols.push(i * (fw + gap) + c);
-  }
   // squeeze: drop columns evenly when the chest is turned
-  const keepW = Math.max(1, Math.round(total * Math.max(0.55, squeeze)));
+  const keepW = Math.max(1, Math.round(total * mul * Math.max(0.55, squeeze)));
   const lit = new Set<string>();
   for (let i = 0; i < s.length; i++) {
     const glyph = font[s[i]];
@@ -117,8 +139,8 @@ function number(b: Buf, n: number, cx: number, cy: number, width: number, squeez
         if (glyph[r * fw + c] !== '1') continue;
         const col = i * (fw + gap) + c;
         const x = Math.round(cx - keepW / 2 + (col * keepW) / total);
-        const y = Math.round(cy - fh / 2 + r);
-        lit.add(x + ',' + y);
+        const y = Math.round(cy - fh * mul / 2 + r * mul);
+        for (let a = 0; a < mul; a++) for (let d = 0; d < mul; d++) lit.add((x + a) + ',' + (y + d));
       }
   }
   for (const k of lit) {
@@ -147,7 +169,14 @@ function number(b: Buf, n: number, cx: number, cy: number, width: number, squeez
   }
 }
 
+export interface PortraitBox {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
 export interface Sprite {
+  bounds?: PortraitBox;
   canvas: HTMLCanvasElement;
   /** where the feet are on the canvas (the point that stands on the floor) */
   ax: number;
@@ -230,12 +259,18 @@ function isJoints(p: Pose | Joints): p is Joints {
  * hand-keyed pose (poses.ts) or ready-made joints, such as a motion-capture frame retargeted to
  * this player (mocap.ts: built with shapeFor(look), feet at y = 0).
  */
-export function drawBody(look: Look, pose: Pose | Joints, view: View, px: number): Sprite {
-  return toSprite(rasterBody(look, pose, view, px));
+export function drawBody(look: Look, pose: Pose | Joints, view: View, px: number, mirror = false): Sprite {
+  const motion = mirror ? mirrorMotion(isJoints(pose) ? pose : joints(pose, shapeFor(look))) : pose;
+  const sprite = toSprite(rasterBody(look, motion, view, px));
+  // Preserve the clip's original ball anchors at their new positions. The engine always
+  // asks for the same named hand the source motion was authored with.
+  if (mirror) [sprite.handL, sprite.handR] = [sprite.handR, sprite.handL];
+  return sprite;
 }
 
 /** A player's drawing as pixels (RGBA packed little-endian, 0 transparent), with its anchors. */
 export interface Raster {
+  bounds?: PortraitBox;
   w: number;
   h: number;
   px: Uint32Array;
@@ -253,6 +288,7 @@ export interface Raster {
 
 /** The pixels of drawBody, without a canvas (the same arguments; see drawBody). */
 export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: number): Raster {
+  const app = look.app;
   const nfl = look.sport === 'nfl';
   // soccer (Claude, 2026-11-01): short sleeves, shorter shorts, socks to the knee, keeper's gloves
   const soccer = look.sport === 'soccer';
@@ -260,14 +296,19 @@ export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: numb
   const j0 = isJoints(pose) ? pose : joints(pose, s);
   // Broadcast Pixel build (proportions.ts): the torso's face-on width comes from his weight for his
   // height (football pads add shoulders), and his arms hang outside it, however wide it is
-  const torsoHalf = (torsoWidthPx(look.ht, look.wt, px) + (nfl ? padsWidthPx(look.pads ?? 1, px) : 0)) / 2;
+  const shoulders = app?.build === 'heavy' ? 1.11 : app?.build === 'muscular' ? 1.095 :
+    app?.build === 'stocky' ? 1.075 : app?.build === 'lean' ? 0.94 : 1;
+  const torsoHalf = shoulders * (app ? (nfl ? 0.9 : 0.84) : 1) * (torsoWidthPx(look.ht, look.wt, px) + (nfl ? padsWidthPx(look.pads ?? 1, px) : 0)) / 2;
   const j = armsOut(j0, torsoHalf / px - s.rUpper * LIMB_SCALE * 0.35);
   const P = (k: keyof typeof j) => project(j[k], view, px);
-  const W = Math.ceil(px * 1.25) + 6;
-  const H = Math.ceil(px * 1.7) + 6;
+  const W = Math.ceil(px * (look.portrait ? 1.64 : 1.25)) + 6;
+  // A shoe on a stride towards the camera projects below the ground anchor. Reserve
+  // space there as well as above the figure for a leap. Never shift the world anchor.
+  const floor = app ? Math.ceil(Math.max(0, P('toeL').y, P('toeR').y, P('ankleL').y, P('ankleR').y) + px * 0.063) : 0;
+  const H = Math.ceil(px * 1.7) + 6 + floor;
   const b = buffer(W, H);
   const ox = W / 2;
-  const oy = H - 3;
+  const oy = H - 3 - floor;
   const front = Math.sin(view.facing);
   // which side is nearer the viewer: his right when he faces screen-right (cos > 0)
   const rightNear = Math.cos(view.facing) >= 0;
@@ -283,7 +324,9 @@ export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: numb
   const hipR = P('hipR');
   const R = (r: number) => Math.max(0.9, r * px);
   // limbs drawn x1.15 thicker than the rig (V2 C.1.1)
-  const bulkR = (r: number) => R(r * LIMB_SCALE);
+  const build = app?.build;
+  const muscle = build === 'muscular' ? 1.13 : build === 'lean' ? 0.93 : build === 'heavy' || build === 'stocky' ? 1.08 : 1;
+  const bulkR = (r: number) => R(r * LIMB_SCALE * muscle);
 
   // ---- legs ----
   const legs = (side: 'L' | 'R', bias: number, part: number) => {
@@ -291,20 +334,40 @@ export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: numb
     const knee = P(side === 'L' ? 'kneeL' : 'kneeR');
     const ankle = P(side === 'L' ? 'ankleL' : 'ankleR');
     const toe = P(side === 'L' ? 'toeL' : 'toeR');
+    const gear = side === 'L' ? app?.legL : app?.legR;
+    const season = look.season ?? 2025;
+    const hemLength = nfl ? 1.025 : soccer ? (season < 1995 ? .4 : .51)
+      : season < 1990 ? .42 : season < 1996 ? .53 : season < 2017 ? .74 : .6;
+    const sockLine = app?.socks === 'low' ? 0.88 : app?.socks === 'over-knee' ? 0 : app?.socks === 'high' ? 0.14 : 0.68;
+    const shin = (t: number) => {
+      if (gear === 'tights' && t < 0.77) return LEG;
+      if (gear === 'calf' && t > 0.18 && t < 0.78) return LEG;
+      if (gear === 'kneesleeve' && t < 0.44) return LEG;
+      if (gear === 'kneepad' && t < 0.23) return LEG;
+      if (gear === 'brace' && t < 0.46) return t < 0.1 || t > 0.35 ? LINER : LEG;
+      return t > sockLine ? (px >= 42 && t < sockLine + 0.1 ? TRIM : SOCK) : SKIN;
+    };
     if (nfl) {
       // pants to below the knee, then the sock
       capsule(b, ox, oy, hip, knee, bulkR(s.rThigh * 1.05), bulkR(s.rThigh * 0.8), () => PANTS, part, bias);
-      capsule(b, ox, oy, knee, ankle, bulkR(s.rShin * 1.05), bulkR(s.rShin * 0.8), (t) => (t < 0.18 ? PANTS : SOCK), part, bias);
+      capsule(b, ox, oy, knee, ankle, bulkR(s.rShin * 1.05), bulkR(s.rShin * 0.8), (t) => (t < 0.18 ? PANTS : app && t > 0.65 ? SOLE : SOCK), part, bias);
     } else {
-      // shorts to just above the knee (longer from the 90s on would need the era; one length for all)
-      capsule(b, ox, oy, knee, ankle, bulkR(s.rShin * (soccer ? 1.08 : 1)), bulkR(s.rShin * 0.75), (t) => (t > (soccer ? 0.1 : 0.78) ? SOCK : SKIN), part, bias);
-      capsule(b, ox, oy, hip, knee, bulkR(s.rThigh * 0.95), bulkR(s.rThigh * 0.72), () => SKIN, part, bias);
+      // Season-specific hems: the shorter vintage cut, longer early-2000s shorts, modern fit.
+      capsule(b, ox, oy, knee, ankle, bulkR(s.rShin * (soccer ? 1.08 : 1)), bulkR(s.rShin * 0.75), app ? shin : (t) => (t > (soccer ? 0.1 : 0.78) ? SOCK : SKIN), part, bias);
+      capsule(b, ox, oy, hip, knee, bulkR(s.rThigh * 0.95), bulkR(s.rThigh * 0.72), (t) => gear === 'tights' || (gear && gear !== 'none' && gear !== 'calf' && t > 0.69) ? LEG : app?.socks === 'over-knee' ? SOCK : SKIN, part, bias);
       // the shorts: a loose tube over the thigh, ending just above the knee with a trim hem
-      const hl = soccer ? 0.6 : 0.8;
+      const hl = app ? hemLength : soccer ? 0.6 : 0.8;
       const hem = { x: hip.x + (knee.x - hip.x) * hl, y: hip.y + (knee.y - hip.y) * hl, d: hip.d + (knee.d - hip.d) * hl + 0.6 };
-      capsule(b, ox, oy, { ...hip, d: hip.d + 0.6 }, hem, bulkR(s.rThigh * 1.32), bulkR(s.rThigh * 1.12), (t) => (t > 0.86 ? TRIM : SHORTS), part, bias);
+      capsule(b, ox, oy, { ...hip, d: hip.d + 0.6 }, hem, bulkR(s.rThigh * (app ? 1.13 : 1.32)), bulkR(s.rThigh * (app ? 1.04 : 1.12)), (t) => (t > (app ? 0.9 : 0.86) ? TRIM : SHORTS), part, bias);
     }
-    // the shoe: a chunky toe
+    if (app) {
+      const sign = side === 'L' ? -1 : 1;
+      if (px >= 56) {
+        panel(b, ox, oy, hip, knee, hemLength, bulkR(s.rThigh), view, sign, part, nfl);
+      }
+      boot(b, ox, oy, ankle, toe, px, view.facing, sign, part, bias, look.sport);
+      return;
+    }
     capsule(b, ox, oy, ankle, toe, R(0.024), R(0.02), (t) => (t > 0.15 ? SHOE : SOCK), part, bias + 0.05);
   };
   legs('L', biasL, 1);
@@ -327,10 +390,33 @@ export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: numb
   // a V: tapering from the chest down to the hips, the build's full width from the chest up
   const chestAt: P2 = { x: hipMid.x + (shMid.x - hipMid.x) * 0.55, y: hipMid.y + (shMid.y - hipMid.y) * 0.55, d: hipMid.d + (shMid.d - hipMid.d) * 0.55 };
   const lowT = (t: number) => t * 0.55;
-  capsule(b, ox, oy, hipMid, chestAt, hipHalf, shHalf, (t) => (lowT(t) < waist ? (nfl ? PANTS : SHORTS) : lowT(t) < waist + 0.06 && !nfl ? TRIM : JERSEY), 3, 0);
-  capsule(b, ox, oy, chestAt, shMid, shHalf, shHalf, () => JERSEY, 3, 0);
-  // the neck
+  if (app) {
+    kit(b, ox, oy, hipMid, shMid, shL, shR, torsoHalf, depthHalf, px, look.sport, s.bulk);
+  } else {
+    capsule(b, ox, oy, hipMid, chestAt, hipHalf, shHalf, (t) => (lowT(t) < waist ? (nfl ? PANTS : SHORTS) : lowT(t) < waist + 0.06 && !nfl ? TRIM : JERSEY), 3, 0);
+    capsule(b, ox, oy, chestAt, shMid, shHalf, shHalf, () => JERSEY, 3, 0);
+  }
   capsule(b, ox, oy, chest, neck, R(s.rTorso * 0.42), R(s.rTorso * 0.38), () => SKIN, 3, -0.05);
+
+  if (app && px >= 32) {
+    // Piping follows the shoulders and stays behind a crossing arm.
+    const rim = (p: P2, t: number) => ({
+      x: shMid.x + (p.x - shMid.x) * t,
+      y: shMid.y + (p.y - shMid.y) * t - shHalf * (nfl ? 0.25 : 0.19),
+      d: shMid.d + (p.d - shMid.d) * t + shHalf * 0.97,
+    });
+    for (const sh of [shL, shR]) {
+      const end = rim(shMid, 0);
+      end.y += shHalf * (look.portrait ? (front > 0 ? .29 : .11) : (front > 0 ? .50 : .23));
+      const thick = Math.max(0.54, px * 0.008);
+      capsule(b, ox, oy, rim(sh, 0.42), end, thick, thick, () => TRIM, 3);
+    }
+    if (nfl && app.towel) {
+      const belt = { ...hipL, d: hipL.d + shHalf * 0.83 };
+      capsule(b, ox, oy, belt, { x: belt.x - px * 0.025, y: belt.y + px * 0.119, d: belt.d }, R(0.016), R(0.022), () => SOLE, 3);
+    }
+    if (nfl && app.neckRoll) capsule(b, ox, oy, rim(shL, 0.66), rim(shR, 0.66), R(0.03), R(0.03), () => SOLE, 3);
+  }
 
   // ---- arms ----
   const arms = (side: 'L' | 'R', bias: number, part: number) => {
@@ -339,9 +425,37 @@ export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: numb
     const wr = P(side === 'L' ? 'wrL' : 'wrR');
     const hd = P(side === 'L' ? 'handL' : 'handR');
     const sleeve = nfl || soccer ? (look.sleeves === 'long' ? 2 : soccer ? 0.5 : 0.45) : 0;
-    capsule(b, ox, oy, sh, el, bulkR(s.rUpper * (nfl ? 1.15 : 1)), bulkR(s.rUpper * 0.85), (t) => (t < sleeve ? JERSEY : SKIN), part, bias);
-    capsule(b, ox, oy, el, wr, bulkR(s.rFore), bulkR(s.rFore * 0.82), () => (sleeve > 1 ? JERSEY : SKIN), part, bias);
-    capsule(b, ox, oy, wr, hd, bulkR(s.rFore * (look.gloves ? 1.35 : 1.08)), bulkR(s.rFore * (look.gloves ? 1.5 : 1.18)), () => (look.gloves ? GLOVE : SKIN), part, bias + 0.05);
+    const gear = side === 'L' ? app?.armL : app?.armR;
+    const lower = (t: number) => {
+      if (gear === 'long') return JERSEY;
+      if (gear === 'sleeve' || gear === 'shooter' || (gear === 'elbow' && t < 0.34) ||
+        (gear === 'wrist' && t >= 0.55 && t < 0.92) || (gear === 'tape' && t > 0.8)) return SLEEVE;
+      return sleeve > 1 ? JERSEY : SKIN;
+    };
+    const upper = (t: number) => {
+      if (gear === 'long') return JERSEY;
+      if (t < sleeve) return app && t > sleeve - 0.13 && sleeve < 1 ? TRIM : JERSEY;
+      if (gear === 'sleeve' && t >= 0.29 || gear === 'shooter' && t >= 0.57 || gear === 'elbow' && t >= 0.68) return SLEEVE;
+      return SKIN;
+    };
+    if (app && px >= 70) {
+      // Shoulder, bicep, elbow and hand have separate contours up close.
+      // The elbows and wrists remain on the same contact points as the live rig.
+      const along = (a:P2,c:P2,t:number):P2 => ({x:a.x+t*(c.x-a.x), y:a.y+t*(c.y-a.y), d:a.d+t*(c.d-a.d)});
+      const mid=along(sh,el,.54), wrist=along(el,wr,.32);
+      const deltoid=bulkR(s.rUpper*(nfl ? 1.19 : 1.04));
+      const bicep=bulkR(s.rUpper*(nfl ? .89 : .95));
+      capsule(b,ox,oy,sh,mid,deltoid,bicep*.91,t=>upper(t*.54),part,bias);
+      capsule(b,ox,oy,mid,el,bicep,bulkR(s.rUpper*.71),t=>upper(.54+t*.46),part,bias-.055);
+      const radius=bulkR(s.rFore);
+      capsule(b,ox,oy,el,wrist,radius*.86,radius,t=>lower(t*.32),part,bias-.12);
+      capsule(b,ox,oy,wrist,wr,radius,radius*.67,t=>lower(.32+t*.68),part,bias+.03);
+      palm(b,ox,oy,wr,hd,radius,view,!!look.gloves,part,bias);
+      return;
+    }
+    capsule(b, ox, oy, sh, el, bulkR(s.rUpper * (nfl ? (app ? 1.25 : 1.15) : 1)), bulkR(s.rUpper * 0.85), upper, part, bias);
+    capsule(b, ox, oy, el, wr, bulkR(s.rFore), bulkR(s.rFore * 0.82), lower, part, bias);
+    capsule(b, ox, oy, wr, hd, bulkR(s.rFore * (look.gloves ? 1.35 : 1.08)), bulkR(s.rFore * (look.gloves ? 1.5 : app ? 1.04 : 1.18)), () => (look.gloves ? GLOVE : SKIN), part, bias + 0.05);
   };
   arms('L', biasL, 4);
   arms('R', biasR, 5);
@@ -350,19 +464,36 @@ export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: numb
   const squeeze = Math.abs(front);
   if (look.num !== null && squeeze > 0.35 && view.pitch < 1.2) {
     const cx = ox + (shMid.x * 0.6 + hipMid.x * 0.4);
-    const cy = oy + (shMid.y * 0.62 + hipMid.y * 0.38);
-    number(b, look.num, cx, cy, shHalf * 2 * squeeze - 2, squeeze);
+    const cy = oy + (app ? shMid.y * 0.55 + hipMid.y * 0.45 : shMid.y * 0.62 + hipMid.y * 0.38);
+    if (app) {
+      const wide = shHalf * 2 * Math.min(1, squeeze * 1.1);
+      const detailed = look.portrait && squeeze > .8 && px >= 108;
+      const text = detailed ? front > 0 ? look.club : look.name : undefined;
+      const mark = text ? lettering(b, text, front<0, cx, cy-px*.055, wide) : false;
+      shirtDigits(b, look.num, cx, cy+(mark?px*.028:0), wide, px);
+    }
+    else number(b, look.num, cx, cy, shHalf * 2 * squeeze - 2, squeeze);
   }
 
   // ---- head: the 5-head hero's (proportions.ts), set on the neck at its drawn size ----
   // sized in whole rows and columns and centred on the grid so it gets exactly that many, so the head
   // keeps one size across a band instead of gaining or losing a row with the sprite's sub-pixel offset
-  const rows = headRows(s.headR, px);
+  const rows = headRows(s.headR * (look.portrait ? 1.42 : app ? 1.13 : 1), px);
   const cols = headCols(rows);
   const hr = rows / 2;
   const hw = cols / rows;
   const grow = hr / Math.max(1e-6, s.headR * px);
   const head: P2 = { x: neck.x + (head0.x - neck.x) * grow, y: neck.y + (head0.y - neck.y) * grow, d: neck.d + (head0.d - neck.d) * grow };
+  // A spherical cap on the top of the torso extends above the shoulder joint. Keep the jaw
+  // clear of it along the spine axis, also when the athlete is horizontal in a fall or a dive.
+  if (app) {
+    const clear = (nfl ? (look.bareHead ? 0.011 : 0.023) : 0.004) * px;
+    const ratio = clear / Math.max(1, Math.hypot(neck.x - hipMid.x, neck.y - hipMid.y, neck.d - hipMid.d));
+    head.x += (neck.x - hipMid.x) * ratio;
+    head.y += (neck.y - hipMid.y) * ratio;
+    head.d += (neck.d - hipMid.d) * ratio;
+    capsule(b, ox, oy, neck, head, R(0.044), R(0.038), () => SKIN, 3, -0.17);
+  }
   head.x = snapCentre(head.x + ox, cols) - ox;
   head.y = snapCentre(head.y + oy, rows) - oy;
   const cp = Math.cos(view.pitch);
@@ -372,7 +503,10 @@ export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: numb
   const fwdS = { x: fwdW.x, y: -fwdW.z * sp, z: fwdW.z * cp };
   const upS = { x: 0, y: cp, z: sp };
   const rightS = { x: -fwdW.z, y: -fwdW.x * sp, z: fwdW.x * cp };
-  if (nfl) {
+  let top = head.y - hr * 1.3;
+  if (app) {
+    top = identityHead(b, ox, oy, app, nfl && !look.bareHead, px, head, hr, hw, fwdS, upS, rightS);
+  } else if (nfl) {
     const hc: P2 = { x: head.x, y: head.y - hr * 0.1, d: head.d };
     const r = hr * 1.2;
     ball(
@@ -473,18 +607,33 @@ export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: numb
       capsule(b, ox, oy, back, { ...back, x: back.x - fwdS.x * hr * 0.2, y: back.y + hr * 0.95 }, hr * 0.62, hr * 0.42, () => HAIR, 7, -0.05);
     }
   }
+  if (look.portrait && look.prop) {
+    const foot = look.prop.prop === 'strike';
+    heldBall(b, ox, oy, view, px, look.prop, P(foot ? 'toeL' : 'handL'), P(foot ? 'toeR' : 'handR'));
+  }
   // ---- colors ----
   const pal = palette(look);
   // dark skin on a dark kit: a 1 px lit-side rim on the skin, so his arms don't sink into the jersey
-  const rim = luma(rgb(look.skin)) < 95 && luma(rgb(look.jersey)) < 95;
-  return finish(b, pal, ox, oy, P('handL'), P('handR'), Math.round(oy + head.y - hr * 1.3), rim);
+  const rim = luma(rgb(look.skin)) < 95 && (look.portrait || luma(rgb(look.jersey)) < 95);
+  const raster = finish(b, pal, ox, oy, P('handL'), P('handR'), Math.round(oy + top), rim);
+  if (look.portrait) {
+    // Include hair, hands and props. No box scan on live match sprites.
+    let x0=W, y0=H, x1=0, y1=0;
+    for (let i=0; i<raster.px.length; i++) if (raster.px[i]) {
+      const x=i%W, y=Math.floor(i/W);
+      x0=Math.min(x0,x); x1=Math.max(x1,x);
+      y0=Math.min(y0,y); y1=Math.max(y1,y);
+    }
+    raster.bounds={left:x0, right:x1+1, top:y0, bottom:y1+1};
+  }
+  return raster;
 }
 
 /** Wave 1 (render cost): palettes by the colours they're made of. A palette is ~18 ramp3 calls with
  * their outline-clearance loops, and every sprite build asked for one; a match has a few dozen looks. */
 const PALETTES = new Map<string, RGB[][]>();
 function palette(look: Look): RGB[][] {
-  const key = [look.skin, look.jersey, look.trim, look.shorts, look.socks, look.shoes, look.hairColor, look.helmet, look.stripe, look.mask, look.pants, look.gloves].join('|');
+  const key = [!!look.app, look.skin, look.jersey, look.trim, look.shorts, look.socks, look.shoes, look.hairColor, look.helmet, look.stripe, look.mask, look.pants, look.gloves, look.app?.headC, look.app?.legC, look.app?.armC, look.app?.eyes].join('|');
   let pal = PALETTES.get(key);
   if (!pal) {
     if (PALETTES.size >= 512) PALETTES.clear();
@@ -507,9 +656,35 @@ function makePalette(look: Look): RGB[][] {
   // skin and hair keep their true base (ramp3's identity rule); kit materials keep clear of the outline
   const own = (i: number, c: RGB) => (ramps[i] = ramp3(c, true));
   own(SKIN, skin);
+  if (look.app) {
+    // Keep the base intact. A warm bounce light stops deep shadow swallowing eyes
+    // and a restrained highlight keeps very light skin distinct from white gear.
+    const mid = ramps[SKIN][1];
+    ramps[SKIN][0] = mix(mid, [39, 16, 31], 0.32);
+    ramps[SKIN][2] = mix(mid, [255, 197, 143], luma(mid) < 125 ? 0.34 : 0.18);
+  }
+  const glow = mix(ramps[SKIN][2], [255,222,191], luma(skin)<139 ? 0.34 : 0.20);
+  ramps[GLOW] = [ramps[SKIN][1], glow, glow];
+  ramps[LEATHER] = [[93,40,27], [164,73,41], [228,138,81]];
+  ramps[PANEL] = [[127,149,177], [213,231,243], [255,255,255]];
+  ramps[PEBBLE] = [[160,45,14], [243,106,28], [255,177,72]];
+  set(LACE, [255,243,221]);
+  set(SEAM, [74,35,28]);
   set(JERSEY, jersey);
   set(TRIM, trim);
   set(SHORTS, shorts);
+  if (look.app) {
+    // On saturated team colors a 14 point HSL shift washed reds to pink.
+    // Keep the kit hue through a tighter highlight and cooler fabric shadow.
+    const cloth=(slot:number, color:RGB) => {
+      const base = ramps[slot][1];
+      if (luma(color)>184 || luma(color)<34) return;
+      ramps[slot][2]=mix(base,[255,236,222],.135);
+      ramps[slot][0]=mix(base,[16,15,38],.36);
+    };
+    cloth(JERSEY,jersey);
+    cloth(SHORTS,shorts);
+  }
   set(SOCK, rgb(look.socks));
   set(SHOE, rgb(look.shoes));
   set(SOLE, [240, 240, 240]);
@@ -518,19 +693,31 @@ function makePalette(look: Look): RGB[][] {
   set(STRIPE, rgb(look.stripe ?? look.trim));
   set(MASK, rgb(look.mask ?? '#9aa0a6'));
   set(PANTS, rgb(look.pants ?? '#e8e8e8'));
-  set(BAND, trim);
+  const app = look.app;
+  set(BAND, app ? rgb(accentHex(app.headC ?? 'white', look)) : trim);
+  set(LEG, rgb(accentHex(app?.legC ?? 'black', look)));
+  set(SLEEVE, rgb(accentHex(app?.armC ?? 'white', look)));
+  set(LINER, [25, 24, 38]);
+  set(GLASS, app?.eyes === 'visor-tint' ? [43, 87, 132] : app?.eyes === 'visor-dark' ? [24, 30, 48] : [138, 193, 202]);
+  set(FLASH, [210, 246, 252]);
   set(GLOVE, rgb(look.gloves ?? look.skin));
   // the nose and the ears: the skin's own shadow tone, so skin stays three tones
-  const sk = ramp3(skin, true);
+  const sk = ramps[SKIN];
   ramps[SKINDARK] = [sk[0], sk[0], sk[0]];
-  own(BUZZ, mix(rgb(look.hairColor), skin, 0.35));
+  own(BUZZ, mix(rgb(look.hairColor), skin, 0.26));
   // the number: the trim color if it reads on the jersey, else black or white
-  const num = onColor(jersey, [trim, [255, 255, 255], [20, 20, 24]]);
+  const num = app && Math.abs(luma(trim) - luma(jersey)) < 83
+    ? (luma(jersey) < 149 ? [255, 255, 255] as RGB : [19, 21, 31] as RGB)
+    : onColor(jersey, [trim, [255, 255, 255], [20, 20, 24]]);
   // the number is a marking inside the jersey, not an edge: a black number stays black
   ramps[NUM] = ramp3(num, true);
-  const line = onColor(num, [shorts, trim, [20, 20, 24]]);
+  const line = app ? mix(luma(num) > 135 ? [17, 17, 29] : [255, 255, 255], jersey, 0.32) : onColor(num, [shorts, trim, [20, 20, 24]]);
   ramps[NUMLINE] = [line, line, line];
-  const eye: RGB = [28, 18, 22];
+  const lip = mix(skin, [128, 44, 45], 0.42);
+  own(LIP,lip);
+  const brow = mix(rgb(look.hairColor), [21, 13, 11], 0.67);
+  ramps[BROW]=[brow,brow,brow];
+  const eye: RGB = app ? [18, 13, 20] : [28, 18, 22];
   ramps[EYE] = [eye, eye, eye];
   return ramps;
 }
@@ -655,7 +842,7 @@ export function toSprite(r: Raster): Sprite {
   const g = canvas.getContext('2d');
   if (!g) throw new CanvasOut();
   g.putImageData(new ImageData(new Uint8ClampedArray(r.px.buffer), r.w, r.h), 0, 0);
-  return { canvas, ax: r.ax, ay: r.ay, handL: r.handL, handR: r.handR, top: r.top };
+  return { canvas, ax: r.ax, ay: r.ay, handL: r.handL, handR: r.handR, top: r.top, bounds: r.bounds };
 }
 
 /** The neutral default skin and hair, for any player without a curated look (never a guess from a name, team or nationality). */

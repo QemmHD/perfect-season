@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { primeVersion } from '../engine/data';
 import { RARITY_COLORS, RARITY_NAMES, rarityOf } from '../engine/rarity';
 import { pick } from '../engine/sport';
@@ -103,6 +103,33 @@ export function Jersey({ c1, c2, text }: { c1: string; c2: string; text: string 
   );
 }
 
+// Codex (OpenAI). Render the visible players only, including on the full binder.
+// The fallback and the illustration occupy the same reserved area.
+function DraftPortrait({p}:{p:Player}) {
+  const ref=useRef<HTMLSpanElement>(null);
+  const [src,setSrc]=useState('');
+  useEffect(()=>{
+    let active=true;
+    let cancel:(()=>void) | undefined;
+    const start=()=>{
+      import('../game/pixel/draft-portrait').then(m=>{
+        if(active) cancel=m.requestPortrait(p,setSrc);
+      }).catch(()=>{ /* The jersey is available even offline. */ });
+    };
+    const observer=typeof IntersectionObserver!=='undefined' ? new IntersectionObserver(([entry])=>{
+      if(!entry?.isIntersecting) return;
+      observer?.disconnect();
+      start();
+    },{rootMargin:'80px'}) : null;
+    if(observer && ref.current) observer.observe(ref.current);
+    else start();
+    return ()=>{active=false; observer?.disconnect(); cancel?.();};
+  },[p]);
+  return <span className="tc-athlete" ref={ref} aria-hidden="true">
+    {src ? <img alt="" draggable="false" src={src} /> : <Jersey c1={p.c1} c2={p.c2} text={initials(p.name)} />}
+  </span>;
+}
+
 /**
  * A player as a trading card: a frame from his era, his jersey in his team's colors, and a finish
  * for his rarity (foil, refractor, holo). Sized by its parent; `big` is the inspect view.
@@ -122,7 +149,7 @@ export function TradingCard({ p, slot, blind, big, tilt = true }: { p: Player; s
       <span className="tc-body">
         <span className="tc-art">
           <span className="tc-pattern" aria-hidden="true" />
-          <Jersey c1={p.c1} c2={p.c2} text={initials(p.name)} />
+          <DraftPortrait key={p.id + (p.primedFrom?.cellId ?? '')} p={p} />
         </span>
         <span className="tc-plate">
           <b className="tc-name">{name}</b>

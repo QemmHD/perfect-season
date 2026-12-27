@@ -6,6 +6,8 @@
 //    overall and its attack / creation / defence sub-ratings (docs/SOCCER.md)
 //  - Ultimate Team cards → elevens: the card's own face stats
 //  - a level match's shootout both phones agree on, and the kits.
+import { pitchForm } from './draft-form';
+import { blendGrade } from '../draft-form';
 import { teamOf } from '../../data/teams';
 import { hashString, rng } from '../../engine/rng';
 import type { Lineup, Player } from '../../engine/types';
@@ -77,14 +79,18 @@ const posOf = (s: string | undefined): SoccerPos => (POS.includes(s as SoccerPos
 export function draftedPlayer(p: Player): SoccerPlayer {
   const roles = (p.roles ?? [p.role ?? 'CM']).map(posOf);
   const ovr = Math.round(p.s.ovr ?? 70);
+  const original=pitchForm(p.id);
+  const source=(p.primedFrom && pitchForm(p.primedFrom.cellId + ':' + p.pid)) || original;
+  const codes=roles[0]==='GK'?GK_KEYS:OUT_KEYS;
+  const face=draftFace(roles[0],ovr,p.sub).map((v,i)=>blendGrade(v,source?.skills[codes[i]],.78*(source?.confidence??0)));
   return rateSoccerLine({
     pid: p.pid,
     name: p.name,
     pos: roles.join('/'),
     ovr,
-    face: draftFace(roles[0], ovr, p.sub),
-    ht: null,
-    num: null,
+    face,
+    ht: original?.ht ?? null,
+    num: original?.num ?? null,
     season: p.to,
     fr: p.cellId,
     abbr: p.abbr,

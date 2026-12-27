@@ -13,15 +13,17 @@ import { drawGroundMark } from '../pixel/ground';
 import { courtTexture, type FieldTex } from '../pixel/persp';
 import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import * as P from '../pixel/poses';
+import { meterPosition, timingLabel } from './timing';
 import type { Pose } from '../pixel/rig';
 import { AT_RIM, type Anim, animOf, dribbleArm, hangOf, lookFor, type Memo, spins360 } from '../pixel/select-nba';
 import { heaviness, leanForward, sprintLean, widen } from '../pixel/style';
 import { type Juice, squashStretch } from '../juice';
-import { ballPos, contestOf, RIM, RIM_H, shotChance, topSpeed } from './engine';
+import { ballPos, closeoutCap, contestOf, RIM, RIM_H, shotChance, topSpeed } from './engine';
 import { catchChance } from './autopilot';
 import { type Cam3, CAM, camOf, camStart, camStep, type CamState, depthOf, facingIndex, guardOf, pitchAt, project, type SafeBox, screenToCourt, subjectOf, yawFor } from './camera';
 import { drawCourtFloor } from './floor';
-import { drawChip, foldName, type LabelReq, layoutLabels } from './labels';
+import { ArenaTrial } from '../pixel/arena-wasm';
+import { COURT_FONT, drawChip, foldName, type LabelReq, layoutLabels } from './labels';
 import type { Body, Contest, Possession } from './types';
 
 /** moved to pixel/select-nba.ts (players-2); re-exported for the screens and tools that import them here */
@@ -66,6 +68,10 @@ export class HoopsRenderer {
   reduced = false;
   /** the Clutch possessions: the camera sits 6% tighter (V2 B.0.4) */
   clutch = false;
+  private arena = new ArenaTrial();
+  get floorPath() { return this.arena.path; }
+  startFloor() { void this.arena.start(); }
+
   private tex: FieldTex | null = null;
   /** the floor at half resolution, and the camera it was cast for (NBA-29: reused while the camera
    * has moved less than half a pixel) */
@@ -79,6 +85,7 @@ export class HoopsRenderer {
 
   /** The game's over: hand back every canvas this drew with, now (iOS caps a page's canvas memory). */
   dispose() {
+    this.arena.stop();
     this.sprites.dispose();
     for (const s of this.last.values()) freeCanvas(s.canvas);
     this.last.clear();
@@ -214,8 +221,12 @@ export class HoopsRenderer {
     const heavy = striding ? Math.round(heaviness(b.p.wt, b.p.ht) * 4) / 4 : 0;
     const lean = striding ? sprintLean(b.p.spd, Math.hypot(b.vx, b.vz) / Math.max(1, topSpeed(b, false))) : 0;
     const key = (an.clip ? mocapKey(an.clip, frame, an.ground) + (an.dribble !== undefined ? 'd' + an.dribble : '') : an.key) + (heavy ? 'w' + heavy : '') + (lean ? 'l' + lean : '');
+    // Mirror actions with the ball only. A lefty's defensive slide must still
+    // lead with the foot on the side he is moving towards.
+    const mirror = look.app?.hand === 'L' && b.side === 'O' && (carrying || an.clip === 'jumpshot' || an.clip === 'layup' ||
+      b.act === 'pass' || b.act === 'land' || b.act === 'dunk' || b.act === 'contact' || b.act === 'standdunk');
     const ownLift = !!an.clip && an.ground === 'clip';
-    const k = who + '|' + key + '|' + fb + '/' + dirs + '|' + px + '|' + pitch + this.art.keySuffix;
+    const k = who + (mirror ? '|left:' : '|') + key + '|' + fb + '/' + dirs + '|' + px + '|' + pitch + this.art.keySuffix;
     let spr = this.sprites.get(k);
     if (!spr) {
       // a few new drawings a frame (the man with the ball always gets his): the rest keep last frame's
@@ -224,12 +235,12 @@ export class HoopsRenderer {
       this.budget--;
       const view = { facing: (fb / dirs) * Math.PI * 2, pitch };
       const make = () => {
-        if (!an.clip) return drawBody(look, { ...an.pose, lift: 0 }, view, px);
+        if (!an.clip) return drawBody(look, { ...an.pose, lift: 0 }, view, px, mirror);
         let j = mocapJoints(an.clip, frame, look, { ground: an.ground });
         if (an.dribble !== undefined) j = dribbleArm(j, an.dribble);
         if (heavy) j = widen(j, heavy * 0.45, heavy * 0.008);
         if (lean) j = leanForward(j, lean);
-        return drawBody(look, j, view, px);
+        return drawBody(look, j, view, px, mirror);
       };
       try {
         spr = toView(make(), this.art);
@@ -271,7 +282,7 @@ export class HoopsRenderer {
     const s0 = this.c3.s0;
     const moved = !was || Math.abs(c.a - was.a) * s0 > 0.5 || Math.abs(c.b - was.b) * s0 > 0.5 || Math.abs(c.yaw - was.yaw) * this.c3.f > 0.5 || Math.abs(c.zoom - was.zoom) * this.W > 0.5 || Math.abs(c.tilt - was.tilt) * this.H > 0.5;
     if (moved) {
-      drawCourtFloor(this.c3, this.tex, fl.px, q);
+      this.arena.cast(this.c3, this.tex, fl.px, q, drawCourtFloor);
       fl.canvas.getContext('2d')!.putImageData(fl.img, 0, 0);
       fl.at = { a: c.a, b: c.b, yaw: c.yaw, zoom: c.zoom, tilt: c.tilt };
       this.floorStats.cast++;
@@ -514,8 +525,7 @@ export class HoopsRenderer {
     else if (hs && p.handler !== null) {
       const h = p.bodies[p.handler];
       if (h.act === 'dribble' && !p.meter && !p.finish) {
-        const speed = Math.hypot(h.vx, h.vz);
-        const up = P.dribbleBall((t * (speed > 1.8 ? 1.5 + speed / 18 : 1.6)) % 1, speed > 1.8 ? 1 : 0);
+        const up = P.bounceHeight(h.bounce ?? 0);
         const floor = this.at(h.cx, h.cz).y;
         ball = { x: hs.x, y: floor + (hs.y + 2 - floor) * up, s: hs.s };
       } else ball = { x: hs.x, y: hs.y - 1, s: hs.s };
@@ -559,7 +569,7 @@ export class HoopsRenderer {
         ctx.ellipse(Math.round(f.x), Math.round(f.y), Math.max(7, f.s * 1.5), Math.max(3, f.s * 1.5 * Math.sin(pitchAt(this.c3, m.cx, m.cz))), 0, 0, Math.PI * 2);
         ctx.stroke();
         const c = this.showOdds ? catchChance(p, p.bodies[p.handler], m) : null;
-        this.chip(m.p.tag + (c !== null ? ' ' + Math.round(c * 100) + '%' : ''), h.x, h.y - 18, c !== null ? oddsColor(c) : '#88f6da', 3);
+        this.chip(m.p.tag + (c !== null ? '  ' + Math.round(c * 100) + '%' : ''), h.x, h.y - 21, c !== null ? oddsColor(c) : '#88f6da', 3);
       }
     }
     // the handler's name over his head (the contest grade takes its place while he shoots); at his
@@ -567,7 +577,7 @@ export class HoopsRenderer {
     if (p.handler !== null && !p.ball && !p.meter) {
       const b = p.bodies[p.handler];
       const h = headOf[b.idx];
-      if (h) this.chip(b.p.tag, h.x, h.y - 18, p.fire === b.idx ? '#ffb02e' : '#ffffff', 4);
+      if (h) this.chip(b.p.tag, h.x, h.y - 21, p.fire === b.idx ? '#ffb02e' : '#ffffff', 4);
       if (!p.finish) {
         const f = this.at(b.cx, b.cz);
         let y = Math.round(f.y + Math.max(4, f.s * 0.5));
@@ -587,7 +597,14 @@ export class HoopsRenderer {
       }
     }
     // every chip this frame, placed by priority so none covers another (labels.ts)
-    for (const q of layoutLabels(this.chips, this.W, this.H)) drawChip(ctx, q);
+    ctx.font = COURT_FONT;
+    const area = {
+      top: this.box.hudBottom ?? this.box.safeTop,
+      bottom: this.box.safeBottom || this.H,
+      heads: Object.values(headOf),
+      width: (text: string) => Math.ceil(ctx.measureText(text).width) + 14,
+    };
+    for (const q of layoutLabels(this.chips, this.W, this.H, area)) drawChip(ctx, q);
     ctx.restore();
     // the crowd on its feet: a warm pulse from the stands
     if (fx.crowd > 0.05) {
@@ -603,14 +620,14 @@ export class HoopsRenderer {
   private drawMeter(ctx: CanvasRenderingContext2D, p: Possession, real: number, heads: Record<number, { x: number; y: number; right: number }>) {
     const m = p.meter;
     if (m && p.handler !== null) {
-      const span = m.top * 1.3;
-      const frac = Math.min(1, (p.t - m.t0) / span);
+      const frac = meterPosition(m.top, p.t - m.t0, m.off);
       this.meterShown = { idx: p.handler, t0: m.t0, top: m.top, green: m.green, until: Infinity, frac, greened: m.off !== undefined ? !!m.greened : null };
     } else if (this.meterShown && this.meterShown.until === Infinity) {
       // A canceled hold has no release result to display.
       if (!p.lastShot && !p.ball && !p.finish) { this.meterShown = null; return; }
       // just released (the engine let go of the meter): hold the result a moment
       const ls = p.lastShot;
+      if (ls) this.meterShown.frac = meterPosition(this.meterShown.top, 0, ls.off);
       this.meterShown.greened = ls ? ls.greened : false;
       this.meterShown.until = real + 0.7;
     }
@@ -626,7 +643,7 @@ export class HoopsRenderer {
     // where the top of his jump lands, near the right end
     const R = Math.max(26, Math.round(Math.min(this.W, this.H) * 0.09));
     const th = Math.max(7, Math.round(R * 0.27));
-    const cx = head.x;
+    const cx = Math.max(R + th, Math.min(this.W - R - th, head.x));
     // centered low enough that the arch frames his head and arms (it reads as his, not the
     // defender's in front of him), high enough that his hands and the ball stay inside it
     const cy = Math.max(R + th + 24, head.y + Math.round(R * 0.3));
@@ -659,13 +676,30 @@ export class HoopsRenderer {
     band(g0, g1, R + th / 2 + 2, 2, '#3ef07a');
     band(g0, g1, R - th / 2 - 2, 2, '#3ef07a');
     // the fill: warm while he rises, then green, white (close) or red (off)
-    const off = p.lastShot && result ? Math.abs(p.lastShot.off) : 1;
+    const off = result ? Math.abs(p.meter?.off ?? p.lastShot?.off ?? 1) : 1;
     const fillTo = A0 + ms.frac * SW;
     const color = !result ? '#ffd35a' : ms.greened ? '#3ef07a' : off < 0.32 ? '#f4f4f4' : '#ff5a5a';
     band(A0, fillTo, R, th - 2, color);
     band(A0, fillTo, R - th / 2 + 2, 1, 'rgba(255,255,255,0.55)');
-    // the leading edge: a bright notch that runs ahead of the fill
-    if (ms.frac > 0.01) band(fillTo - 0.035, fillTo, R, th + 4, '#ffffff');
+    // Fixed centre marker beyond the arc, and a white cursor at the actual
+    // judged instant. The marker stays visible even at tiny contest windows.
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(gc);
+    ctx.fillStyle = result && ms.greened ? '#65ffc5' : '#f6fffa';
+    ctx.strokeStyle = '#06251e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(R + th / 2 + 1, 0);
+    ctx.lineTo(R + th / 2 + 8, -4);
+    ctx.lineTo(R + th / 2 + 8, 4);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+    if (ms.frac > 0.01) {
+      band(fillTo - 0.052, fillTo + 0.052, R, th + 6, '#051526');
+      band(fillTo - 0.027, fillTo + 0.027, R, th + 4, '#ffffff');
+    }
     // a green release: the whole arch lights up and a ring bursts off it
     if (ms.greened && ms.until !== Infinity) {
       const k = Math.min(1, (real - (ms.until - 0.7)) / 0.35);
@@ -675,12 +709,14 @@ export class HoopsRenderer {
     ctx.restore();
     // the contest grade over his head while he rises
     if (p.meter && p.handler === ms.idx) {
-      const grade = contestOf(p, p.bodies[ms.idx]);
+      const live = contestOf(p, p.bodies[ms.idx]);
+      const grade = p.meter.kind === 'layup' ? live : closeoutCap(live, p.meter.room);
       this.chip(CONTEST_TEXT[grade], head.x, cy - R - th - 18, CONTEST_COLOR[grade], 6);
       if (p.meter.style) this.chip(p.meter.style === 'catch' ? 'CATCH & SHOOT' : p.meter.style === 'pullup' ? 'MOVING SHOT' : 'SET SHOT', head.x, cy - R - th - 34, '#d6e5ed', 5);
     } else if (result && p.lastShot) {
       const shot = p.lastShot;
-      const text = shot.greened ? (shot.contest === 'heavy' || shot.contest === 'smothered' ? 'PERFECT / ' + CONTEST_TEXT[shot.contest] : 'PERFECT') : Math.abs(shot.off) < 0.22 ? 'GOOD RELEASE' : shot.off < 0 ? 'EARLY' : 'LATE';
+      const text = shot.greened ? 'PERFECT TIMING' : timingLabel(shot.off);
+      this.chip(CONTEST_TEXT[shot.contest], head.x, cy - R - th - 35, CONTEST_COLOR[shot.contest], 5);
       this.chip(text, head.x, cy - R - th - 18, shot.greened ? '#3ef07a' : '#ffd35a', 6);
     }
   }

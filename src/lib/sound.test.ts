@@ -1,6 +1,6 @@
 // The game sounds: every recording is in place, each falls back to its synthesized stand-in until
 // it's decoded, sound off stays silent, and the crowd runs on the recorded loop once it's there.
-import { SAMPLES, _test, crowd, filesOf, sample, setFeedback, packSound, sfx, type SampleName } from './sound';
+import { SAMPLES, _test, crowd, filesOf, sample, setFeedback, packSound, menuMusic, duckMusic, sfx, type SampleName } from './sound';
 
 /** What a fake AudioContext was asked to make. */
 interface Made {
@@ -271,5 +271,42 @@ describe('Codex pack score', () => {
     packSound('surge', true)();
     packSound('reveal', true)();
     expect(FakeCtx.made.oscillators).toBe(0);
+  });
+});
+
+describe('Astra audio routing', () => {
+  it('waits for unlock, runs a single loop and yields to matches or either mute setting', () => {
+    menuMusic(true, true);
+    _test.setBuffer('menu', buffer('menu', 25.715));
+    expect(recorded()).toHaveLength(0);
+    sfx.tick();
+    _test.startMusic();
+    menuMusic(true, true);
+    expect(recorded('menu')).toHaveLength(1);
+    const first = recorded('menu')[0];
+    expect(first.loop).toBe(true);
+    const release = duckMusic();
+    release();
+    release();
+    menuMusic(false, true);
+    expect(first.stopped).toBe(true);
+    menuMusic(true, false);
+    expect(recorded('menu')).toHaveLength(1);
+    menuMusic(true, true);
+    setFeedback(false, true);
+    expect(recorded('menu')[1].stopped).toBe(true);
+    menuMusic(true, true);
+    expect(recorded('menu')).toHaveLength(2);
+  });
+  it('stops the decoded rip and reveal on skip and on mute', () => {
+    _test.setBuffer('astra-foil', buffer('astra-foil', 3.4));
+    _test.setBuffer('astra-break', buffer('astra-break', 2.4));
+    const stop = packSound('charge');
+    expect(recorded('astra-foil')[0].stopped).toBe(false);
+    stop(); stop();
+    expect(recorded('astra-foil')[0].stopped).toBe(true);
+    packSound('reveal');
+    setFeedback(false, false);
+    expect(recorded('astra-break')[0].stopped).toBe(true);
   });
 });

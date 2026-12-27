@@ -224,7 +224,10 @@ export class FootballRenderer {
     if (!grounded) {
       const target = Math.atan2(dir.y, dir.x), old = Math.atan2(memo.face.y, memo.face.x);
       const delta = Math.atan2(Math.sin(target - old), Math.cos(target - old));
-      const facing = old + delta * Math.min(1, Math.max(0, t - memo.faceAt) * 14);
+      // Turn the runner's torso onto the cut in the first few frames. The rest of
+      // the players still round off their changes of direction.
+      const turn = b === p.carrier && p.phase === 'run' ? 27 : 14;
+      const facing = old + delta * Math.min(1, Math.max(0, t - memo.faceAt) * turn);
       memo.face = { x: Math.cos(facing), y: Math.sin(facing) };
       dir = memo.face;
     }
@@ -262,13 +265,14 @@ export class FootballRenderer {
       if (this.budget <= 0 && last && b !== p.carrier) return last;
       this.budget--;
       const view = { facing: (fb / dirs) * Math.PI * 2, pitch };
+      const mirror = look.app?.hand === 'L' && b.p.pos === 'QB';
       const make = () => {
-        if (!an.clip) return drawBody(look, { ...an.pose, lift: 0 }, view, px);
+        if (!an.clip) return drawBody(look, { ...an.pose, lift: 0 }, view, px, mirror);
         let j = mocapJoints(an.clip, frame, look, { ground: an.ground });
         if (heavy) j = widen(j, heavy * 0.45, heavy * 0.008);
         if (lean) j = leanForward(j, lean);
         if (an.ball) j = ballArm(j, an.ball);
-        return drawBody(look, j, view, px);
+        return drawBody(look, j, view, px, mirror);
       };
       try {
         spr = toView(make(), this.art);
@@ -658,7 +662,7 @@ export class FootballRenderer {
       const h = heads[b.id];
       if (h) label(ctx, text, h.x, h.y - up, color, this.W);
     };
-    if (o.routes) for (const b of p.bodies) if (b.side === 'O' && !isLine(b) && b !== p.qb) tag(b, '#ffffff');
+    if (o.routes) for (const b of p.bodies) if (b.side === 'O' && !isLine(b) && b !== p.qb) tag(b, ROUTE_COLOR[b.slot] ?? '#ffffff');
     if(p.phase==='drop'&&p.call==='pass'&&!o.chips)for(const b of p.bodies)if(b.side==='O'&&b!==p.qb&&!isLine(b))tag(b,ROUTE_COLOR[b.slot]??'#ffffff',b.slot,18);
     if (p.carrier && p.phase === 'run') tag(p.carrier, '#ffe08a');
     if (p.phase === 'run') for (const b of p.bodies) if (b.side === 'D' && b.windAt !== Infinity) tag(b, '#ff8a3a', '!', 32);
@@ -685,22 +689,33 @@ function spriteScale(ht: number, s: number): number {
 /** each receiver's route in its own color, the way the play art shows them */
 const ROUTE_COLOR: Record<string, string> = { X: '#ffd23a', SL: '#ff7aa8', Z: '#5cb8ff', TE: '#7cf08c', RB: '#c7a2ff' };
 
-const F35: Record<string, string> = {
-  A: '010101111101101', B: '110101110101110', C: '011100100100011', D: '110101101101110', E: '111100110100111', F: '111100110100100', G: '011100101101011', H: '101101111101101', I: '111010010010111', J: '001001001101010', K: '101101110101101', L: '100100100100111', M: '101111111101101', N: '110101101101101', O: '010101101101010', P: '110101110100100', Q: '010101101110011', R: '110101110101101', S: '011100010001110', T: '111010010010010', U: '101101101101111', V: '101101101101010', W: '101101111111101', X: '101101010101101', Y: '101101010010010', Z: '111001010100111',
-  '0': '111101101101111', '1': '010110010010111', '2': '111001111100111', '3': '111001011001111', '4': '101101111001001', '5': '111100111001111', '6': '111100111101111', '7': '111001010010010', '8': '111101111101111', '9': '111101111001111', ' ': '000000000000000', '-': '000000111000000', '.': '000000000000010', "'": '010010000000000', '!': '010010010000010',
-};
-
-/** A name tag: 3x5 letters doubled up, on a dark chip, kept on screen. */
+// Astra. Keep the route hint and carrier name readable over turf, hash marks and
+// bodies. The small underside pointer stays on the head near either sideline.
 function label(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, W: number) {
-  const z = 2;
-  const up = s.toUpperCase();
-  const w = (up.length * 4 - 1) * z;
+  const up = s.toUpperCase().slice(0, 12);
+  if (!up || x < -5 || x > W + 5) return;
+  const danger = s === '!';
+  ctx.font = 'italic 900 11px Archivo, sans-serif';
+  const w = Math.min(90, Math.ceil(ctx.measureText(up).width) + 12);
   const x0 = Math.max(3, Math.min(W - w - 3, Math.round(x - w / 2)));
-  ctx.fillStyle = 'rgba(6,10,8,0.78)';
-  ctx.fillRect(x0 - 3, y - 3, w + 6, 5 * z + 6);
+  const base = Math.round(y + 8);
+  ctx.fillStyle = danger ? '#fa7042' : 'rgba(3,22,32,.91)';
+  ctx.beginPath();
+  ctx.moveTo(x0 + 3, base - 16);
+  ctx.lineTo(x0 + w, base - 16);
+  ctx.lineTo(x0 + w - 3, base);
+  ctx.lineTo(x0, base);
+  ctx.closePath();
+  ctx.fill();
+  const tip = Math.max(x0 + 5, Math.min(x0 + w - 5, x));
+  ctx.fillStyle = danger ? '#281713' : color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(up, x0 + w / 2, base - 7, w - 6);
   ctx.fillStyle = color;
-  for (let i = 0; i < up.length; i++) {
-    const g = F35[up[i]] ?? F35[' '];
-    for (let r = 0; r < 5; r++) for (let col = 0; col < 3; col++) if (g[r * 3 + col] === '1') ctx.fillRect(x0 + (i * 4 + col) * z, y + r * z, z, z);
-  }
+  ctx.beginPath();
+  ctx.moveTo(tip - 4, base);
+  ctx.lineTo(tip, base + 4);
+  ctx.lineTo(tip + 4, base);
+  ctx.fill();
 }

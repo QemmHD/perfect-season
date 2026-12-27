@@ -661,3 +661,82 @@
   border-radius: 50%;
   background: rgba(25, 227, 201, 0.1);
 }
+
+/* Astra / Codex. Owner previews share the exact player-facing pack layout. */
+.adm-sample-stage {
+  position: absolute;
+  z-index: 12000;
+  inset: 0;
+  --sat: var(--ps-inset-top, env(safe-area-inset-top, 0px));
+  --sab: var(--ps-inset-bottom, env(safe-area-inset-bottom, 0px));
+}
+.adm-test {
+  display: grid;
+  gap: 10px;
+  text-align: left;
+  padding: 20px 0 12px;
+  border-top: 1px solid #79d0c622;
+  margin-top: 14px;
+}
+.adm-test .eyebrow { color: var(--cyan, #5debd3); }
+.adm-test > div { display: flex; gap: 10px; }
+.adm-test .btn {
+  min-width: 0;
+  padding: 6px 10px;
+  height: auto;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.adm-test .foil-pack { width: 28px; flex: none; transform: rotate(-5deg); }
+.adm-test small, .ut-preview-note { color:#b6cbd1; font-size:12px; text-align:center; }
+.ut-preview-note { margin:0 0 8px; }
+.adm-test-recipe { width:100%; }
+
+/* One 44px navigation row keeps all four actions available on short phones. */
+.admin .adm-chrome { padding:4px 0; }
+.admin .adm-chrome .admin-nav {
+  margin:10px 0 4px;
+  grid-template-columns:.68fr 1fr 1fr 1fr;
+  gap:3px; padding:3px;
+}
+.admin .adm-chrome .admin-nav button {
+  font:italic 900 11px/1.08 var(--display);
+  font-stretch:75%;
+  min-height:44px;
+  letter-spacing:0; padding:5px 3px;
+}
+.admin .adm-top > span { font-size:10px; text-transform:uppercase; }
+.admin .adm-hero {
+  min-height:128px; border-radius:13px; padding:16px 14px 10px;
+  background:linear-gradient(98deg,#081a22 1%,#022c35ea 46%,#13606542),url("../assets/astra/arena.webp") center 58%/cover;
+  box-shadow:inset 0 0 0 1px #5eeee830;
+}
+.admin .adm-hero .eyebrow { color:#92ece1; font-size:9px; letter-spacing:.17em; }
+.admin .adm-hero h3 { margin-top:10px; font-size:39px; letter-spacing:.01em; }
+.admin .adm-hero h3::first-line { color:var(--text); }
+.admin .adm-hero h3 { color:var(--teal); }
+.admin .adm-fan { right:19px; bottom:12px; opacity:1; }
+.admin .adm-fan .ut-pack { font-size:6px; margin-right:-11px; }
+.admin .adm-fan .ut-pack:last-child { margin:0; }
+.admin .adm-balance { padding:9px 0; border-top:0; }
+.admin .adm-balance > small { font-size:11px; font-weight:700; }
+.admin .adm-launch { min-height:77px; }
+.admin .adm-launch small { font-size:12px; color:#afc6cc; }
+.admin .adm-heading h3 { margin-top:6px; font-size:30px; }
+.admin .adm-pack-deck > button { padding:13px 4px 10px; gap:6px; }
+.admin .adm-pack-deck .ut-pack { font-size:5.5px; margin-bottom:3px; }
+.admin .adm-pack-deck > button > b { font-size:11.5px; }
+.admin .adm-pack-deck > button > span:last-child { font-weight:800; font-size:9px; }
+.admin .adm-note { font-size:12px; }
+.admin .adm-test { padding:12px 0 14px; margin-top:0; gap:8px; }
+.admin .adm-test .ut-pack { width:30px; height:43px; font-size:2.5px; }
+.admin .adm-test .btn { height:57px; background:linear-gradient(118deg,#12303b,#091a27); }
+.admin button, .admin summary, .admin input { scroll-margin-top:102px; }
+.stage.fit-compact .admin .adm-launch { min-height:66px; padding-block:10px; }
+.stage.fit-compact .admin .adm-hero { min-height:109px; padding-block:10px; }
+.stage.fit-compact .admin .adm-hero h3 { font-size:34px; }
+.stage.fit-compact .admin .adm-fan .ut-pack { font-size:5.4px; }
+.adm-sample-stage .ut-cinema:focus { outline:none; }

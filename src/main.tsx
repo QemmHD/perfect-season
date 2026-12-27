@@ -5,8 +5,11 @@ import { pick } from './engine/sport';
 import { watchErrors } from './lib/errlog';
 import { registerServiceWorker } from './lib/update';
 import { Stage } from './stage';
+import './assets/archivo/standard.css';
+import './assets/archivo/standard-italic.css';
 import './styles.css';
 import './shell/plates.css';
+import './ui/astra.css';
 import { RecoveryBoundary } from './shell/Recovery';
 
 // the arcade games' test bench (?arcade), loaded only when asked for

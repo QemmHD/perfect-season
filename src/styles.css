@@ -3593,7 +3593,10 @@ button:focus-visible {
     animation-duration: 0.01ms !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Codex (OpenAI) — Astra. Nonzero duration also transitions previously
+       static properties such as viewport dimensions and touch coordinates.
+       Even 0.01ms left the game at the previous size for multiple frames. */
+    transition-duration: 0s !important;
     transition-delay: 0ms !important;
   }
   .big.shine::after,

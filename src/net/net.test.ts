@@ -136,7 +136,7 @@ describe.skipIf(NFL)('leaderboard entries', () => {
     expect(nameProblem('Grapes')).not.toBeNull(); // "rape" inside: blocked on purpose, err on the safe side
     expect(nameProblem('A'.repeat(17))).not.toBeNull();
     expect(cleanRoomCode(' k7q-m ')).toBe('K7QM');
-    expect(NET_V).toMatch(/^ps1-[0-9a-z]+-11$/); // Wave 1 (2026-11-16): the V2 controls (DRAFT_RULES 11)
+    expect(NET_V).toMatch(/^ps1-[0-9a-z]+-12$/); // Astra match rules
   });
 });
 

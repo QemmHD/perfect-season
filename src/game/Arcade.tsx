@@ -198,7 +198,9 @@ export const Arcade = forwardRef(function Arcade({
         // soccer plays from the lines themselves: no attribute file to wait for
         setAttrs(() => () => null);
       }).catch((e) => live && setLoadErr({ e }));
-    // NFL in Ultimate Team: the teams arrive rated, so the attribute file isn't fetched (nfl-3)
+    // Both teams arrive rated in Ultimate Team. Draft data is only needed
+    // when at least one side is built here, e.g. an offline Draft opponent.
+    else if (!FOOTBALL && teams?.five && teams.rivalFive) setAttrs(() => () => null);
     else if (FOOTBALL && teams?.offense && teams.rivalDefense && teams.rivalOffense && teams.defense) setAttrs(() => () => null);
     else loadAttrs(true).then((f) => live && setAttrs(() => f)).catch((e) => live && setLoadErr({ e }));
     return () => {

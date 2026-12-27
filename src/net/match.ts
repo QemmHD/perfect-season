@@ -22,7 +22,8 @@ import { type Event, KIND_APP, KIND_HANDSHAKE, KIND_MATCH, KIND_PRESENCE, KIND_Q
 // gather from the touch, sprint ring), NFL 11 (carrier keeps his momentum, pocket movement, throwaway,
 // slide/dive, scramble), soccer 3 (dead shots play on, parries wide, earned corners, goal kicks, quick
 // throw-ins, and a forfeit decides the match): old and new clients never meet.
-const DRAFT_RULES = pick({ nba: 11, nfl: 11, soccer: 3 });
+// Codex (OpenAI) · Astra movement, timing and defensive reads. Do not change save or board namespaces.
+const DRAFT_RULES = pick({ nba: 12, nfl: 12, soccer: 4 });
 /** Same player data, scoring and draft rules: required for both phones to score a match the same way. */
 export const NET_V = pick({ nba: 'ps1-', nfl: 'ps1-', soccer: 'ps1-soccer-' }) + DATA_V + '-' + DRAFT_RULES + NS_SUFFIX;
 /** Everyone with the app open, whichever sport: the online count is the whole app's. */

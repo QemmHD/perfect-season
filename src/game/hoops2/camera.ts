@@ -61,7 +61,8 @@ export const CAM = {
   kA: 5,
   kB: 8,
   kYaw: 4,
-  kZoom: 6,
+  // Settle to the close camera before a quick guard reaches the paint.
+  kZoom: 8.6,
   /** the shot's tilt toward the rim (share of the height), Clutch's tighten, a replay's push-in */
   shotTilt: 0.02,
   /** the zoom is fixed within this many feet of the rim; past it, out toward half court (the tip-off

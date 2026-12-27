@@ -1,5 +1,6 @@
 // Rating cards: the same code the games use, tiers from overall, and what promos and levels add.
 import { SPORT } from '../engine/sport';
+import { matchGrade } from './scouting';
 import { getPool } from './pool';
 import { levelBonus, NBA_ATTRS, NBA_KEYS, onScale, rateCard, tierOf, toHooper } from './rate';
 import type { CardLine } from './types';
@@ -62,8 +63,11 @@ describe('rating cards (' + SPORT + ')', () => {
       const rc = rateCard(l);
       expect(rc.attrs['3PT']).toBeGreaterThanOrEqual(1);
       expect(rc.key.map(([c]) => c)).toEqual(NBA_KEYS[l.pos[0]]);
-      const back = toHooper(rateCard(l, 3));
-      expect(back.ovr).toBe(Math.min(99, rc.ovr + 1));
-      for (const [code, field] of NBA_ATTRS) expect(back[field]).toBe(rateCard(l, 3).attrs[code]);
+      const levelled = rateCard(l, 3);
+      const back = toHooper(levelled);
+      expect(levelled.ovr).toBe(Math.min(99, rc.ovr + 1));
+      expect(back.ovr).toBe(matchGrade(levelled));
+      expect(back.ovr).toBeGreaterThanOrEqual(matchGrade(rc));
+      for (const [code, field] of NBA_ATTRS) expect(back[field]).toBe(levelled.attrs[code]);
     });
 });

@@ -6,7 +6,7 @@ import type { Lineup, Player } from '../../engine/types';
 import type { Attrs } from '../attrs';
 import { rankOf } from '../football/model';
 import { rateDraftLine } from './draftrate';
-import { groupOf, rateNfl } from './ratings';
+import { rateNfl } from './ratings';
 import type { Defense, FbPlayer, Offense } from './types';
 
 function tagOf(name: string): string {
@@ -20,7 +20,7 @@ export function fromDraft(p: Player, a: Attrs | null, pos?: string): FbPlayer {
   // a size for his position when the attributes file doesn't know his
   const [ht, wt] = SIZES[pp] ?? [74, 220];
   const r = rateDraftLine(p, a ? { ...a, ht: a.ht ?? ht, wt: a.wt ?? wt } : { ht, wt }, pp);
-  return { id: p.id, name: p.name, tag: tagOf(p.name), num: a?.num ?? null, ht: a?.ht ?? ht, wt: a?.wt ?? wt, pos: pp, ovr: r.ovr, a: r.attrs, abil: r.abil };
+  return { id: p.id, from:p.from, to:p.to, name: p.name, tag: tagOf(p.name), num: a?.num ?? null, ht: a?.ht ?? ht, wt: a?.wt ?? wt, pos: pp, ovr: r.ovr, a: r.attrs, abil: r.abil };
 }
 
 const NUMS: Record<string, [number, number]> = {
@@ -106,11 +106,30 @@ export function defenseOf(lineup: Lineup, attrs: (p: Player) => Attrs | null, se
   const named = [dlP, lbP, dbP].filter(Boolean) as Player[];
   const level = teamDef ? rankOf(teamDef) : named.length ? named.reduce((s, p) => s + rankOf(p), 0) / named.length : 0.5;
   const real = (p: Player | null | undefined, pos: string) => (p ? fromDraft(p, attrs(p), pos) : null);
-  const dlPos = dlP ? (groupOf(dlP.pos[0]) === 'DL' ? 'DE' : 'DE') : 'DE';
-  const dl: Defense['dl'] = [real(dlP, dlPos) ?? depth('DE', level, seed, 'LE'), depth('DT', level, seed, 'LDT'), depth('DT', level, seed, 'RDT'), depth('DE', level, seed, 'RE')];
-  const lb: Defense['lb'] = [depth('LB', level, seed, 'WLB'), real(lbP, 'LB') ?? depth('LB', level, seed, 'MLB'), depth('LB', level, seed, 'SLB')];
-  const dbIsS = dbP ? dbP.pos[0] === 'S' : false;
-  const cb: Defense['cb'] = [!dbIsS ? (real(dbP, 'CB') ?? depth('CB', level, seed, 'CB1')) : depth('CB', level, seed, 'CB1'), depth('CB', level, seed, 'CB2')];
-  const s: Defense['s'] = [dbIsS ? (real(dbP, 'S') ?? depth('S', level, seed, 'FS')) : depth('S', level, seed, 'FS'), depth('S', level, seed, 'SS')];
+  // Codex (OpenAI) · Astra. Keep the depth chart deterministic. DL and DB
+  // are draft slots. The player's recorded role chooses his position and duties.
+  const interior = dlP?.role === 'DT' || dlP?.role === 'NT';
+  const outside = lbP?.role === 'OLB';
+  const strong = dbP?.role === 'SS';
+  const safety = strong || dbP?.role === 'FS' || dbP?.role === 'S' || dbP?.pos[0] === 'S';
+  const dl: Defense['dl'] = [
+    (!interior && real(dlP, 'DE')) || depth('DE', level, seed, 'LE'),
+    (interior && real(dlP, 'DT')) || depth('DT', level, seed, 'LDT'),
+    depth('DT', level, seed, 'RDT'),
+    depth('DE', level, seed, 'RE'),
+  ];
+  const lb: Defense['lb'] = [
+    (outside && real(lbP, 'LB')) || depth('LB', level, seed, 'WLB'),
+    (!outside && real(lbP, 'LB')) || depth('LB', level, seed, 'MLB'),
+    depth('LB', level, seed, 'SLB'),
+  ];
+  const cb: Defense['cb'] = [
+    (!safety && real(dbP, 'CB')) || depth('CB', level, seed, 'CB1'),
+    depth('CB', level, seed, 'CB2'),
+  ];
+  const s: Defense['s'] = [
+    (safety && !strong && real(dbP, 'S')) || depth('S', level, seed, 'FS'),
+    (strong && real(dbP, 'S')) || depth('S', level, seed, 'SS'),
+  ];
   return { dl, lb, cb, s };
 }

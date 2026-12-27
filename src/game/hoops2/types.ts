@@ -3,6 +3,9 @@
 // throws it down; only a posterizer dunks through contact).
 
 export interface Hooper {
+  /** Seasons in a Draft cell, for the era-specific kit. */
+  from?: number;
+  to?: number;
   id: string;
   name: string;
   /** short name for labels */
@@ -119,6 +122,10 @@ export interface Body {
   dimed?: number;
   reboundAt?: number;
   shotTempo?: number;
+  /** In-game seconds between this shot's gather and takeoff. */
+  loadTime?: number;
+  /** Phase in bounce cycles, integrated with the fixed step for sound, hand and ball. */
+  bounce?: number;
   /** his last pump fake (one per PUMP_EVERY seconds) */
   pumpAt?: number;
   /** a defender who bit on a pump fake and left his feet: until he lands his contest is a tier lighter */
@@ -159,7 +166,7 @@ export interface Meter {
   gatherAt?: number;
   /** (nba-2 fix) what a provisional gather's rise changed, so a tap whose lift arrives a frame or
    * three after the rise can still be taken back into a pump fake (`unrise`) */
-  rose?: { at: number; vx: number; vz: number; act: Act; actAt: number; def: number | null; dh: number; dvh: number; dAct: Act; dActAt: number };
+  rose?: { at: number; vx: number; vz: number; act: Act; actAt: number; def: number | null; dh: number; dvh: number; dvx: number; dvz: number; dAct: Act; dActAt: number };
 }
 
 export interface BallFlight {

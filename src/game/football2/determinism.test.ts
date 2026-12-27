@@ -1,8 +1,7 @@
-// Claude (nfl-1): the AI's football is pinned. Both phones replay the AI's drives, the sims and the
-// online takeovers from the same seeds, so a change that only touches human input (the momentum
-// carry) must leave every one of them identical. The hashes below were computed on the tree before
-// nfl-1 (the plan commit b0277ad); a change that moves them changes how a match comes out and needs
-// a protocol bump and a new pin, never a silent update.
+// Codex (OpenAI) · Astra. New stick acceleration, pursuit delay and handoff momentum also
+// affect simmed plays. Re-pinned with NFL draft 12 and UT 13. The RNG itself remains unchanged.
+// Both phones replay the AI's drives from the same seeds. Changes to these hashes require
+// a matching protocol bump. Original nfl-1 hashes are on the pre-Astra restore branch.
 import { describe, expect, it } from 'vitest';
 import { hashString, rng } from '../../engine/rng';
 import { chooseCall, decide, fourthDown, pilot } from './autopilot';
@@ -52,7 +51,7 @@ function hasher() {
   };
 }
 
-describe('the AI side is unchanged (determinism pin)', () => {
+describe('the AI side matches Astra online rules (determinism pin)', () => {
   it('plays 200 seeded AI plays, at three levels and three squad strengths, to the pinned hash', () => {
     const h = hasher();
     let plays = 0;
@@ -114,4 +113,4 @@ describe('the AI side is unchanged (determinism pin)', () => {
   });
 });
 
-const PIN = { plays: 'f3099ed1', drives: 'ade7aadc', rng: ['0.051221', '0.868142'] };
+const PIN = { plays: '19265603', drives: '0d93f5a8', rng: ['0.051221', '0.868142'] };

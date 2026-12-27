@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import { DESIGN_W, portraitRotation, stageBox, visibleViewport, type Layout, type StageBox, type ViewportBox } from './stage-layout';
 export { DESIGN_W } from './stage-layout';
@@ -113,20 +114,33 @@ export function Stage({ children }: { children: React.ReactNode }) {
   const lastRot = useRef<Rot | null>(null);
 
   useLayoutEffect(() => {
-    const root=rootRef.current!;
-    let raf=0;
-    const timers=new Set<number>();
-    const apply=()=>{
-      const next=measure(root,probeRef.current);
-      setBox(old=>old&&old.transform===next.transform&&old.h===next.h&&old.sat===next.sat&&old.sab===next.sab&&old.edge===next.edge&&old.insets.every((v,i)=>v===next.insets[i])&&old.viewport.w===next.viewport.w&&old.viewport.h===next.viewport.h&&old.viewport.x===next.viewport.x&&old.viewport.y===next.viewport.y?old:next);
+    const root = rootRef.current!;
+    const timers = new Set<number>();
+    let raf = 0;
+    let last = measure(root,probeRef.current);
+    // Layout effects already commit before paint. Only later resize frames
+    // need the synchronous boundary. A queued React transition otherwise
+    // leaves last frame's width under the new safe areas for several paints.
+    setBox(last);
+    const apply = () => {
+      raf = 0;
+      const next = measure(root,probeRef.current);
+      if (last.transform === next.transform && last.h === next.h &&
+        last.sat === next.sat && last.sab === next.sab && last.edge === next.edge &&
+        last.insets.every((v,i) => v === next.insets[i]) &&
+        last.viewport.w === next.viewport.w && last.viewport.h === next.viewport.h &&
+        last.viewport.x === next.viewport.x && last.viewport.y === next.viewport.y) return;
+      last = next;
+      flushSync(() => setBox(next));
     };
-    const update=()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(apply);};
+    // A continuous stream of visualViewport scroll + resize events must
+    // coalesce into one measurement, never cancel the already-scheduled one.
+    const update = () => { if (!raf) raf = requestAnimationFrame(apply); };
     const later=(ms:number)=>{const id=window.setTimeout(()=>{timers.delete(id);update();},ms);timers.add(id);};
     // Some browsers report orientation, safe areas and keyboard dismissal in separate frames.
     // Remeasure only; never scroll the document, toggle the app or force a screen-height guess.
     const settle=()=>{update();later(100);later(350);};
     const onShow=()=>{if(document.visibilityState==='visible')settle();};
-    apply();
     const ro=new ResizeObserver(update);ro.observe(root);
     if(probeRef.current)ro.observe(probeRef.current,{box:'border-box'});
     window.addEventListener('resize',update);

@@ -91,12 +91,18 @@ const GAP = 2;
  * Place the chips: highest priority first, each at its wanted spot, else nudged up then down in
  * steps of its height (within its slack and the screen), else left out. Nothing placed overlaps.
  */
-export function layoutLabels(reqs: LabelReq[], W: number, H: number): Placed[] {
+export interface LabelArea {
+  top: number;
+  bottom: number;
+  heads: {x:number; y:number}[];
+  width: (text:string) => number;
+}
+export function layoutLabels(reqs: LabelReq[], W: number, H: number, area?: LabelArea): Placed[] {
   const placed: Placed[] = [];
   const order = reqs.map((r, i) => ({ r, i })).sort((a, b) => b.r.pri - a.r.pri || a.i - b.i);
   const hits = (x: number, y: number, w: number, h: number) => placed.some((p) => x < p.bx + p.bw + GAP && p.bx < x + w + GAP && y < p.by + p.bh + GAP && p.by < y + h + GAP);
   for (const { r } of order) {
-    const bw = chipWidth(r.text);
+    const bw = Math.min(W-2, area ? area.width(r.text) : chipWidth(r.text));
     const bh = CHIP_H;
     const bx = Math.round(Math.min(Math.max(1, r.x - bw / 2), Math.max(1, W - bw - 1)));
     const slack = r.slack ?? 3 * (bh + GAP);
@@ -104,7 +110,11 @@ export function layoutLabels(reqs: LabelReq[], W: number, H: number): Placed[] {
     for (let d = bh + GAP; d <= slack; d += bh + GAP) tries.push(-d, d);
     for (const d of tries) {
       const by = Math.round(r.y + d);
-      if (by < 0 || by + bh > H) continue;
+      if (by < (area?.top ?? 0) || by + bh > (area?.bottom ?? H)) continue;
+      // Keep a head and its ball-side hand legible when a second player cuts
+      // behind the target. A shot readout takes priority over a moving head.
+      if (area && r.pri < 5 && area.heads.some((p) =>
+        p.x+8 > bx && p.x-8 < bx+bw && p.y+13 > by && p.y-2 < by+bh)) continue;
       if (hits(bx, by, bw, bh)) continue;
       placed.push({ ...r, bx, by, bw, bh });
       break;
@@ -113,21 +123,35 @@ export function layoutLabels(reqs: LabelReq[], W: number, H: number): Placed[] {
   return placed;
 }
 
-/** Draw a placed chip: a dark plate, the folded text in the pixel font (z = 2). */
+// Codex (OpenAI) · Astra. Use the app's local face on the same dark,
+// angled plates as football. Keep the 3×5 font above for the score art.
+export const COURT_FONT = 'italic 900 11px Archivo, sans-serif';
 export function drawChip(ctx: CanvasRenderingContext2D, p: Placed): void {
-  ctx.fillStyle = 'rgba(8,10,18,0.82)';
-  ctx.fillRect(p.bx, p.by, p.bw, p.bh);
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  ctx.fillRect(p.bx, p.by, p.bw, 1);
-  ctx.fillStyle = p.color;
-  const z = CHIP_Z;
-  const s = p.text;
-  const x0 = p.bx + 2 * z;
-  const y0 = p.by + z;
-  for (let i = 0; i < s.length; i++) {
-    const g = F35[s[i]] ?? F35[' '];
-    for (let r = 0; r < 5; r++) for (let col = 0; col < 3; col++) if (g[r * 3 + col] === '1') ctx.fillRect(x0 + (i * 4 + col) * z, y0 + r * z, z, z);
+  const { bx:x, by:y, bw:w, bh:h, color }=p;
+  ctx.fillStyle = 'rgba(3,20,31,.93)';
+  ctx.beginPath();
+  ctx.moveTo(x+3,y);
+  ctx.lineTo(x+w,y);
+  ctx.lineTo(x+w-3,y+h);
+  ctx.lineTo(x,y+h);
+  ctx.closePath();
+  ctx.fill();
+  if (p.pri === 3 || p.pri === 4) {
+    // Mark the actual player, even when his name has to shift in from touch.
+    const mid = Math.min(x+w-7, Math.max(x+5,p.x));
+    ctx.fillStyle = p.pri === 4 ? '#ffd35a' : '#25efd1';
+    ctx.beginPath();
+    ctx.moveTo(mid-3,y+h);
+    ctx.lineTo(mid+3,y+h);
+    ctx.lineTo(mid,y+h+3);
+    ctx.closePath();
+    ctx.fill();
   }
+  ctx.font = COURT_FONT;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(p.text, x+w*0.5, y+h*0.5+0.5, Math.max(1,w-8));
 }
 
 /** A chip's text, ready for the font (folded). */

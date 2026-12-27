@@ -1,0 +1,163 @@
+// Codex (OpenAI) · Astra. Read-only kit and matchup views. Draw a full figure at
+// the chosen angle from the shared 3-D joint model, then release the scratch surface.
+import React, { useMemo, useRef, useState } from 'react';
+import { pickFor } from '../engine/sport';
+import { drawBody, freeCanvas } from '../game/pixel/body';
+import { cardLook } from '../game/pixel/looks';
+import { hashString } from '../engine/rng';
+import { compose, withProp } from '../game/pixel/portrait';
+import { STAND } from '../game/pixel/rig';
+import { attrName, rateCard, TIER_NAMES } from './rate';
+import { seasonText } from './pool';
+import { scoutReport } from './scout-report';
+import { matchGrade } from './scouting';
+import type { ClubCard } from './UltimateTeam';
+import type { RatedCard } from './types';
+
+function uniform(rc: RatedCard, angle: number, bare: boolean, action: boolean) {
+  const look = { ...cardLook(rc.line), portrait: true, bareHead: bare };
+  const shot = action ? compose(look, rc.pos, hashString(rc.line.pid) >>> 0, rc.line.stats) : null;
+  const stance = {
+    ...STAND, lean: 0.055, spread: 0.24, twist: -0.04,
+    hipR: 0.18, hipL: -0.18, kneeR: 0.18, kneeL: 0.2,
+    shR: -0.17, shL: -0.19, elR: 0.38, elL: 0.44, abR: 0.12, abL: 0.14,
+  };
+  const view = { facing: Math.PI / 2 + angle * Math.PI / 8, pitch: 0.068 };
+  const size = Math.round(142 * Math.max(0.89, Math.min(1.05, look.ht / 77)));
+  let art: ReturnType<typeof drawBody> | undefined;
+  const c = document.createElement('canvas');
+  try {
+    art = drawBody(shot ? withProp(look,shot) : look, shot?.pose ?? stance, view, size);
+    const box = art.bounds!;
+    c.height = Math.max(188, box.bottom - box.top + 12);
+    c.width = 2 * Math.ceil(Math.max(89, art.ax-box.left+3, box.right-art.ax+3));
+    const ctx = c.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(art.canvas, Math.round(c.width / 2 - art.ax), c.height - 7 - box.bottom);
+    return c.toDataURL();
+  } catch {
+    return '';
+  } finally {
+    if (art) freeCanvas(art.canvas);
+    freeCanvas(c);
+  }
+}
+
+export function UniformView({ rc }: { rc: RatedCard }) {
+  const [angle, turn] = useState(0);
+  const [action, setAction] = useState(false);
+  const [bare, remove] = useState(false);
+  const start = useRef<{ id: number; x: number; a: number }>();
+  const image = useMemo(() => uniform(rc, angle, bare, action), [rc, angle, bare, action]);
+  const l = rc.line;
+  const fb = pickFor(l.sport, { nba: false, nfl: true, soccer: false });
+  const identifier = [l.abbr, seasonText(l), l.pos.join('/')].join(' · ');
+  const move = (a: number) => turn(((a % 16) + 16) % 16);
+  const angleOf = angle * 22.5;
+  return (
+    <div className="kit-view" style={{ '--kit': l.c1, '--piping': l.c2 } as React.CSSProperties}>
+      <div className="kit-floor" />
+      <div className="kit-spot" />
+      <span className="kit-label">
+        <small>{identifier}</small>
+        <b className="disp">{l.name}</b>
+      </span>
+      {l.num !== null && <span className="kit-number disp" aria-hidden="true">{l.num}</span>}
+      <span className="kit-angle num">{angleOf}°</span>
+      <div className="kit-drag" role="slider" aria-valuenow={angleOf} aria-valuemin={0} aria-valuemax={337.5}
+        aria-label="Uniform viewing angle" aria-valuetext={angleOf + ' degrees'} tabIndex={0}
+        onKeyDown={e => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            move(angle + (e.key === 'ArrowRight' ? 1 : -1));
+          }
+        }}
+        onPointerDown={e => {
+          start.current = { id: e.pointerId, x: e.clientX, a: angle };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={e => {
+          const s = start.current;
+          if (s && s.id === e.pointerId) move(s.a + Math.round((e.clientX - s.x) / 15));
+        }}
+        onLostPointerCapture={() => { start.current = undefined; }}
+      >
+        {image ? <img src={image} alt={l.name + ' in the ' + identifier + ' uniform'} draggable="false" /> : <small>Preview unavailable</small>}
+      </div>
+      <button className="kit-left" onClick={() => move(angle - 1)} aria-label="Turn left">‹</button>
+      <button className="kit-right" onClick={() => move(angle + 1)} aria-label="Turn right">›</button>
+      <div className="kit-options">
+        <button onClick={() => move(0)}>Front</button>
+        <button onClick={() => setAction(!action)} aria-pressed={action}>Pose</button>
+        {fb && <button onClick={() => remove(!bare)} aria-pressed={bare}>{bare ? 'Helmet on' : 'Helmet off'}</button>}
+        <button onClick={() => move(8)}>Back</button>
+      </div>
+    </div>
+  );
+}
+
+export function ScoutNote({ rc, short = false }: { rc: RatedCard; short?: boolean }) {
+  const note = scoutReport(rc);
+  return (
+    <section className="scout-note">
+      <div><strong className="disp">{short ? 'How to play' : note.role}</strong>
+        <span>{note.codes.map(k => <i key={k}>{k} <b className="num">{rc.attrs[k]}</b></i>)}</span>
+      </div>
+      <p>{note.tip}</p>
+    </section>
+  );
+}
+
+/** Re-rate ONLY the two cards being viewed, at the same listed position.
+ * Compare owned copies (including levels), with squad members at the front. */
+export function ComparePlayers({ cc, club }: { cc: ClubCard; club: ClubCard[] }) {
+  const [spot, setSpot] = useState(cc.rc.pos);
+  const [choice, select] = useState('');
+  const [term, search] = useState('');
+  const candidates = useMemo(() => {
+    const q = term.trim().toLowerCase();
+    return club.filter(c => c.uid !== cc.uid && c.rc.line.pos.includes(spot) &&
+      (!q || (c.rc.line.name + ' ' + c.rc.line.abbr + ' ' + c.rc.line.season).toLowerCase().includes(q)))
+      .sort((a,b) => Number(!!b.slot) - Number(!!a.slot) || b.rc.ovr - a.rc.ovr)
+      .slice(0, 60);
+  }, [club, spot, cc.uid, term]);
+  const other = candidates.find(c => c.uid === choice) ?? candidates[0];
+  const at = (c: ClubCard) => c.rc.pos === spot ? c.rc : rateCard(c.rc.line, c.oc.level, spot);
+  const left = at(cc), right = other && at(other);
+  const header = (card: RatedCard) => (
+    <span>
+      <b className="disp">{matchGrade(card)}</b>
+      <strong>{card.line.name}</strong>
+      <small>{card.line.abbr} · {seasonText(card.line)} · {TIER_NAMES[card.tier]}</small>
+    </span>
+  );
+  const codes = [...new Set([...left.key.map(k => k[0]), ...Object.keys(left.attrs)])];
+  return (
+    <div className="player-compare">
+      <label>
+        <span className="eyebrow">Compare at</span>
+        <select value={spot} onChange={e => { setSpot(e.target.value); select(''); }}>
+          {cc.rc.line.pos.map(p => <option key={p}>{p}</option>)}
+        </select>
+        <input type="search" value={term} aria-label="Search comparison players" placeholder="Search your club" onChange={e => search(e.target.value)} />
+      </label>
+      {!right ? <p className="note">{term.trim() ? 'No matches at ' + spot + '. Try a different player or season.' : 'Collect another ' + spot + ' to compare match skills.'}</p> :
+        <>
+          <select value={other.uid} aria-label="Comparison player" onChange={e => select(e.target.value)}>
+            {candidates.map(c => <option key={c.uid} value={c.uid}>{c.slot ? c.slot + ' · ' : ''}{c.rc.line.name} · {seasonText(c.rc.line)} · {TIER_NAMES[c.rc.tier]} · Lv {c.oc.level}</option>)}
+          </select>
+          <div className="compare-head">{header(left)}<i>VS</i>{header(right)}</div>
+          <p className="note">Match ratings at {spot} · Levels {cc.oc.level} and {other.oc.level} · Before chemistry</p>
+          {codes.map(code => {
+            const a = left.attrs[code], b = right.attrs[code];
+            if (a == null || b == null) return null;
+            return <div key={code} className="compare-row">
+              <b className={'num' + (a > b ? ' ahead' : '')}>{a}</b>
+              <span>{attrName(code, left.line.sport)}</span>
+              <b className={'num' + (b > a ? ' ahead' : '')}>{b}</b>
+            </div>;
+          })}
+        </>}
+    </div>
+  );
+}

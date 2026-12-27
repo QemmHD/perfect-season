@@ -1,3 +1,4 @@
+import { NEW_ERA_ID } from './new-era';
 import { CupView } from './CupView';
 import { startCup, claimCup, retireCup, cupStatus } from './cup';
 import { utReturnView, rememberUtReturn } from './return-view';
@@ -271,6 +272,7 @@ export default function UltimateTeam(props: {
   onToast: (t: string) => void;
   /** play the squad: a Squad Battles rung, or online head to head (App.tsx opens Match.tsx) */
   onPlaySquad?: PlaySquad;
+  onTraining?: (ready: boolean) => void;
 }) {
   const { profile, update, onToast } = props;
   useCatalog();
@@ -1371,6 +1373,7 @@ export default function UltimateTeam(props: {
   else if (view === 'play')
     body = (
       <PlayHQ
+        onTraining={props.onTraining && (() => props.onTraining?.(ready))}
         ut={ut}
         pool={pool}
         week={week}
@@ -1934,6 +1937,7 @@ export default function UltimateTeam(props: {
         pool={pool}
         onGo={go}
         onStarter={claimStarter}
+        paid={profile.gifts?.includes(NEW_ERA_ID) ?? false}
         onNewEra={claimNewEraBundle}
         inboxReady={inboxReady}
         onClaimAll={claimEverything}
@@ -2074,7 +2078,9 @@ export default function UltimateTeam(props: {
       </nav>
       {detailCard && (
         <CardDetail
+          key={detailCard.uid}
           cc={detailCard}
+          club={club}
           clubRecord={hqOf(ut).cardStats[detailCard.uid]}
           developed={!!hqOf(ut).development.completed[detailCard.uid]}
           sport={SPORT}

@@ -53,7 +53,18 @@ describe.each(SPORTS)('%s appearance data', (sport) => {
       expect(r.src.length, r.pid).toBeGreaterThan(10);
       expect(r.reviewed.length, r.pid).toBeGreaterThan(5);
       const skins = [r.look.skin, ...(r.eras ?? []).map((e) => e.skin)].filter((s) => s !== undefined);
-      if (skins.length) expect(r.skinSrc, r.pid).toMatch(/^Commons File:.+\.(jpe?g|png)$/i);
+      if (!skins.length) continue;
+      // Codex (OpenAI) · Astra. An art reference is a citation, never a
+      // downloaded texture. Accept only a specific image in a known archive.
+      if (r.skinSrc?.startsWith('Commons File:')) {
+        expect(r.skinSrc, r.pid).toMatch(/^Commons File:.+\.(jpe?g|png)$/i);
+      } else if (sport === 'nba') {
+        expect(r.skinSrc, r.pid).toMatch(/^https:\/\/cdn\.nba\.com\/headshots\/nba\/latest\/260x190\/\d+\.png$/);
+      } else if (sport === 'nfl') {
+        expect(r.skinSrc, r.pid).toMatch(/^https:\/\/static\.www\.nfl\.com\/image\/(private|upload)\/f_auto,q_auto\/league\/[a-zA-Z0-9_-]+$/);
+      } else {
+        throw Error('Missing Commons photo citation for ' + r.pid);
+      }
     }
   });
 

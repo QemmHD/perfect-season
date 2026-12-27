@@ -263,8 +263,6 @@ export function Football2({
   const [aAway, setAAway] = useState(false);
   const [dMode, setDMode] = useState<'dive' | 'slide' | null>(null);
   const live = useRef({ aAway: false, dMode: null as 'dive' | 'slide' | null });
-  // the C15 geometry for this screen and its insets, as CSS variables on the game
-  const [geom, setGeom] = useState<Record<string, string>>({});
   const probeRef = useRef<HTMLDivElement>(null);
   const runKeys = useRef(new Set<string>());
   const kickRef = useRef<{ t0: number; stopped: number | null; dist: number; win: number } | null>(null);
@@ -865,7 +863,15 @@ export function Football2({
     let last = clock.now();
     let acc = 0;
     let geomKey = '';
+    // Codex (OpenAI), Astra. On iOS an inset can change one frame after
+    // the size. Invalidate in response to both signals, even during a pause.
+    // The probe observer catches a late env() value with no window resize.
     let insetTick = 0;
+    const insetChanged = () => { insetTick = 60; };
+    const observer = new ResizeObserver(insetChanged);
+    if (probeRef.current) observer.observe(probeRef.current, { box: 'border-box' });
+    window.addEventListener('resize', insetChanged);
+    window.visualViewport?.addEventListener('resize', insetChanged);
     let lastW = -1;
     let lastH = -1;
     let burstShown = false;
@@ -907,7 +913,10 @@ export function Football2({
           // (sideways the toast sits under the Heat bar and the cluster owns the lower right: the chips keep above D)
           const below = n('--bug-top') + n('--bug-h') + n('--heat-h');
           frameRef.current.chips = w > h ? { top: below + 10 + 28 + 6, bottom: h - n('--ctl-d-bottom') - n('--ctl-d-d') / 2 - 6 } : { top: below + 8, bottom: h - n('--toast-bottom') - 28 - 6 };
-          setGeom({ ...gm, '--tray-h': trayH + 'px', '--sat': ins.top + 'px', '--sar': ins.right + 'px', '--sab': ins.bottom + 'px', '--sal': ins.left + 'px' });
+          // Commit the HUD with the new camera on this very frame. A deferred
+          // state update can leave tappable controls at the old offsets.
+          Object.assign(gm, { '--tray-h': trayH + 'px', '--sat': ins.top + 'px', '--sar': ins.right + 'px', '--sab': ins.bottom + 'px', '--sal': ins.left + 'px' });
+          for (const prop in gm) wrap.style.setProperty(prop, gm[prop]);
         }
       }
       // paused: the clock stands still and so does everything on it (the frame stays as it was)
@@ -1026,7 +1035,12 @@ export function Football2({
       }
     };
     raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      window.removeEventListener('resize', insetChanged);
+      window.visualViewport?.removeEventListener('resize', insetChanged);
+    };
   }, [game]);
 
   // ---- touch: slingshot passing, then direct two-axis running; skills stay on their buttons ----
@@ -1119,7 +1133,7 @@ export function Football2({
     const ctx = ctxNow();
     let icon: number | null = null;
     if (ctx.state === 'pocket' && p) {
-      const hits = iconsRef.current?.hits(e.clientX, e.clientY) ?? [];
+      const hits = iconsRef.current?.hits(e.clientX, e.clientY, e.timeStamp) ?? [];
       // two chips' touch areas overlap here: fan them out and throw to nobody
       if (hits.length > 1) {
         iconsRef.current?.fan(clock.now());
@@ -1358,7 +1372,6 @@ export function Football2({
     <div
       className={'arcade-full hg2 fb2' + (wide ? ' wide' : '')}
       ref={wrapRef}
-      style={geom as React.CSSProperties}
       onPointerDown={down}
       onPointerMove={move}
       onPointerUp={up}
@@ -1398,9 +1411,9 @@ export function Football2({
         <Stick
           ref={stickRef}
           active={!paused && (calling || ui === 'live')}
-          quiet={!steering && !passing}
-          ghost={phase === 'air' && ui === 'live'}
-          label={phase === 'air' && ui === 'live' ? 'HOLD TO RUN' : undefined}
+          quiet={!steering && !passing && !calling}
+          ghost={calling || (phase === 'air' && ui === 'live')}
+          label={calling ? 'MOVE' : phase === 'air' && ui === 'live' ? 'HOLD TO RUN' : undefined}
           onDown={(e) => {
             playtime.input();
             applyGestures(gestures.current.down({ id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }, ctxNow()));

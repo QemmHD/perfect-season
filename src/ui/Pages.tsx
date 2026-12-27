@@ -14,16 +14,14 @@ import { useLayout, viewportInfo } from '../stage';
 import type { OnlineCount } from '../net/match';
 import { NET_ON } from '../net/nostr';
 import { Fit, lastName, Sheet } from './common';
-import { ArenaHero } from './Hero';
+import { MatchdayArt, ModeMark } from './MatchdayArt';
 import { DangerZone } from '../shell/DangerZone';
 import { usePulse } from './motion';
 import { GlobalBoard } from './Leaderboard';
 import { StreakChip } from './Rewards';
 import { FavoritesCard } from './Favorites';
 import { Crown, Football, Home as HomeIcon, Hoop, Lock, Ranks as RanksIcon, SoccerBall, Target, User } from './icons';
-import { FLOOR, PERFECT_PLAYOFFS, PERFECT_RECORD, record } from './sportui';
-
-const SPELLED = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
+import { FLOOR, PERFECT_RECORD, record } from './sportui';
 
 /** Basketball, football or soccer (Claude 2026-11-01): another one reloads the app into that sport. */
 function SportSwitch({ onSport }: { onSport: (s: SportId) => void }) {
@@ -111,14 +109,11 @@ function LiveCount({ online, queue, onClick }: { online: number; queue: number; 
 }
 
 const MODES: { key: Mode; title: string; sub: string }[] = [
-  { key: 'classic', title: 'Classic', sub: 'Stats visible' },
-  { key: 'blind', title: 'Blind', sub: 'Stats hidden · +50% rewards' },
+  { key: 'classic', title: 'Classic', sub: 'Draft with stats' },
+  { key: 'blind', title: 'Blind', sub: '+50% rewards' },
   { key: 'daily', title: 'Daily', sub: 'Same spins for everyone' },
   { key: '1v1', title: NET_ON ? 'Head to Head' : '1 vs 1', sub: NET_ON ? 'Live vs real players' : 'Snake draft vs the AI' },
 ];
-
-/** The logo letters fly in once per visit, not on every tab switch. */
-let introPlayed = false;
 
 export function HomePage(props: {
   profile: Profile;
@@ -146,10 +141,6 @@ export function HomePage(props: {
   onResume: () => void;
   checkpoint: {count: number; mode: string; screen: string; wins?: number; at: number} | null;
 }) {
-  const [intro] = useState(() => !introPlayed);
-  useEffect(() => {
-    introPlayed = true;
-  }, []);
   const p = props.profile;
   // the rows that give way on shorter screens (styles.css "home"); Claude (studio overhaul, shell-2): read from the
   // room between the raw insets, like the stage's fit, so the status-bar edge never changes a phone's class
@@ -157,12 +148,6 @@ export function HomePage(props: {
   const playLabel = p.mode === 'daily' ? (props.dailyDone ? 'PRACTICE DAILY' : 'PLAY DAILY #' + props.dailyNo) : p.mode === '1v1' ? (NET_ON ? 'FIND A MATCH' : 'PLAY THE BOT') : 'PLAY';
   // someone to play: another player with this sport open
   const live = props.online && props.online.here > 1;
-  const letters = (word: string, offset: number) =>
-    word.split('').map((ch, i) => (
-      <i key={i} style={{ animationDelay: offset + i * 45 + 'ms' }}>
-        {ch}
-      </i>
-    ));
   // Claude (UI reorganisation): the Daily's countdown, for its tile and the line under the modes
   const [left, setLeft] = useState(untilEasternMidnight);
   useEffect(() => {
@@ -174,33 +159,8 @@ export function HomePage(props: {
   return (
     <div className={'page-view home' + (room < 620 ? ' short' : room < 730 ? ' snug' : '') + (room >= 816 ? ' tall' : '') + (props.checkpoint ? ' has-run' : '')}>
       <div className="home-scroll">
-        <h1 className={'logo' + (intro ? ' intro' : '')} aria-label="Perfect Season">
-          <span className="disp l1" aria-hidden="true">
-            {letters('PERFECT', 80)}
-          </span>
-          <span className="disp l2" aria-hidden="true">
-            {letters('SEASON', 300)}
-          </span>
-        </h1>
+        <MatchdayArt />
         <SportSwitch onSport={props.onSport} />
-        <ArenaHero>
-          <div className="jumbo">
-            <div className="rec">
-              <b className="disp" style={{ color: 'var(--teal)' }}>
-                {PERFECT_RECORD}
-              </b>
-              <span className="eyebrow">{pick({ nba: 'Regular season', nfl: 'Regular season', soccer: 'League season' })}</span>
-            </div>
-            <span className="disp plus">+</span>
-            <div className="rec">
-              <b className="disp" style={{ color: 'var(--gold)' }}>
-                {PERFECT_PLAYOFFS}
-              </b>
-              <span className="eyebrow">{pick({ nba: 'Playoffs', nfl: 'Playoffs', soccer: 'Cup' })}</span>
-            </div>
-          </div>
-        </ArenaHero>
-        <p className="tagline">Spin a team and decade, draft {SPELLED[ROUNDS]} legends, go perfect.</p>
         <div className="statstrip">
           <StreakChip count={props.streak} onClick={props.onStreak} />
           {props.online && <LiveCount online={props.online.online} queue={props.online.searching} onClick={props.onOnline} />}
@@ -216,11 +176,12 @@ export function HomePage(props: {
         </div>
         <div className="evo-home-actions">
           {props.checkpoint && <button className="continue-card" onClick={props.onResume} aria-label="Continue saved run"><span className="continue-orbit" aria-hidden="true"><ArrowMark/></span><span><small className="eyebrow">YOUR RUN IS WAITING</small><b className="disp">PICK UP THE LEGACY</b><em>{props.checkpoint.screen === 'draft' ? props.checkpoint.count + '/' + ROUNDS + ' drafted' : props.checkpoint.wins + ' wins · ' + (props.checkpoint.screen === 'playoffs' ? pick({ nba: 'Playoffs', nfl: 'Playoffs', soccer: 'Cup' }) : 'Season')} · {props.checkpoint.mode}</em></span><i>›</i></button>}
-          {pick({ nba: true, nfl: true, soccer: false }) && <button className="training-entry" onClick={props.onTraining}><span className="training-crosshair" aria-hidden="true"><DrillMark drill="shoot"/></span><span><b className="disp">TRAINING CAMP</b><small>Find your rhythm. Own the game.</small></span><i><ArrowMark/></i></button>}
+          <button className="training-entry" onClick={props.onTraining}><span className="training-crosshair" aria-hidden="true"><DrillMark drill="shoot"/></span><span><b className="disp">TRAINING CAMP</b><small>{pick({ nba: 'Shooting, finishing & moves', nfl: 'Passing, rushing & kicks', soccer: 'Finishing & set pieces' })}</small></span><i><ArrowMark/></i></button>
         </div>
         <div className="modes" role="group" aria-label="Game mode">
           {MODES.map((m) => (
-            <button key={m.key} className="mode" aria-pressed={p.mode === m.key} onClick={() => props.onMode(m.key)}>
+            <button key={m.key} className="mode" data-mode={m.key} aria-pressed={p.mode === m.key} onClick={() => props.onMode(m.key)}>
+              <ModeMark mode={m.key} />
               <span className="disp">
                 <Fit text={m.key === 'daily' ? 'Daily #' + props.dailyNo : m.title} />
               </span>
@@ -262,6 +223,7 @@ export function HomePage(props: {
       <div className="playbar">
         <button className="big shine" onClick={props.onPlay}>
           <Fit text={playLabel} />
+          <span className="astra-forward" aria-hidden="true"><i /><i /><i /></span>
         </button>
       </div>
     </div>
@@ -499,12 +461,12 @@ export function ProfilePage(props: { profile: Profile; onName?: () => void; onBi
   );
 }
 
-export function SettingsSheet(props: { profile: Profile; onChange: (k: 'sound' | 'haptics' | 'hints', v: boolean) => void; onReset: () => void; onLocker: () => void; onAdmin: () => void; onClose: () => void; source: string; latest: number }) {
+export function SettingsSheet(props: { profile: Profile; onChange: (k: 'sound' | 'music' | 'haptics' | 'hints', v: boolean) => void; onReset: () => void; onLocker: () => void; onAdmin: () => void; onClose: () => void; source: string; latest: number }) {
   const [errs, setErrs] = useState(loggedErrors);
-  const row = (k: 'sound' | 'haptics' | 'hints', label: string) => (
+  const row = (k: 'sound' | 'music' | 'haptics' | 'hints', label: string) => (
     <div className="toggle">
       <span>{label}</span>
-      <button role="switch" aria-checked={props.profile.settings[k]} aria-label={label} onClick={() => props.onChange(k, !props.profile.settings[k])} />
+      <button role="switch" aria-checked={props.profile.settings[k] !== false} aria-label={label} onClick={() => props.onChange(k, props.profile.settings[k] === false)} />
     </div>
   );
   return (
@@ -514,6 +476,7 @@ export function SettingsSheet(props: { profile: Profile; onChange: (k: 'sound' |
           <h2 className="disp">Settings</h2>
           <div>
             {row('sound', 'Sound')}
+            {row('music', 'Menu music')}
             {row('haptics', 'Vibration')}
             {row('hints', 'Booster hints')}
           </div>

@@ -285,3 +285,55 @@ describe('physical NBA possessions', () => {
     expect(p.bodies[p.rotation!.helper!].mark).toBe(p.rotation?.cover);
   });
 });
+
+describe('Astra defender footwork', () => {
+  const setup = (gap: number) => {
+    const p = possession(), h = p.bodies[0], d = p.bodies[5];
+    p.scheme = 'man';
+    Object.assign(h, { cx: RIM.cx - 24, cz: 0 });
+    Object.assign(d, { cx: h.cx + gap, cz: 0, mark: h.idx });
+    for (const b of p.bodies) if (b !== h && b !== d) b.cz = b.idx % 2 ? -23 : 23;
+    return { p, d, h };
+  };
+  it('lets a set defender rise, and keeps his momentum after the ball leaves the hand', () => {
+    const { p, d } = setup(3);
+    d.vz = 4;
+    pressShoot(p);
+    expect(d.h).toBeGreaterThan(0);
+    const release = d.vz;
+    releaseShoot(p);
+    for (let i = 0; i < 8; i++) step(p, 1 / 60, null);
+    expect(d.vz).toBeGreaterThan(0.9 * release);
+    expect(d.vz).toBeLessThan(release);
+  });
+  it('leaves the help defender, a trailing defender and a defender running away on their feet', () => {
+    for (const gap of [6, -1.2, 2.8]) {
+      const { p, d } = setup(gap);
+      if (gap === 2.8) d.vx = 9;
+      pressShoot(p);
+      expect(d.h).toBe(0);
+    }
+  });
+  it('crowds a dangerous perimeter shooter more than a non-shooter against the same scheme', () => {
+    const cushion = (thr: number) => {
+      const { p, d, h } = setup(4);
+      h.p.thr = thr;
+      p.scheme = 'sag';
+      for (let i = 0; i < 33; i++) step(p, 1 / 60, null);
+      return dist(h, d);
+    };
+    expect(cushion(50) - cushion(97)).toBeGreaterThan(0.6);
+  });
+  it('keeps dribble phase continuous as stick speed changes', () => {
+    const {p, h} = setup(7);
+    for (let i = 0; i < 60; i++) {
+      const beat = h.bounce ?? 0;
+      step(p, 1 / 60, { cx: 0, cz: i < 25 ? 1 : -0.75 });
+      if (p.end || h.act !== 'dribble') break;
+      const delta = ((h.bounce ?? 0) + 1 - beat) % 1;
+      expect(delta).toBeGreaterThan(0.025);
+      expect(delta).toBeLessThan(0.062);
+    }
+    expect(p.t).toBeGreaterThan(0.65);
+  });
+});

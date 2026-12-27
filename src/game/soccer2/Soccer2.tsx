@@ -1,3 +1,5 @@
+import type { Practice } from '../../evolution/training';
+import { touchTime, type StepClock } from '../touch-clock';
 import { PlayReadout } from '../PlayReadout';
 import { soccerFeedback, type PlayFeedback } from '../play-feedback';
 // Arcade soccer, "Attacks": implemented by Claude (Anthropic), 2026-11-01, on the conventions of
@@ -51,7 +53,7 @@ type Ui = 'loading' | 'intro' | 'live' | 'after' | 'so-intro' | 'so-kick' | 'so-
 type Tone = 'good' | 'bad' | 'big' | 'plain' | 'green';
 
 const DT = 1 / 60;
-const RELEASE_LAG = 0.03;
+
 /** how far (CSS px) a drag on SHOOT goes for full aim across or up */
 const AIM_DRAG = 46;
 /** a drag shorter than this (of AIM_DRAG) is no aim: the assist */
@@ -96,6 +98,7 @@ export function Soccer2({
   seed,
   attacks = ATTACKS,
   deal,
+  practice,
   defIQ = 0,
   rival,
   kits,
@@ -121,6 +124,7 @@ export function Soccer2({
   attacks?: number;
   /** the scenarios to deal instead of the seed's (the lab) */
   deal?: Scenario[];
+  practice?: Practice;
   defIQ?: number;
   rival: RivalLive | null;
   kits: SoccerKits;
@@ -156,6 +160,7 @@ export function Soccer2({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const match = useMemo(() => {
     const m = newMatch(us, them, seed, attacks, defIQ);
+    if (practice) m.practice = true;
     if (deal) m.deal = Array.from({ length: totalOf(m) }, (_, i) => deal[i % deal.length]);
     return m;
   }, []);
@@ -183,6 +188,7 @@ export function Soccer2({
   /** the bug's pulse on the rival's goal */
   const [bugPulse, setBugPulse] = useState(0);
   const lastBeat = useRef(0);
+  const touchClock = useRef<StepClock | null>(null);
   const clutchRef = useRef({ on: false, close: false });
   const arenaReady = useRef(false);
   /** the left thumb's stick, as it last reported (null: no thumb on it) */
@@ -350,6 +356,7 @@ export function Soccer2({
     const sc = a.scenario;
     if (sc === 'corner') tip('corner', TIPS.corner);
     else if (sc === 'freekick') tip('fk', TIPS.fk);
+    else if (sc === 'penalty') tip('pen', TIPS.pen);
     else tip('move', TIPS.move);
   };
 
@@ -440,6 +447,8 @@ export function Soccer2({
     const e = recordAttack(match, a);
     clearInput();
     onProgress(progress());
+    practice?.onAttempt({ points: e === 'G' ? 1 : 0, success: e === 'G', green: a.lastShot?.greened,
+      offset: a.lastShot ? Math.round(a.lastShot.off * 1000) : undefined, contest: SCENARIO_NAMES[a.scenario], detail: END_TEXT[e] });
     setUi('after');
     const text = a.end?.text ?? END_TEXT[e];
     const by = a.shotBy !== null ? a.bodies[a.shotBy].p.tag : '';
@@ -471,17 +480,17 @@ export function Soccer2({
       if (e !== 'O') sfx.groan(e === 'S' || e === 'W' ? 0.8 : 0.5);
     }
     // a goal replays; in Clutch always, the last attack's included (V2 B.0.4; skipped under reduced motion)
-    const replay = e === 'G' && !reducedMotion() && (!autoplayHook || REPLAYS_IN_AUTOPLAY) && (!match.over || clutch);
+    const replay = !practice && e === 'G' && !reducedMotion() && (!autoplayHook || REPLAYS_IN_AUTOPLAY) && (!match.over || clutch);
     const next = () => {
       if (match.over) endMatch();
       else {
-        if (match.i === Math.ceil(match.attacks / 2)) say('SECOND HALF', 'plain', 1300);
+        if (!practice && match.i === Math.ceil(match.attacks / 2)) say('SECOND HALF', 'plain', 1300);
         else if (match.i === match.attacks) say('STOPPAGE TIME', 'big', 1500, 'ONE LAST ATTACK');
         lineUp(match.i);
       }
     };
     if (replay) timers.later(() => startReplay(a, next, clutch && match.over), clutch && match.over ? 700 : 1700);
-    else timers.later(next, e === 'G' ? 2500 : 1800);
+    else timers.later(next, practice ? (autoplayHook ? 60 : 1150) : e === 'G' ? 2500 : 1800);
   };
 
   const endMatch = () => {
@@ -742,10 +751,11 @@ export function Soccer2({
     sfx.click();
     setTick((n) => n + 1);
   };
-  const shootDown = (id: number | 'key', x = 0, y = 0) => {
+  const shootDown = (id: number | 'key', x = 0, y = 0, timestamp = performance.now()) => {
     const a = atkRef.current;
     if (!a || !live() || shotPointer.current !== null) return false;
     if (!pressShoot(a)) return false;
+    if (a.meter) a.meter.t0 = touchTime(a, touchClock.current, timestamp, performance.now());
     shotPointer.current = id;
     shotDrag.current = { x0: x, y0: y, aim: null };
     setAimDot(null);
@@ -764,7 +774,7 @@ export function Soccer2({
     setAim(a, aim);
     setAimDot(l < AIM_DEAD ? null : { x: Math.max(-1, Math.min(1, v.x)), y: Math.max(-1, Math.min(1, -v.y)) });
   };
-  const shootUp = (id: number | 'key') => {
+  const shootUp = (id: number | 'key', timestamp = performance.now()) => {
     if (shotPointer.current !== id) return;
     shotPointer.current = null;
     shotDrag.current = null;
@@ -772,7 +782,7 @@ export function Soccer2({
     setShooting(false);
     const a = atkRef.current;
     // the aim is already on the meter (the drag, the stick at a set piece, the keys); none: assist
-    if (a && !a.end) releaseShoot(a, null, RELEASE_LAG);
+    if (a && !a.end) releaseShoot(a, null, a.t - touchTime(a, touchClock.current, timestamp, performance.now(), true));
   };
   const shootCancel = () => {
     shotPointer.current = null;
@@ -962,7 +972,7 @@ export function Soccer2({
       const gameDt = juice.gameTime(now, elapsed);
       const u = uiRef.current;
       // paused: nothing moves (the accumulator is dropped, so resuming never catches up); the frame stays drawn
-      if (pausedRef.current) acc = 0;
+      if (pausedRef.current) { acc = 0; touchClock.current = null; }
       else if (a && (u === 'live' || u === 'so-kick') && !a.end && !replayRef.current) {
         acc += gameDt;
         while (acc >= DT) {
@@ -979,6 +989,7 @@ export function Soccer2({
             break;
           }
         }
+        touchClock.current = { p: a, at: now, speed: elapsed > 0 ? gameDt * timeScale / elapsed : timeScale, remainder: acc };
         rec.current.push(a.t, snapOf(a));
         // an untaken set piece: the countdown to the autopilot taking it (whole seconds, set on change)
         const sw = spWait.current;
@@ -991,6 +1002,7 @@ export function Soccer2({
         acc = 0;
         settle(a, gameDt);
         handleEvents(a);
+        touchClock.current = { p: a, at: now, speed: elapsed > 0 ? gameDt * timeScale / elapsed : timeScale, remainder: acc };
         rec.current.push(a.t, snapOf(a));
       } else acc = 0;
       if (countdownRef.current !== null && (!a || a.end || !a.setPiece || (u !== 'live' && u !== 'so-kick'))) {
@@ -1127,7 +1139,7 @@ export function Soccer2({
       return;
     }
     let took = false;
-    if (sl.act === 'shoot') took = shootDown(e.pointerId, e.clientX, e.clientY);
+    if (sl.act === 'shoot') took = shootDown(e.pointerId, e.clientX, e.clientY, e.timeStamp);
     else if (sl.act === 'pass') {
       doPassDown(e.pointerId);
       took = passDown.current?.id === e.pointerId;
@@ -1147,7 +1159,7 @@ export function Soccer2({
   const slotUp = (id: SlotId, sl: Slot, e: React.PointerEvent<HTMLButtonElement>) => {
     slotPointerAt.current = performance.now();
     press(id, false);
-    if (sl.act === 'shoot') shootUp(e.pointerId);
+    if (sl.act === 'shoot') shootUp(e.pointerId, e.timeStamp);
     else if (sl.act === 'pass') doPassUp(e.pointerId);
     else if (sl.act === 'thru') doThruUp(e.pointerId);
   };
@@ -1202,16 +1214,16 @@ export function Soccer2({
 
       <ScoreBug
         you={match.goals}
-        rival={rival ? rival.score : null}
-        rivalTag={rivalTag}
+        rival={practice ? practice.target ?? null : rival ? rival.score : null}
+        rivalTag={practice ? 'AIM' : rivalTag}
         minute={minuteOf(match, shownI)}
         count={match.over ? null : shownI + 1 + '/' + total}
-        mid={inSo && soView ? <><b>PENS</b><small className="num">{soView.us}–{soView.them}</small></> : match.over ? <b>FULL TIME</b> : clutch ? <b>CLUTCH</b> : undefined}
+        mid={practice ? <><b>REP {shownI + 1}/{total}</b></> : inSo && soView ? <><b>PENS</b><small className="num">{soView.us}–{soView.them}</small></> : match.over ? <b>FULL TIME</b> : clutch ? <b>CLUTCH</b> : undefined}
         heat={null}
         clutch={clutch}
         pulse={bugPulse}
         lineRef={lineRef}
-        label={'You ' + match.goals + ', ' + rivalShown + ' ' + (rival ? rival.score : 'to come') + (match.over ? ', full time' : ', ' + minuteOf(match, shownI) + ', attack ' + (shownI + 1) + ' of ' + total + ', ' + SCENARIO_NAMES[match.deal[shownI]])}
+        label={practice ? 'Attempt ' + (shownI + 1) + ' of ' + total + ', ' + match.goals + ' goals, target ' + practice.target : 'You ' + match.goals + ', ' + rivalShown + ' ' + (rival ? rival.score : 'to come') + (match.over ? ', full time' : ', ' + minuteOf(match, shownI) + ', attack ' + (shownI + 1) + ' of ' + total + ', ' + SCENARIO_NAMES[match.deal[shownI]])}
       />
       {!autoplayHook && ui !== 'final' && ui !== 'loading' && <PauseButton onPress={pause} />}
       {inSo && soView && <PenTally view={soView} rivalName={rivalShown} />}

@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { SPORT } from "../engine/sport";
 import { getPool, type Pool } from "./pool";
 import { rateCard, TIER_CUTS } from "./rate";
+import { withLeagueForm } from "./league-form";
+import { matchGrade, supported } from "./scouting";
 import { faceWeights } from "./card-face";
 import type { CardLine } from "./types";
 let pool: Pool;
@@ -25,6 +27,63 @@ describe("all-tier ratings corrections (" + SPORT + ")", () => {
         expect(c.line.stats).toEqual(original.stats);
         expect(c.line.pid).toBe(original.pid);
       }
+  });
+  it("applies form to the playable grade even for a player with a higher historical benchmark", () => {
+    const candidates = [...pool.base.values()].filter(c =>
+      c.line.kind === 'season' && c.line.ratingReference &&
+      matchGrade(c) > (c.rawOvr ?? c.ovr) && matchGrade(c) < 96
+    );
+    if (SPORT === "soccer") return;
+    expect(candidates.length).toBeGreaterThan(10);
+    for (const c of candidates.slice(0, 150)) {
+      const cold = withLeagueForm(c, -4);
+      expect(matchGrade(cold)).toBeLessThanOrEqual(matchGrade(c) - 3);
+      expect(c.formDelta).toBeUndefined();
+      expect(cold.line).toBe(c.line);
+    }
+  });
+  it("keeps every special edition at least as strong as its season in a match", () => {
+    const errors: string[] = [];
+    let pairs = 0;
+    for (const rc of pool.base.values()) {
+      if (!rc.line.seasonId) continue;
+      const season = pool.base.get(rc.line.seasonId)!;
+      if (matchGrade(rc) < matchGrade(season)) errors.push(rc.line.id+" grade");
+      if (rc.tier === 'promo' || rc.tier === 'legend') {
+        if (rc.ovr - matchGrade(rc) > 5) errors.push(rc.line.id+" unsupported OVR");
+        if (matchGrade(rc) - supported(rc.line, rc.pos, rc.attrs) > 8.5) errors.push(rc.line.id+" role");
+      }
+      for (const k in season.attrs) {
+        if (!(rc.attrs[k] >= season.attrs[k])) errors.push(rc.line.id+" "+k);
+      }
+      if (rc.key.length !== 6 || new Set(rc.key.map(([k]) => k)).size !== 6 ||
+        rc.key.some(([k,,v])=>v!==rc.attrs[k])) errors.push(rc.line.id+" face");
+      pairs++;
+    }
+    expect(pairs).toBeGreaterThan(700);
+    expect(errors).toEqual([]);
+  });
+  it("gives season evidence priority over the positional prior", () => {
+    if (SPORT === 'nba') {
+      expect(season('Norm Van Lier', 1971).attrs.PAS).toBeGreaterThanOrEqual(93);
+      expect(season('Wilt Chamberlain', 1968).attrs.PAS).toBeGreaterThanOrEqual(90);
+      expect(season('Larry Nance', 1989).attrs.BLK).toBeGreaterThanOrEqual(92);
+      expect(season('Moe Barr', 1971).attrs.PAS).toBeLessThan(87);
+      const leader=[...pool.base.values()].find(c=>c.line.name==='Larry Steele' && c.line.season===1974 && c.tier==='promo')!;
+      expect(leader.key.map(([k])=>k)).toContain('STL');
+      expect(leader.attrs.STL).toBeGreaterThan(leader.attrs.MID);
+    } else {
+      expect(season('Darrelle Revis', 2010).attrs.MCV).toBeGreaterThanOrEqual(94);
+      expect(season('Nnamdi Asomugha', 2010).attrs.MCV).toBeGreaterThanOrEqual(94);
+      expect(season('Alan Page', 1971).attrs.BSH).toBeGreaterThanOrEqual(92);
+      expect(season('DeMarcus Ware', 2010).attrs.FMV).toBeGreaterThanOrEqual(92);
+      const fb=season('Patrick Ricard',2024);
+      expect(fb.attrs.RBK).toBeGreaterThan(90);
+      expect(fb.attrs.SPD).toBeLessThan(80);
+      expect(fb.attrs.JKM).toBeLessThan(75);
+      expect(fb.key.map(([k])=>k)).toContain('RBK');
+      expect(season('Derrick Henry',2020).attrs.RBK).toBeUndefined();
+    }
   });
   it("carries same-era provenance through every edition and uses bounded source attributes", () => {
     const referenced = [...pool.base.values()].filter(c => c.line.ratingReference);

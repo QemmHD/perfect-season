@@ -255,3 +255,18 @@ export function project(j: V3, view: View, px: number): P2 {
 export function frontness(view: View): number {
   return Math.sin(view.facing);
 }
+
+/**
+ * Mirror motion in body space. Swap the joint names as well as the lateral coordinate,
+ * so e.g. tape on a left wrist stays there and the shirt number still reads forwards.
+ */
+export function mirrorMotion(j: Joints): Joints {
+  const reflect = (p: V3): V3 => ({ x: p.x, y: p.y, z: -p.z });
+  return {
+    pelvis: reflect(j.pelvis), chest: reflect(j.chest), neck: reflect(j.neck), head: reflect(j.head),
+    hipL: reflect(j.hipR), hipR: reflect(j.hipL), kneeL: reflect(j.kneeR), kneeR: reflect(j.kneeL),
+    ankleL: reflect(j.ankleR), ankleR: reflect(j.ankleL), toeL: reflect(j.toeR), toeR: reflect(j.toeL),
+    shL: reflect(j.shR), shR: reflect(j.shL), elL: reflect(j.elR), elR: reflect(j.elL),
+    wrL: reflect(j.wrR), wrR: reflect(j.wrL), handL: reflect(j.handR), handR: reflect(j.handL),
+  };
+}

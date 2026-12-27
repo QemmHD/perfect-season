@@ -223,7 +223,7 @@ export function AdminSheet({
             </div>
             {tab === "overview" && <AdminHome profile={profile} onGo={goTab} />}
             <div hidden={tab !== "packs"}>
-              <PackStudio sk={sk} onToast={onToast} />
+              <PackStudio sk={sk} onToast={onToast} active={tab === "packs"} />
             </div>
             <div hidden={tab !== "local"} className="adm-account">
               <h3 className="disp adm-page-title">My account</h3>

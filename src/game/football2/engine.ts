@@ -794,6 +794,45 @@ function endPlay(p: Play, kind: PlayEnd['kind'], at: Pt, text: string, flag?: Fl
 }
 
 /**
+ * Astra. A thumb changes the direction of a stride, then the runner builds speed
+ * along the new heading. Braking and lateral plant strength are separate from
+ * acceleration. Full reversals still have to lose their forward momentum.
+ */
+function runStep(p: Play, b: Body, input: Pt, magnitude: number, speed: number, dt: number) {
+  const agility = rt(b.p.a.AGI, 40, 99);
+  if (!magnitude) {
+    const k = Math.max(0, 1 - dt * lerp(31, 43, agility) / Math.max(0.001, Math.hypot(b.vx, b.vy)));
+    b.vx *= k;
+    b.vy *= k;
+    return;
+  }
+  const n = Math.hypot(input.x, input.y);
+  let x = input.x / n, y = input.y / n;
+  // A good read opens the hips into the called gap on angled pulls during the
+  // exchange only. A pure sideways, upfield, reverse or cutback input stays exact.
+  if (p.call === 'run' && b === p.rb && b.y < p.los && p.carrierAt !== undefined && p.t - p.carrierAt < 0.46 && y > 0 && x * (p.hole - b.x) > 0) {
+    const dx = p.hole - b.x, dy = p.los - b.y;
+    const gap = Math.max(0.1, Math.hypot(dx, dy));
+    const vision = rt(b.p.a.BCV ?? b.p.a.AWR, 45, 99);
+    const w = Math.abs(x * y) * (0.22 + 0.65 * vision) * Math.min(1, gap / 2);
+    x = lerp(x, dx / gap, w);
+    y = lerp(y, dy / gap, w);
+    const unit = Math.max(0.01, Math.hypot(x,y));
+    x /= unit;
+    y /= unit;
+  }
+  const along = b.vx * x + b.vy * y, across = b.vy * x - b.vx * y;
+  const balance = lerp(0.91, 1, p.stamina);
+  const plant = lerp(23, 45, agility) * balance * dt;
+  const turn = across - clamp(across, -plant, plant);
+  const drive = lerp(18, 31, rt(b.p.a.ACC, 40, 99)) * balance * dt;
+  const forward = along + clamp(magnitude * speed - along, -plant, along < 0 ? plant : drive);
+  const keep = Math.min(1, Math.max(speed, Math.hypot(b.vx,b.vy)) / Math.max(0.01,Math.hypot(forward, turn)));
+  b.vx = (forward * x - turn * y) * keep;
+  b.vy = (forward * y + turn * x) * keep;
+}
+
+/**
  * Advance the play by dt. A vector directly controls both field axes, including stopping/backward.
  * A numeric across-field target is the pilot's lane. Null follows a designed run's lane, and carries
  * any other ball carrier on his momentum (see RunInput).
@@ -836,6 +875,12 @@ export function step(p: Play, dt: number, steer: RunInput) {
     if (t > 0.42 && dist(rb, qb) < 1.8) {
       p.carrier = rb;
       p.carrierAt = t;
+      // Pass through the exchange in stride. Stopping at the old mesh landmark
+      // made a manual run start from a near standstill against moving defenders.
+      const sx = p.hole - rb.x, sy = p.los - rb.y;
+      const stride = speedOf(rb.p) * (0.52 + 0.17 * rt(rb.p.a.ACC)) / Math.max(1,Math.hypot(sx,sy));
+      rb.vx = lerp(rb.vx, sx * stride, 0.56);
+      rb.vy = lerp(rb.vy, sy * stride, 0.56);
       rb.job = 'carry';
       qb.job = 'idle';
       p.phase = 'run';
@@ -894,18 +939,7 @@ export function step(p: Play, dt: number, steer: RunInput) {
         b.vx *= 0.9;
         b.vy = sp * 0.6;
       } else if (manual) {
-        const divisor = Math.max(1, magnitude);
-        const wantX = strength ? (steer.x / divisor) * sp : 0,
-          wantY = strength ? (steer.y / divisor) * sp : 0;
-        const dx = wantX - b.vx,
-          dy = wantY - b.vy,
-          delta = Math.hypot(dx, dy);
-        const braking = strength === 0;
-        const reversing = b.vx * wantX + b.vy * wantY < 0;
-        const acceleration = braking ? lerp(26, 38, rt(b.p.a.AGI, 40, 99)) : reversing ? lerp(18, 30, rt(b.p.a.AGI, 40, 99)) : lerp(16, 26, rt(b.p.a.ACC, 40, 99));
-        const amount = Math.min(1, (acceleration * dt) / Math.max(0.001, delta));
-        b.vx += dx * amount;
-        b.vy += dy * amount;
+        runStep(p, b, steer, strength, sp, dt);
       } else if (steer === null && !(p.call === 'run' && b === p.rb)) {
         // The momentum carry (nfl-1): a receiver or a scrambling quarterback nobody is steering yet
         // keeps his speed and bends his run upfield. For the first moment of the carry he turns at
@@ -1027,11 +1061,14 @@ function offense(p: Play, b: Body, dt: number, pull: Pt | null) {
       const d = dist(target, b);
       if (d < 1.3 && target.heldUntil < t && b.heldUntil < t && (p.call === 'run' || p.phase === 'run' || !line)) {
         // engaged: held a while by his run blocking (a lineman far longer than a receiver)
-        const blk = line || b.slot === 'TE' ? rt(b.p.a.RBK) : 0.15;
+        // A true fullback can secure a second-level block after a catch.
+        // Other backs and receivers keep the light, short chip block.
+        const lead = b.slot === 'RB' && b.p.a.RBK != null && b.p.a.IBL != null;
+        const blk = line || b.slot === 'TE' || lead ? rt(b.p.a.RBK) : 0.15;
         const stopper = on(target, 'run-stopper');
         const shed = rt(target.p.a.BSH) + (stopper ? 0.2 : 0);
         const grader = (line || b.slot === 'TE') && on(b, 'road-grader');
-        const hold = Math.max(0.25, (b.slot === 'TE' ? 1.15 + blk * 1.2 - shed * 0.65 : 0.9 + blk * 1.1 - shed * 0.8) * (line || b.slot === 'TE' ? 1 : 0.5) + p.rand() * 0.3 + (grader ? 0.25 : 0));
+        const hold = Math.max(0.25, (b.slot === 'TE' ? 1.15 + blk * 1.2 - shed * 0.65 : 0.9 + blk * 1.1 - shed * 0.8) * (line || b.slot === 'TE' ? 1 : lead ? 0.69 + rt(b.p.a.IBL) * 0.18 : 0.5) + p.rand() * 0.3 + (grader ? 0.25 : 0));
         if (stopper) used(p, target, 'run-stopper');
         if (grader) used(p, b, 'road-grader');
         target.heldUntil = t + hold;
@@ -1167,8 +1204,18 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
     // the last few yards of a pursuit: he finds a little more (by his pursuit), so a runner a step
     // faster than him is no longer gone for good (it was a pure race: a two-point edge in speed
     // turned every run into a touchdown or a stop); a clearly faster man still pulls away
-    const closingBurst = rel < 5 ? 1 + 0.04 + 0.04 * rt(b.p.a.PUR ?? b.p.a.TAK, 45, 99) : 1;
-    const intercept = pursuitTarget(b, carrier, v, sp * closingBurst);
+    const closingBurst = rel < 5 ? 1.03 + 0.046 * rt(b.p.a.PUR ?? b.p.a.TAK, 45, 99) : 1;
+    // A pursuer can see a running lane and a player's last stride. He cannot see
+    // the next input. A defender closing from outside keeps leverage over the edge.
+    const read = seen(carrier, b);
+    const angle = clamp(0.42 - 0.2 * rt(b.p.a.PRC) - 0.09 * p.defIQ, 0.11, 0.55);
+    const target = { x: lerp(carrier.x, read.x, angle), y: lerp(carrier.y, read.y, angle * 0.5) };
+    const intercept = pursuitTarget(b, target, v, sp * closingBurst);
+    if (rel > 3 && Math.abs(b.x - target.x) > 2.5 && b.y > target.y && (b.slot === 'FS' || b.slot === 'SS' || b.slot.startsWith('CB'))) {
+      const leverage = clamp((rel - 3) * 0.21, 0, 1);
+      intercept.x += Math.sign(b.x - target.x) * leverage * 0.46;
+      intercept.y += leverage * (0.55 + 0.31 * rt(b.p.a.PUR));
+    }
     const winding = b.windAt < Infinity;
     steerTo(b, intercept.x, intercept.y, sp * closingBurst * (winding ? 0.85 : 1), dt, 18);
     const closing = ((carrier.x - b.x) * (b.vx - carrier.vx) + (carrier.y - b.y) * (b.vy - carrier.vy)) / Math.max(0.3, rel);
@@ -1185,7 +1232,8 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
       // he dives at where the runner's going; fooled by a juke that's just begun, at where he was going
       b.windAt = Infinity;
       const m = p.move && p.move.kind === 'juke' && t - p.move.at < FAKE ? p.move : null;
-      const lead = m ? { x: m.x + m.vx * (t - m.at + 0.2), y: m.y + m.vy * (t - m.at + 0.2) } : { x: carrier.x + carrier.vx * 0.2, y: carrier.y + carrier.vy * 0.2 };
+      const lead = m ? { x: m.x + m.vx * (t - m.at + 0.2), y: m.y + m.vy * (t - m.at + 0.2) }
+        : { x: target.x + v.x * 0.18, y: target.y + v.y * 0.18 };
       const d = Math.max(0.3, dist(b, lead));
       const ds = lerp(7.5, 9.5, rt(b.p.a.SPD, 40, 99));
       b.dive = { vx: ((lead.x - b.x) / d) * ds, vy: ((lead.y - b.y) / d) * ds, until: t + Math.min(0.42, d / ds + 0.1) };
@@ -1195,7 +1243,9 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
     }
     move(b, dt);
     // run right into him: no dive needed
-    if (dist(b, carrier) < 0.8 && t > b.stunUntil) tackle(p, b, carrier);
+    // A trailing arm has less reach than a square wrap. Only test real contact.
+    const reach = closing < 0 ? 0.68 : 0.8;
+    if (dist(b, carrier) < reach && t > b.stunUntil) tackle(p, b, carrier);
     return;
   }
   if (p.phase === 'air' && p.ball && t >= b.breakAt) {

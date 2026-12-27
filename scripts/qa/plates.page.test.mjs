@@ -2,7 +2,7 @@
 // card-detail bar in a real Chromium, on a static page built from the real CSS (src/shell/plates.css,
 // the H1 rules of src/ut/nav.css and the sheet rules of src/styles.css). No app, no network: every
 // request is aborted. Runs once (the NBA pass of `npm test`) and only where Playwright resolves.
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { deltaE2000 } from './edge-lib.mjs';
@@ -63,7 +63,7 @@ const utScreen = (extra = '') => `<div class="screen ut"><div class="topbar ut-t
 describe.skipIf(!run)('status plate and header plates (real Chromium, static page)', () => {
   let browser, page, rmPage;
   beforeAll(async () => {
-    browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+    browser = await chromium.launch({ headless: true, args: ['--no-sandbox'], ...(existsSync('/usr/bin/chromium') ? { executablePath: '/usr/bin/chromium' } : {}) });
     const context = await browser.newContext({ viewport: { width: 393, height: 852 } });
     await context.route('**/*', (r) => r.abort());
     page = await context.newPage();
@@ -213,7 +213,7 @@ describe.skipIf(!run)('status plate and header plates (real Chromium, static pag
 describe.skipIf(!run)('H1: the card-detail bar in a bottom sheet (real Chromium, static page)', () => {
   let browser, page;
   beforeAll(async () => {
-    browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+    browser = await chromium.launch({ headless: true, args: ['--no-sandbox'], ...(existsSync('/usr/bin/chromium') ? { executablePath: '/usr/bin/chromium' } : {}) });
     const context = await browser.newContext({ viewport: { width: 393, height: 852 } });
     await context.route('**/*', (r) => r.abort());
     page = await context.newPage();

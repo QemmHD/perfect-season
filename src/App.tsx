@@ -21,7 +21,7 @@ import { clearSportParam, pick, pickFor, SPORT, SPORT_LABEL, type SportId, switc
 import { dailyNumber, easternDateKey, lineupKey, playSeason, type Season } from './engine/season';
 import { type Booster, type BotLevel, type Mode, type Player, type PlayoffTeam, type Slot, SLOTS } from './engine/types';
 import { addVs, freshProfile, type H2HStats, loadProfile, newId, type Profile, OTHER_SPORTS, readOtherLbs, resetOtherSport, type RunRecord, saveProfile, updateOtherLb } from './lib/profile';
-import { setFeedback, sfx, vibrate } from './lib/sound';
+import { setFeedback, sfx, vibrate, menuMusic } from './lib/sound';
 import { bankActivity, type PlayCtx, registerPlaytimeSink, usePlaytime } from './lib/playtime';
 import { applyUpdate, justUpdated, newerVersionLive, reloadForMissingFiles } from './lib/update';
 import { type BoardKind, boardTag, fetchBoard, prune, publishEntry, renamed, type Span, weekKey, withH2H, withRun } from './net/leaderboard';
@@ -187,6 +187,12 @@ export function App() {
   const [profile, setProfile] = useState<Profile>(() => loadProfile());
   const [tab, setTab] = useState<Tab>('home');
   const [screen, setScreen] = useState<Screen>('tab');
+  const [campFrom, setCampFrom] = useState<'home' | 'ut' | 'squad'>('home');
+  const openCamp = (from: 'home' | 'ut' | 'squad') => {
+    sfx.select();
+    setCampFrom(from);
+    setScreen('training');
+  };
   const [saved, setSaved] = useState(() => readCheckpoint<Run>());
   const [run, setRun] = useState<Run | null>(null);
   const [locker, setLocker] = useState(false);
@@ -247,6 +253,10 @@ export function App() {
     toastT.current = [window.setTimeout(() => setToast(null), 250)];
   }, [screen]);
   useEffect(() => setFeedback(profile.settings.sound, profile.settings.haptics), [profile.settings]);
+  useEffect(() => {
+    menuMusic(screen === 'tab' || screen === 'ut' || screen === 'draft', profile.settings.music !== false);
+  }, [screen, profile.settings.music]);
+  useEffect(() => () => menuMusic(false, false), []);
 
   const showToast = (text: string) => {
     toastT.current.forEach(clearTimeout);
@@ -914,7 +924,7 @@ export function App() {
       <HomePage
         checkpoint={saved ? { count: saved.run.draft ? Object.values(saved.run.draft.lineup).filter(Boolean).length : 0, mode: saved.run.mode, screen: saved.screen, wins: saved.run.season?.wins, at: saved.at } : null}
         onResume={() => { if (!saved) return; setRun(saved.run); runCounter.current = Math.max(runCounter.current,saved.run.id); setScreen(saved.screen); sfx.select(); }}
-        onTraining={() => { sfx.select(); setScreen('training'); }}
+        onTraining={() => openCamp('home')}
         gauntlet={{ best: gauntletBest, boss: ladder[ladder.length - 1].year + ' ' + ladder[ladder.length - 1].team }}
         profile={profile}
         dailyNo={dailyNo}
@@ -986,13 +996,14 @@ export function App() {
     );
   } else if (screen === 'training') {
     viewId = 'training'; enter = 'up';
-    body = <React.Suspense fallback={<ScreenLoading label="Opening Training Camp…" />}><Training profile={profile} autoplay={AUTOPLAY} onExit={() => goTab('home')} /></React.Suspense>;
+    body = <React.Suspense fallback={<ScreenLoading label="Opening Training Camp…" />}><Training profile={profile} autoplay={AUTOPLAY} fromClub={campFrom !== 'home'} useSquad={campFrom === 'squad'} onExit={() => campFrom === 'home' ? goTab('home') : setScreen('ut')} /></React.Suspense>;
   } else if (screen === 'ut') {
     viewId = 'ut';
     enter = 'up';
     body = (
       <React.Suspense fallback={<ScreenLoading label="Preparing your club…" />}>
         <UltimateTeam
+          onTraining={(ready) => openCamp(ready ? 'squad' : 'ut')}
           profile={profile}
           update={update}
           onExit={() => goTab('home')}
@@ -1009,7 +1020,7 @@ export function App() {
     enter = 'zoom';
     body = (
       <React.Suspense fallback={<ScreenLoading label="Preparing your match…" />}>
-        <UtMatch key={utReq.id} req={utReq} profile={profile} update={update} onToast={showToast} onExit={() => setScreen('ut')} onAgain={setUtReq} onPractice={() => setScreen('training')} autoplay={AUTOPLAY} />
+        <UtMatch key={utReq.id} req={utReq} profile={profile} update={update} onToast={showToast} onExit={() => setScreen('ut')} onAgain={setUtReq} onPractice={() => openCamp('squad')} autoplay={AUTOPLAY} />
       </React.Suspense>
     );
   } else if (screen === 'search') {

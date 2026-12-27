@@ -30,7 +30,22 @@ export function DrillMark({ drill }: { drill: Drill }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {drill === 'shoot' ? (
+      {drill === 'penalties' ? (
+        <>
+          <path d="M9 37V15h46v22M6 37h52M32 15v4m0 7v4M22 15v22m20-22v22M9 26h46" />
+          <circle cx="32" cy="47" r="6"/><circle cx="32" cy="47" r="1.8" fill="currentColor"/>
+        </>
+      ) : drill === 'delivery' ? (
+        <>
+          <path d="M12 51V10l17 6-17 6M6 51h51M23 51a11 11 0 0 0-11-11"/>
+          <path d="M21 42Q35 20 53 25l-7-7m7 7-8 5" strokeDasharray="4 3"/>
+        </>
+      ) : drill === 'break' ? (
+        <>
+          <circle cx="31" cy="41" r="5"/><circle cx="12" cy="49" r="4"/><circle cx="52" cy="49" r="4"/>
+          <path d="M31 32V10m-8 8 8-8 8 8M12 40l5-13m35 13-6-13"/>
+        </>
+      ) : drill === 'shoot' ? (
         <>
           <circle cx="32" cy="32" r="22" />
           <circle cx="32" cy="32" r="11" />

@@ -3,7 +3,9 @@
 // dunk style, the rim hang and the dribble arm. Render only: it reads the engine's bodies and never
 // writes them. The renderer keeps the camera, the sprite cache and the drawing; the select-golden test
 // proves every choice here is the one the renderer made before the move.
-import { DEFAULT_HAIR, DEFAULT_SKIN, beardFor, hairFor, type Look } from './body';
+import type { Look } from './body';
+import { refOf } from './appearance';
+import { matchLook } from './looks';
 import { clipMeta, getClip, type Ground, legScale, warp } from './mocap';
 import * as P from './poses';
 import { preloadPixels } from './ready';
@@ -36,21 +38,8 @@ export function dunkStyle(b: Body): P.DunkStyle {
 export const spins360 = (b: Body) => b.act === 'dunk' && dunkStyle(b) === 'windmill' && b.p.id.charCodeAt(0) % 2 === 1;
 
 export function lookFor(b: Body, kit: Kit): Look {
-  return {
-    sport: 'nba',
-    ht: b.p.ht,
-    wt: b.p.wt,
-    num: b.p.num,
-    hair: hairFor(b.p.id),
-    beard: beardFor(b.p.id),
-    skin: DEFAULT_SKIN,
-    hairColor: DEFAULT_HAIR,
-    jersey: kit.jersey,
-    trim: kit.trim,
-    shorts: kit.shorts,
-    socks: kit.socks,
-    shoes: kit.shoes,
-  };
+  const { id, pos, ht, num } = b.p;
+  return matchLook('nba', refOf('nba', id, b.p), kit, { id, pos, ht, wt: b.p.wt, num });
 }
 
 /** The motion-capture clips the court uses (mocap.ts). They arrive in the NBA bundle before the first frame
@@ -153,6 +142,7 @@ function animKnown(b: Body, t: number, carrying: boolean, look: Look, m: Memo, s
   else if (b.act === 'fall') m.last = { act: 'fall', at: b.actAt, kind: b.fallKind };
   else if (shotAt !== null && !(m.last?.act === 'shoot' && m.last.at > shotAt - 1.5)) m.last = { act: 'shoot', at: shotAt - JUMPER_TOP };
   const since = t - b.actAt;
+  const load = b.loadTime ?? 0;
   if (b.contactAt !== undefined && t >= b.contactAt && t - b.contactAt < 0.18 && !air && !AT_RIM.includes(b.act)) {
     const bump = Math.sin((t - b.contactAt) / 0.18 * Math.PI);
     return { key: 'body-up:' + Math.round(bump * 5) + ':' + pose.key, pose: { ...pose.pose, lean: pose.pose.lean - 0.18 * bump, crouch: pose.pose.crouch + 0.035 * bump } };
@@ -161,7 +151,7 @@ function animKnown(b: Body, t: number, carrying: boolean, look: Look, m: Memo, s
   const tail = m.last && b.act !== m.last.act && (b.act === 'idle' || b.act === 'run' || b.act === 'defend') ? m.last : null;
   if (tail) {
     const ts = t - tail.at;
-    if (tail.act === 'shoot' && ts < 1.0 && (ts < 0.8 || speed < 6)) return clip('jumpshot', JUMPER(ts*(b.shotTempo??1)), { step: 1, ground: 'clip' });
+    if (tail.act === 'shoot' && ts < 1.0 && (ts < 0.8 || speed < 6)) return clip('jumpshot', JUMPER((ts + load) * (b.shotTempo ?? 1)), { step: 1, ground: 'clip' });
     // a dunker hangs on in his dunk until he's down
     if ((tail.act === 'dunk' || tail.act === 'contact' || tail.act === 'standdunk') && (air || ts < 0.75)) return poseOf({ ...b, act: tail.act, actAt: tail.at }, t, false);
     if (tail.act === 'layup' && ts < 0.95) return clip('layup', LAYUP(ts), { ground: 'pin' });
@@ -173,7 +163,7 @@ function animKnown(b: Body, t: number, carrying: boolean, look: Look, m: Memo, s
   }
   switch (b.act) {
     case 'shoot':
-      return clip('jumpshot', JUMPER(since*(b.shotTempo??1)), { step: 1, ground: 'clip' });
+      return clip('jumpshot', JUMPER((since + load) * (b.shotTempo ?? 1)), { step: 1, ground: 'clip' });
     case 'layup':
       return clip('layup', LAYUP(since), { ground: 'pin' });
     case 'fall': {
@@ -196,7 +186,7 @@ function animKnown(b: Body, t: number, carrying: boolean, look: Look, m: Memo, s
       if (speed <= 1.8) return pose;
       const g = gait(b, t, look, m, speed);
       if (!g) return pose;
-      const up = P.dribbleBall((t * (1.5 + speed / 18)) % 1, 1);
+      const up = P.bounceHeight(b.bounce ?? 0);
       return clip(g.clip, g.ct, { dribble: Math.round(up * 4) / 4 });
     }
     case 'defend': {
@@ -262,7 +252,8 @@ export function poseOf(b: Body, t: number, carrying: boolean): { key: string; po
     case 'dribble': {
       const sp = Math.min(1, speed / 18);
       const ph = cycle(sp > 0.1 ? 1.5 + sp : 1.6, 8);
-      return { key: 'dr' + ph + (sp > 0.1 ? 'm' + Math.round(sp * 3) : 's'), pose: P.dribble(ph, sp > 0.1 ? sp : 0) };
+      const beat = Math.round((b.bounce ?? 0) * 8) / 8;
+      return { key: 'dr' + ph + ':' + beat + (sp > 0.1 ? 'm' + Math.round(sp * 3) : 's'), pose: P.dribble(ph, sp > 0.1 ? sp : 0, beat) };
     }
     case 'run': {
       const sp = Math.min(1, speed / 18);
@@ -270,7 +261,7 @@ export function poseOf(b: Body, t: number, carrying: boolean): { key: string; po
       return { key: 'rn' + ph + Math.round(sp * 3), pose: P.run(ph, 0.4 + sp * 0.6) };
     }
     case 'shoot': {
-      const ph = timed(0.62/(b.shotTempo??1), 12);
+      const ph = Math.min(12, Math.round((since + (b.loadTime ?? 0)) / 0.62 * (b.shotTempo ?? 1) * 12)) / 12;
       return { key: 'js' + ph, pose: P.jumpShot(ph) };
     }
     case 'layup': {
@@ -304,15 +295,14 @@ export function poseOf(b: Body, t: number, carrying: boolean): { key: string; po
       const ph = timed(0.45, 6);
       return { key: 'sn' + ph, pose: P.spin(ph) };
     }
-    // nba-2 fallbacks until players' own poses land (plan §4.6): the pump fake is the start of the
-    // jump shot and back down; the euro-step rides the crossover's weight shift
+    // Astra: two distinct planted gathers, plus a separate pull-down for boards.
     case 'pump': {
-      const ph = timed(0.34, 6);
-      return { key: 'pf' + ph, pose: P.jumpShot(0.3 * (ph < 0.5 ? ph * 2 : (1 - ph) * 2)) };
+      const ph = timed(0.34, 10);
+      return { key: 'pf' + ph, pose: P.pumpFake(ph) };
     }
     case 'euro': {
-      const ph = timed(0.34, 6);
-      return { key: 'eu' + ph, pose: P.crossover(ph) };
+      const ph = timed(0.34, 10);
+      return { key: 'eu' + ph, pose: P.euroGather(ph) };
     }
     case 'fall': {
       // ankles broken: he stumbles, then he's down, then he scrambles up
@@ -322,9 +312,21 @@ export function poseOf(b: Body, t: number, carrying: boolean): { key: string; po
       }
       return since < 1.2 ? { key: 'fd', pose: P.grounded() } : { key: 'fu', pose: P.stumble(0.4) };
     }
-    case 'contest':
-    case 'block':
     case 'rebound': {
+      // Reach through the flight. The pull-down only starts on a secured catch.
+      if (!carrying) {
+        const ph = timed(0.23, 5);
+        return { key: 'reach' + ph, pose: P.contest(0.4 + ph * 0.52) };
+      }
+      const ph = Math.round(Math.min(1, Math.max(0, t - (b.lastCatchAt ?? b.actAt)) / 0.32) * 10) / 10;
+      return { key: 'rebound' + ph, pose: P.secureBoard(ph) };
+    }
+    case 'land': {
+      const ph = timed(0.22, 7);
+      return { key: 'land' + ph, pose: P.land(0.5 + ph * 0.5, P.jumpShot(1)) };
+    }
+    case 'contest':
+    case 'block': {
       const ph = timed(0.7);
       return { key: 'co' + ph, pose: P.contest(ph) };
     }
@@ -334,7 +336,7 @@ export function poseOf(b: Body, t: number, carrying: boolean): { key: string; po
     }
     case 'defend': {
       const active = speed > 3 ? 1 : 0;
-      const ph = active ? cycle(2.2, 6) : 0;
+      const ph = active ? cycle(2.2, 6) : cycle(0.85 + (b.idx % 4) * 0.12, 8);
       return { key: 'df' + ph + active, pose: P.defend(ph, active) };
     }
     case 'celebrate': {

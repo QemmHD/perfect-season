@@ -124,10 +124,26 @@ export function laneShown(p: Play): boolean {
   return (p.phase === 'drop' || p.phase === 'run') && mesh && p.rb.y < p.los + 0.5 && p.t < 1.6;
 }
 
+/**
+ * A carrier with vision can read the danger at the line sooner. Use only visible
+ * feet and engagement at the called gap, never future movement or random rolls.
+ */
+export function gapRead(p: Play): 'unread' | 'clear' | 'closing' {
+  if (p.call !== 'run' || p.phase === 'pre' || !laneShown(p)) return 'unread';
+  const vision = Math.min(1, Math.max(0, ((p.rb.p.a.BCV ?? p.rb.p.a.AWR ?? 60) - 45) / 54));
+  if (p.t < 0.64 - 0.4 * vision) return 'unread';
+  const reach = 1.45 + 1.6 * vision;
+  const danger = p.bodies.some(b => b.side === 'D' && b.heldUntil <= p.t && b.stunUntil <= p.t
+    && b.y > p.rb.y && Math.hypot(b.x - p.hole, b.y - p.los - 0.7) < reach);
+  return danger ? 'closing' : 'clear';
+}
+
 /** The faint lane arrow on the turf (V2 §B.2.4 "runs need tails": the crease you're blocked for). */
 export function laneArrow(ctx: CanvasRenderingContext2D, L: Lens, p: Play, alpha = 1) {
   if (!laneShown(p)) return;
   const pts = lanePath(p);
+  const read = gapRead(p);
+  const ink = read === 'clear' ? '79,227,193' : read === 'closing' ? '255,128,76' : '242,247,250';
   // fade out as the back reaches the line
   const fade = p.phase === 'pre' ? 1 : Math.max(0, Math.min(1, (p.los + 0.5 - p.rb.y) / 3));
   const scr = pts.map((q) => L.at(q.x, q.y));
@@ -139,8 +155,8 @@ export function laneArrow(ctx: CanvasRenderingContext2D, L: Lens, p: Play, alpha
   ctx.lineCap = 'round';
   // a soft wide band, then a brighter core
   for (const [color, width] of [
-    ['rgba(242,247,250,0.16)', w],
-    ['rgba(242,247,250,0.38)', Math.max(2, w * 0.28)]
+    ['rgba(' + ink + ',0.16)', w],
+    ['rgba(' + ink + (read === 'unread' ? ',0.38)' : ',0.78)'), Math.max(2, w * 0.28)]
   ] as const) {
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
@@ -153,7 +169,7 @@ export function laneArrow(ctx: CanvasRenderingContext2D, L: Lens, p: Play, alpha
   const e = scr[scr.length - 1];
   const ang = Math.atan2(e.y - a.y, e.x - a.x);
   const hl = Math.max(9, Math.min(30, e.s * 1.1));
-  ctx.fillStyle = 'rgba(242,247,250,0.5)';
+  ctx.fillStyle = 'rgba(' + ink + ',0.82)';
   ctx.beginPath();
   ctx.moveTo(e.x + Math.cos(ang) * hl * 0.7, e.y + Math.sin(ang) * hl * 0.7);
   ctx.lineTo(e.x + Math.cos(ang + 2.4) * hl * 0.6, e.y + Math.sin(ang + 2.4) * hl * 0.6);

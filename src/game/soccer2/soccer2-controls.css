@@ -722,3 +722,12 @@
     transform: none;
   }
 }
+
+/* Codex (OpenAI) · Astra. Match controls use the actual phone inset as in football.
+   Counting the shell's decorative blurred edge a second time put the scoreboard
+   over the crossbar during penalties. The camera measures this same inset. */
+.arcade-full.sc2 { --sat:var(--ps-inset-top, env(safe-area-inset-top, 0px)); }
+/* Keep daylight between the crossbar and the scoreboard, even at the spot. */
+.arcade-full.sc2:not(.land) .sc2-bug { height:34px; }
+.arcade-full.sc2:not(.land) .sc2-bug-side b { font-size:20px; }
+.arcade-full.sc2:not(.land) .sc2-bug-mid b { font-size:14px; }

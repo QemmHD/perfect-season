@@ -5,7 +5,7 @@ import { cupStatus } from './cup';
 // leads to the one place that thing lives (Play, Challenges, Club, Store). Card materials and the
 // Archivo / teal / gold look are Codex's clubhouse; nothing here changes state except CLAIM ALL.
 import React from 'react';
-import { UtCard, GoatCrown } from './CardArt';
+import { portraitUrl, UtCard, GoatCrown } from './CardArt';
 import { byValue } from './pool';
 import { type Lineup, type SquadRating, slotsFor } from './squad';
 import type { UtState } from './state';
@@ -22,24 +22,12 @@ import { NEW_ERA_COINS, newEraReady } from './new-era';
 import { SeasonBanner } from './SeasonBanner';
 import { continueRun, MODE_NAME, playStatus } from './play-status';
 import {
-  IconBattles,
   IconChart,
-  IconDraft,
   IconGift,
-  IconLeague,
-  IconPlay,
-  IconRoute,
 } from './icons';
 import { previewId } from './preview-pack';
 import { SectionHead, stagger } from './ui';
 export { PackArt } from './PackArt';
-
-const CONTINUE_ICON: Partial<Record<UtView, React.ReactNode>> = {
-  league: <IconLeague size={30} />,
-  cup: <IconRoute size={30} />,
-  circuit: <IconRoute size={30} />,
-  draft: <IconDraft size={30} />,
-};
 
 export function Hub(props: {
   sport: UtSport;
@@ -56,6 +44,7 @@ export function Hub(props: {
   inboxReady: number;
   onClaimAll: () => void;
   calendarReady: boolean;
+  paid: boolean;
 }) {
   const { ut, rating, lineup, pool } = props;
   const h = hqOf(ut);
@@ -82,6 +71,11 @@ export function Hub(props: {
       : priorRun;
   const lw = lightningWindow(Date.now());
   const form = h.history.slice(-5);
+  const banner = starters[0] ?? props.club[0]?.rc;
+  const star = banner && portraitUrl(banner.line);
+  const squadSummary = rating.complete
+    ? rating.ovr + ' OVR · ' + rating.chem + ' CHEM'
+    : rating.filled + ' / ' + size + ' SQUAD SPOTS';
   let i = 0;
   return (
     <div className="page ut-hub uh">
@@ -100,68 +94,36 @@ export function Hub(props: {
           <HQArrow />
         </button>
       )}
-      {newEraReady(ut) && (
-        <div className="ut-new-era rise-in" style={stagger(i++)}>
-          <GoatCrown className="ut-new-era-crown" />
-          <span className="eyebrow">THANK YOU FOR PLAYING</span>
-          <b className="disp">The New Era is here.</b>
-          <p>
-            Ratings are rebuilt and everything you own stays yours. As a
-            thank-you: an Icon pick (1 of 3 Legends) and{' '}
-            {NEW_ERA_COINS.toLocaleString('en-US')} coins.
-          </p>
-          <button className="btn gold" onClick={props.onNewEra}>
-            CLAIM YOUR NEW ERA BUNDLE
-          </button>
-          <small>
-            One per player. The coins are paid once across both sports.
-          </small>
-        </div>
-      )}
-      {run ? (
+      {(run || ut.starterClaimed) && (
         <button
-          className="uh-continue rise-in"
+          className={'uh-continue astra-club rise-in' + (run ? ' active-run' : ' idle')}
           style={stagger(i++)}
-          onClick={() => props.onGo(run.view)}
-          aria-label={'Continue ' + MODE_NAME[run.view] + ': ' + run.line}
+          onClick={() => props.onGo(run?.view ?? 'play')}
+          aria-label={run ? 'Continue ' + MODE_NAME[run.view] + ', ' + run.line : 'Play: choose a mode'}
         >
-          <span className="uh-continue-icon" aria-hidden="true">
-            {CONTINUE_ICON[run.view]}
+          {star && <img className="club-star" src={star} alt="" draggable="false" />}
+          <span className="club-status">{squadSummary}</span>
+          <b className="disp">{run ? MODE_NAME[run.view] : 'MATCHDAY'}</b>
+          <small>{run ? run.line : props.sport === 'soccer'
+            ? 'Squad Battles, Circuit and Rivals'
+            : 'Club Season, Battles and Rivals'}</small>
+          <span className="club-cta">
+            {run ? 'CONTINUE' : 'PLAY'} <i aria-hidden="true">›</i>
           </span>
-          <span className="uh-continue-txt">
-            <i className="eyebrow">CONTINUE</i>
-            <b className="disp">{MODE_NAME[run.view]}</b>
-            <small>{run.line}</small>
-          </span>
-          <span className="uh-continue-go" aria-hidden="true">
-            <IconPlay size={20} />
-          </span>
+          {banner && <span className="club-player"><b className="num">{banner.ovr}</b> {banner.line.name}</span>}
         </button>
-      ) : (
-        ut.starterClaimed && (
-          <button
-            className="uh-continue idle rise-in"
-            style={stagger(i++)}
-            onClick={() => props.onGo('play')}
-            aria-label="Play: choose a mode"
-          >
-            <span className="uh-continue-icon" aria-hidden="true">
-              <IconBattles size={30} />
-            </span>
-            <span className="uh-continue-txt">
-              <i className="eyebrow">READY WHEN YOU ARE</i>
-              <b className="disp">Play</b>
-              <small>
-                {props.sport === 'soccer'
-                  ? 'Squad Battles, Champions Circuit, Rivals and more'
-                  : 'Club Season, Squad Battles, Rivals and more'}
-              </small>
-            </span>
-            <span className="uh-continue-go" aria-hidden="true">
-              <IconPlay size={20} />
-            </span>
+      )}
+      {newEraReady(ut) && (
+        <div className="ut-new-era club-gift rise-in" style={stagger(i++)}>
+          <GoatCrown className="ut-new-era-crown" />
+          <span>
+            <b className="disp">Icon pick{!props.paid && ' + ' + NEW_ERA_COINS.toLocaleString('en-US') + ' coins'}</b>
+            <small>Choose 1 of 3 Legends{props.paid ? ' · Coins claimed' : ' · Coins paid once'}</small>
+          </span>
+          <button className="btn gold" onClick={props.onNewEra} aria-label="CLAIM YOUR NEW ERA BUNDLE">
+            CLAIM
           </button>
-        )
+        </div>
       )}
       <div
         className={'uh-inbox rise-in' + (props.inboxReady ? ' ready' : '')}

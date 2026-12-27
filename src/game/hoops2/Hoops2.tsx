@@ -43,16 +43,16 @@ import { WaitLine } from '../Wait';
 import { autoplay, decide, pilot } from './autopilot';
 import { aimPass, callPlay, cancelGather, cancelShoot, crossover, driving, euroStep, jumpRebound, pass, pressShoot, releaseShoot, RIM, RIM_H, spin, step, stepback } from './engine';
 import { afterPossession, CLUTCH, half, type HoopsGame, type Mark, newHoopsGame, POSSESSIONS, practiceStart, startPossession } from './game';
-import { hooper, lineOf, SPOTS } from './ratings';
+import { draftedHooper, SPOTS } from './ratings';
 import { type Fx, HoopsRenderer, type Kit } from './render';
 import type { Body, Hooper, Possession, Pt, Scheme, ShotKind } from './types';
 import './coach-controls.css';
 import { useInputInterrupt } from '../useInputInterrupt';
 import { artScale } from '../pixel/art-scale';
+import { touchTime, type StepClock } from '../touch-clock';
 
 const DT = 1 / 60;
-/** what a phone's screen and touch add between what you saw and the release it hears (seconds) */
-const RELEASE_LAG = 0.03;
+
 
 /** What the dev server lets the QA probes read (window.__hg2): never part of a build. */
 interface QaProbe {
@@ -142,7 +142,7 @@ export function fiveOf(lineup: Lineup, attrs: (p: Player) => Attrs | null): Hoop
   return SPOTS.map((s) => {
     const p = lineup[s] as Player;
     const a = attrs(p);
-    return hooper(lineOf(p, a), s, (a as { num?: number | null } | null)?.num ?? null);
+    return draftedHooper(p,a,s);
   });
 }
 
@@ -219,8 +219,10 @@ export function Hoops2({
   const [lastReadout,setLastReadout] = useState<PlayFeedback|null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [attrs, setAttrs] = useState<((p: Player) => Attrs | null) | null>(null);
+  // A complete club matchup already carries match skills for both sides.
+  const [attrs, setAttrs] = useState<((p: Player) => Attrs | null) | null>(() => five && rivalFive ? () => null : null);
   useEffect(() => {
+    if (attrs) return;
     let live = true;
     loadAttrs().then((f) => live && setAttrs(() => f));
     return () => {
@@ -243,6 +245,7 @@ export function Hoops2({
   // canvas against the page's cap until it's collected, which can be a while)
   useEffect(() => {
     const canvas = canvasRef.current;
+    renderer.startFloor();
     return () => {
       renderer.dispose();
       freeCanvas(canvas);
@@ -284,7 +287,7 @@ export function Hoops2({
       whistleAt: () => whistleAt.current,
       tipAt: () => tipAt.current,
       renderer: () => renderer,
-      floor: () => ({ ...renderer.floorStats }),
+      floor: () => ({ ...renderer.floorStats, path: renderer.floorPath }),
       geometry: () => geoRef.current?.box ?? null,
       skipTo: (n) => {
         if (!game) return;
@@ -326,6 +329,7 @@ export function Hoops2({
   const replayRef = useRef<Replay<Snap> | null>(null);
   /** where the dribble was in its beat last frame (the bounce sounds as it hits the floor) */
   const lastBeat = useRef(1);
+  const releaseClock = useRef<StepClock | null>(null);
   const [replaying, setReplaying] = useState(false);
 
   /** Everything the game says goes in the toast line: hints 0, calls and banners 1, results 2. */
@@ -496,8 +500,8 @@ export function Hoops2({
       else if (e === 'release-green') {
         sfx.coin();
         vibrate(15);
-        const contested = p.lastShot?.contest === 'heavy' || p.lastShot?.contest === 'smothered';
-        say(contested ? 'PERFECT TIMING · CONTESTED' : 'PERFECT!', 'green', 800);
+        const grade = p.lastShot?.contest;
+        say(grade && grade !== 'open' ? 'PERFECT TIMING · ' + grade.toUpperCase() : 'PERFECT TIMING', 'green', 800);
       } else if (e === 'release') {
         const ls = p.lastShot;
         if (ls) {
@@ -749,6 +753,7 @@ export function Hoops2({
       // paused: the game is frozen (no steps, no juice, the clock held); only a turned phone redraws
       if (pausedRef.current) {
         last = now;
+        releaseClock.current = null;
         const c = resized && p ? canvas.getContext('2d') : null;
         if (c && p) renderer.draw(c, p, now / 1000, fxRef.current);
         return;
@@ -761,7 +766,8 @@ export function Hoops2({
       // still run with the same inputs, just a beat later)
       const J = fx.juice!;
       J.update(elapsed);
-      acc += J.gameTime(now, now < slowUntil.current ? elapsed * 0.35 : elapsed);
+      const tick = J.gameTime(now, now < slowUntil.current ? elapsed * 0.35 : elapsed);
+      acc += tick;
       // a play can end between the steps too: a crossover, a spin or a step-back stripped as you
       // swipe it ends the possession in the swipe itself, and unbooked the game would wait on it
       // forever (the court still drawn, the clock stopped)
@@ -821,12 +827,13 @@ export function Hoops2({
         }
       } else acc = 0;
       if (p && !replayRef.current) {
+        releaseClock.current = { p, at: now, remainder: acc, speed: elapsed > 0 ? tick * timeScale / elapsed : timeScale };
         rec.current.push(p.t, snapOf(p));
         // the dribble on the floor: on the same beat the drawing bounces the ball
         const h = p.handler !== null ? p.bodies[p.handler] : null;
         if (h && h.act === 'dribble' && !p.ball && !p.meter && !p.finish && !p.end) {
           const sp = Math.hypot(h.vx, h.vz);
-          const beat = (((((p.t * (sp > 1.8 ? 1.5 + sp / 18 : 1.6)) % 1) * (sp > 1.8 ? 2 : 1.6)) % 1) + 1) % 1;
+          const beat = h.bounce ?? 0;
           if (lastBeat.current < 0.45 && beat >= 0.45) sfx.dribble(sp > 12);
           lastBeat.current = beat;
         } else lastBeat.current = 1;
@@ -880,13 +887,12 @@ export function Hoops2({
   const gameAt = (ts: number) => {
     const p = possRef.current;
     if (!p) return 0;
-    const ago = performance.now() - ts;
-    return ago >= 0 && ago < 1000 ? p.t - (ago / 1000) * timeScale : p.t;
+    return touchTime(p, releaseClock.current, ts, performance.now());
   };
   /** SHOOT let go: the release, timed from the lift's own timestamp */
   const release = (p: Possession, ts: number) => {
-    const ago = Math.min(0.1, Math.max(0, (performance.now() - ts) / 1000)) * timeScale;
-    releaseShoot(p, RELEASE_LAG + ago);
+    const judged = touchTime(p, releaseClock.current, ts, performance.now(), true);
+    releaseShoot(p, p.t - judged);
     // the haptic inside the touch itself (iOS plays it only there): a firmer tick for a green
     tapHaptic(p.meter?.greened || p.lastShot?.greened ? 18 : 8);
   };
@@ -1085,11 +1091,11 @@ export function Hoops2({
                 the bug with Leave and Restart buttons the opened card would cover, and they report each
                 attempt themselves */}
             <ScoreBug
-              you={g.score}
-              rival={rival?.score ?? 0}
+              you={practice?.good ?? g.score}
+              rival={practice?.target ?? rival?.score ?? 0}
               youName="YOU"
-              rivalName={(rival?.name ?? rivalName).slice(0, 10)}
-              period={g.over ? 'FINAL' : half(g) === 1 ? '1ST' : '2ND'}
+              rivalName={practice?.target ? 'GOAL' : (rival?.name ?? rivalName).slice(0, 10)}
+              period={g.over ? 'FINAL' : practice?.target ? 'REP' : half(g) === 1 ? '1ST' : '2ND'}
               sub={g.over ? undefined : Math.min(g.done + 1, g.total) + '/' + g.total}
               clockRef={clockRef}
               progress={g.done / g.total}

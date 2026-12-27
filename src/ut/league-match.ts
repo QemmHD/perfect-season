@@ -2,6 +2,7 @@
 import type { Teams } from './teams';
 import type { Pool } from './pool';
 import { rateCard, toHooper } from './rate';
+import { matchGrade } from './scouting';
 import { withLeagueForm } from './league-form';
 import type { FbPlayer } from '../game/football2/types';
 export function applyLeagueTeams(
@@ -13,7 +14,7 @@ export function applyLeagueTeams(
     const line = pool.byId.get(p.id);
     if (!line) return p;
     const rc = withLeagueForm(rateCard(line, 1, p.pos), form[p.id] ?? 0);
-    return { ...p, ovr: rc.ovr, a: { ...rc.attrs } };
+    return { ...p, ovr: matchGrade(rc), a: { ...rc.attrs } };
   };
   if (pool.sport === 'nba')
     return {

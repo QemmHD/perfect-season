@@ -383,7 +383,8 @@ export class SoccerRenderer {
       }
       this.budget--;
       const view = { facing: (fb / dirs) * Math.PI * 2, pitch };
-      const make = () => (an.clip ? drawBody(look!, mocapJoints(an.clip, frame, look!, { ground: 'clip' }), view, px) : drawBody(look!, { ...an.pose, lift: 0 }, view, px));
+      const mirror = look.app?.foot === 'L' && (an.clip === 'kick' || (!an.clip && b.act === 'kick'));
+      const make = () => (an.clip ? drawBody(look!, mocapJoints(an.clip, frame, look!, { ground: 'clip' }), view, px, mirror) : drawBody(look!, { ...an.pose, lift: 0 }, view, px, mirror));
       try {
         spr = toView(make(), this.art);
       } catch (e) {

@@ -4,10 +4,13 @@
 // (`cellId:pid`), and loaded only when a game starts. Anything a source doesn't say is missing,
 // and the games fall back to the player's main stats.
 /// <reference types="vite/client" />
-import { pick } from '../engine/sport';
+import { pick, SPORT } from '../engine/sport';
+import { readForm, type DraftForm, type FormFile } from './draft-form';
 import type { Player } from '../engine/types';
 
 export interface Attrs {
+  /** Same-player, same-team, same-decade match skills. Never a promo. */
+  form?: DraftForm;
   /** inches, pounds */
   ht?: number | null;
   wt?: number | null;
@@ -61,6 +64,8 @@ interface AttrsFile {
 // the files may not exist (an older build): a glob finds whatever is there
 const FILES = import.meta.glob<{ default: AttrsFile }>('../data/*-attrs.json');
 
+const FORMS=import.meta.glob<string>('../data/astra/draft-{nba,nfl}.json', {query:'?raw', import:'default'});
+
 let cache: Promise<(p: Player) => Attrs | null> | null = null;
 
 /**
@@ -74,17 +79,32 @@ export function loadAttrs(strict = false): Promise<(p: Player) => Attrs | null> 
   const load = (cache ??= (async () => {
     const key = Object.keys(FILES).find((k) => k.endsWith(pick({ nba: 'nba', nfl: 'nfl', soccer: 'soccer' }) + '-attrs.json'));
     if (!key) return () => null;
-    const file = (await FILES[key]()).default;
+    const [{ default:file }, source] = await Promise.all([
+      FILES[key](), FORMS['../data/astra/draft-' + SPORT + '.json'](),
+    ]);
+    const forms:FormFile=JSON.parse(source);
     const memo = new Map<string, Attrs | null>();
     return (p: Player) => {
-      if (memo.has(p.id)) return memo.get(p.id)!;
-      const row = file.lines[p.id];
+      const prime = p.primedFrom ? p.primedFrom.cellId + ':' + p.pid : undefined;
+      const k = prime ? p.id + '|' + prime : p.id;
+      if (memo.has(k)) return memo.get(k)!;
+      const row = (prime && file.lines[prime]) || file.lines[p.id];
       let a: Attrs | null = null;
       if (row) {
         a = {};
         file.fields.forEach((f: string, i: number) => ((a as Record<string, number | null>)[f] = row[i] ?? null));
       }
-      memo.set(p.id, a);
+      const form = (prime && readForm(forms,prime)) || readForm(forms,p.id);
+      if (form) {
+        a ??= {};
+        a.form=form;
+        a.ht ??= form.ht;
+        a.wt ??= form.wt;
+        // The Prime booster changes performance. The jersey belongs to the team on the card.
+        const number=prime ? file.lines[p.id]?.[file.fields.indexOf('num')] ?? readForm(forms,p.id)?.num : a.num ?? form.num;
+        a.num=number ?? null;
+      }
+      memo.set(k, a);
       return a;
     };
   })());

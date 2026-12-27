@@ -3,6 +3,7 @@
 // The same runner hashes the selection code as it was inside the three render.ts files (base commit
 // 79682ba) and as it is in select-{nba,nfl,soccer}.ts, so "moved verbatim" is a checked fact. Test
 // code only: nothing in the app imports this file.
+import { loadAppearance } from './appearance';
 import { aiOpponent } from '../../ut/battles';
 import { getPool } from '../../ut/pool';
 import { fiveOfSquad, squadFromWire } from '../../ut/teams';
@@ -61,7 +62,7 @@ export async function goldenNba(sel: NbaSel, games = 3): Promise<{ digest: strin
   const { decide, pilot } = await import('../hoops2/autopilot');
   const { afterPossession, newHoopsGame, startPossession } = await import('../hoops2/game');
   const { step } = await import('../hoops2/engine');
-  await loadClips(sel.CLIPS);
+  await Promise.all([loadAppearance('nba'), loadClips(sel.CLIPS)]);
   const pool = await getPool();
   const kit = { jersey: '#1d428a', trim: '#ffc72c', shorts: '#1d428a', socks: '#f2f2f2', shoes: '#1b1b1f' };
   const AT_RIM = ['layup', 'dunk', 'contact', 'standdunk', 'oop'];
@@ -117,7 +118,7 @@ export async function goldenNfl(sel: NflSel, games = 2): Promise<{ digest: strin
   const { rateCard } = await import('../../ut/rate');
   const { NFL_SLOTS } = await import('../../ut/squad');
   const { offenseOfSquad, defenseOfSquad } = await import('../../ut/teams');
-  await loadClips(sel.CLIPS);
+  await Promise.all([loadAppearance('nfl'), loadClips(sel.CLIPS)]);
   const cards = (await loadCards('nfl')).lines.map((c) => rateCard(c));
   const squad = (pct: number) => {
     const sq: Record<string, { line: (typeof cards)[number]['line']; level: number }> = {};
@@ -192,7 +193,7 @@ export async function goldenSoccer(sel: SoccerSel, attacks = 16): Promise<{ dige
   const { dealOf, ATTACKS } = await import('../soccer2/match');
   const { clubSquad, soccerLines } = await import('../soccer2/ratings');
   const { rng, hashString } = await import('../../engine/rng');
-  await loadClips(sel.CLIPS);
+  await Promise.all([loadAppearance('soccer'), loadClips(sel.CLIPS)]);
   const { seasons } = soccerLines(cardsRaw as never);
   const counts = new Map<string, number>();
   for (const l of seasons) counts.set(l.fr + '|' + l.season, (counts.get(l.fr + '|' + l.season) ?? 0) + 1);

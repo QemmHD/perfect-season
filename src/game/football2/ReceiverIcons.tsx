@@ -46,7 +46,7 @@ export interface IconPlace {
 export interface IconsHandle {
   place(at: IconPlace): void;
   /** the receivers a touch at a screen point is for: one, none, or several where cores overlap (fan out) */
-  hits(x: number, y: number): number[];
+  hits(x: number, y: number, touchAt?: number): number[];
   /** spread the chips apart for a moment (a touch landed where two overlap) */
   fan(now: number): void;
 }
@@ -85,6 +85,9 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
   const widths = useRef(new Map<number, number>());
   /** each placed chip's half touch width: a long surname is wider than 44 px and all of it throws */
   const halves = useRef(new Map<number, number>());
+  // Only a tap that missed the current hit areas can use a just-painted
+  // receiver. This covers event-queue delay and fast cuts under a moving camera.
+  const painted = useRef<{ at: number; centres: Map<number, Pt> }[]>([]);
   const fanUntil = useRef(0);
   useImperativeHandle(ref, () => ({
     place({ heads, pick, reticle: rt, now, bounds }) {
@@ -120,6 +123,12 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
         centres.current.set(b.id, { x: fx[i], y: ys[i] - ICON_HIT / 2 });
         halves.current.set(b.id, half[i] - 4);
       }
+      const at = performance.now();
+      if (!ids.length || fanned) painted.current.length = 0;
+      else {
+        painted.current.push({ at, centres: new Map(centres.current) });
+        while (painted.current.length > 12 || at - painted.current[0].at > 155) painted.current.shift();
+      }
       const r = reticle.current;
       if (r) {
         r.style.visibility = rt ? '' : 'hidden';
@@ -132,7 +141,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
         }
       }
     },
-    hits(x, y) {
+    hits(x, y, touchAt) {
       // the 44×44 cores first: two of them under the touch is a real overlap (fan out); a long
       // surname's wider label only counts where no core does, and then the nearest chip takes it
       // (labels alone never fan: fanning spaces the cores, so it couldn't separate them)
@@ -148,7 +157,24 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
           wideD = dx;
         }
       }
-      return core.length ? core : wide !== null ? [wide] : [];
+      if (core.length || wide !== null) return core.length ? core : [wide!];
+      if (touchAt === undefined) return [];
+      const now = performance.now();
+      // No enlarged targets in the running thumb zone. Grant up to one
+      // additional drawn frame of tolerance around a moving label's centre.
+      for (let i = painted.current.length - 2; i >= 0; i--) {
+        const frame = painted.current[i];
+        if (now - frame.at > 150 || touchAt - frame.at > 84) break;
+        if (frame.at > touchAt + 8) continue;
+        let nearest: number | null = null, dist2 = 17 * 17;
+        for (const [id, c] of frame.centres) {
+          if (!centres.current.has(id)) continue;
+          const d2 = (c.x - x) ** 2 + (c.y - y) ** 2;
+          if (d2 < dist2) { nearest = id; dist2 = d2; }
+        }
+        if (nearest !== null) return [nearest];
+      }
+      return [];
     },
     fan(now) {
       fanUntil.current = now + FAN_MS;

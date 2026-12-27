@@ -1,5 +1,6 @@
 // Codex: clubhouse progression and competition surfaces in the existing Ultimate Team materials.
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { DrillMark } from '../evolution/Marks';
 import { Sheet, Confirm } from '../ui/common';
 import { Coin } from '../ui/icons';
 import {
@@ -158,6 +159,7 @@ export function SeasonRibbon({
 }
 // Codex (OpenAI), 2026-11-07: discovery by session, accurate squad/reward guidance and a useful next action.
 export function PlayHQ({
+  onTraining,
   ut,
   pool,
   week,
@@ -171,6 +173,7 @@ export function PlayHQ({
   week: string;
   onGo: (v: UtView) => void;
   onOnline: () => void;
+  onTraining?: () => void;
   /** Root owns routing; an absent handler leaves the existing mode list unchanged. */
   onCup?: () => void;
   cupStatus?: Pick<ModeStatus, 'line' | 'live' | 'ready' | 'lastPlayedAt'>;
@@ -365,7 +368,7 @@ export function PlayHQ({
             : {
                 art: 'battles',
                 title: 'Find your rhythm',
-                line: 'Squad Battles is a single match with a difficulty you choose. Start here, then try a run.',
+                line: 'Play one match at your difficulty and climb the weekly ladder.',
                 action: 'PLAY SQUAD BATTLES',
                 go: () => onGo('battles'),
               };
@@ -424,6 +427,13 @@ export function PlayHQ({
             {recommendation.action}
           </button>
         </div>
+      )}
+      {onTraining && (filter === 'all' || filter === 'quick') && (
+        <button className="play-camp" onClick={onTraining}>
+          <DrillMark drill={pickFor(pool.sport, { nba: 'shoot', nfl: 'run', soccer: 'penalties' } as const)} />
+          <span><b className="disp">Training Camp</b><small>10 reps · Your squad or a camp team</small></span>
+          <HQArrow />
+        </button>
       )}
       {filter !== 'online' && (
         <>

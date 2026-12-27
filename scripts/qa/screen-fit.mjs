@@ -12,7 +12,7 @@ import { openUt, waitForHome } from './fixtures.mjs';
 const browser=await launch();
 const fail=(what,a)=>`${what}: ${JSON.stringify({text:a.textInBand,controls:a.controlInBand,lines:a.lines})}`;
 try {
- for(const standalone of [true,false]){
+ for(const standalone of process.env.PS_MATCH_ONLY ? [] : [true,false]){
   const f=await fixture(browser,'soccer','Screen Fit QA',393,{isMobile:true,hasTouch:true});
   await waitForHome(f.page);
   await f.page.evaluate(standalone=>{
@@ -30,12 +30,14 @@ try {
   const resize=async(w,h,visualH=h,insets=[59,0,34,0])=>{
    await f.page.setViewportSize({width:w,height:h});await f.page.evaluate(({w,h,insets})=>{window.__fitVisual={width:w,height:h,offsetLeft:0,offsetTop:0,scale:1};window.__psInsets=insets;window.__fitAngle=0;window.dispatchEvent(new Event('resize'));visualViewport.dispatchEvent(new Event('resize'));},{w,h:visualH,insets});
    if(standalone)await forceStandaloneRule(f.page,insets[0]);
-   await f.page.waitForTimeout(100);
+   // The resize handler commits on the next animation frame. Sampling before
+   // paint misses a resize while a browser is loading the sports data.
+   await settle(f.page,100);
   };
   const band={};
   for(const id of DEVICE_IDS){
    const {w,h,insets}=DEVICES[id],[t,,b]=insets;
-   await resize(w,h,h,insets);const m=await measure();assert.ok(Math.abs(m.stage.w-w)<1);assert.ok(Math.abs(m.stage.h-h)<1);assert.ok(m.play.bottom<=h-b+1);assert.ok(m.tabs.bottom<=h+1);assert.ok(m.play.bottom<=m.tabs.y+1);assert.notEqual(m.sports,'none');assert.ok(m.docScroll<=1,'document scrolls '+m.docScroll+' at '+id);
+   await resize(w,h,h,insets);const m=await measure();assert.ok(Math.abs(m.stage.w-w)<1,id+' width '+JSON.stringify(m));assert.ok(Math.abs(m.stage.h-h)<1,id+' height '+JSON.stringify(m));assert.ok(m.play.bottom<=h-b+1);assert.ok(m.tabs.bottom<=h+1);assert.ok(m.play.bottom<=m.tabs.y+1);assert.notEqual(m.sports,'none');assert.ok(m.docScroll<=1,'document scrolls '+m.docScroll+' at '+id);
    await settle(f.page,150);
    const a=await auditScreen(f.page,id);
    assert.ok(Number.isFinite(a.topMost.y),'nothing measured on Home at '+id);
@@ -78,20 +80,27 @@ try {
   await shot(f.page,`screen-fit-${standalone?'standalone':'safari'}-ut-home`);
   assert.deepEqual(f.errors,[]);console.log(JSON.stringify({standalone,phones:DEVICE_IDS,topMost:band,diagnostics:diag.replace(/^.*?(safe)/,'$1'),controlsHeight:743,keyboardNoRotationOrZoom:true,rotation:true,errors:f.errors}));await f.context.close();
  }
- // In a match the score bug sits below the band: inset + edge + 8 on every phone, in every sport.
- for(const sport of ['nba','nfl','soccer']){
+ // The three match HUDs now have separate elements and geometry. Check the
+ // actual score, and assert both edges. NBA includes the shell edge, NFL
+ // and soccer use the native safe area. All have a 4–6px responsive gap.
+ for(const sport of (process.env.PS_FIT_SPORTS ?? 'nba,nfl,soccer').split(',')){
   const f=await fixture(browser,sport,'Screen Fit QA',393,{isMobile:true,hasTouch:true},{insets:[59,0,34,0],height:852,standalone:true,dsf:1});
   const u=new URL(base);u.search='?'+(sport==='soccer'?'soccer-lab':'arcade')+'&auto&sport='+sport+'&seed=fit&ns=inspect&relay=ws://localhost:7777';
   await f.page.goto(u.href,{waitUntil:'domcontentloaded'});
-  await f.page.locator('.arcade-full .hg2-bug').first().waitFor({timeout:90000});
+  const selector='.arcade-full .'+({nba:'ps-bug',nfl:'v2-bug',soccer:'sc2-bug'})[sport];
+  const score=f.page.locator(selector);
+  await score.waitFor({timeout:90000});
   const bug={};
   for(const id of DEVICE_IDS){
    const {w,h,insets}=DEVICES[id],[t]=insets;
    await f.page.setViewportSize({width:w,height:h});
    await f.page.evaluate(ins=>{window.__psInsets=ins;window.dispatchEvent(new Event('resize'));},insets);
    await settle(f.page,250);
-   const top=await f.page.evaluate(()=>document.querySelector('.arcade-full .hg2-bug').getBoundingClientRect().top);
-   assert.ok(top>=t+edgeOf(t)+8-0.5,`${sport} score bug at ${top} on ${id}, want ≥ ${t+edgeOf(t)+8}`);
+   const {y:top,x,width}=await score.boundingBox();
+   const gap=sport==='nfl'?4+2*Math.max(0,Math.min(1.25,(w-320)/73,(h-568)/284)):Math.max(4,Math.min(6,4+(w-320)*2/73));
+   const expected=t+(sport==='nba'?edgeOf(t):0)+gap;
+   assert.ok(Math.abs(top-expected)<1,`${sport} score bug at ${top} on ${id}, expected ${expected}`);
+   assert.ok(x>=insets[3]-0.5 && x+width<=w-insets[1]+0.5,`${sport} score clipped at ${id}`);
    bug[id]=Math.round(top*10)/10;
   }
   await shot(f.page,`screen-fit-ingame-${sport}`);

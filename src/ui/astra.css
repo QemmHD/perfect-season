@@ -1,0 +1,347 @@
+/* Astra · Codex (OpenAI). Built on the Perfect Season palette and type scale. */
+.astra-grade {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 3px 0;
+  padding: 5px 7px;
+  border-left: 3px solid var(--mint, #58ffcf);
+  background: linear-gradient(90deg, rgba(66,244,195,.12), transparent);
+}
+.astra-grade > b { font-size: 28px; color: var(--mint, #58ffcf); line-height: 1; }
+.astra-grade > span { display: grid; gap: 2px; }
+.astra-grade em { color: var(--mint, #58ffcf); font-weight: 800; letter-spacing:.1em; text-transform: uppercase; font-size:9px; font-style: normal; }
+.ut-detail-id .astra-grade strong { font-size:12px; line-height:1.15; }
+.astra-scout { display: grid; grid-template-columns: 1fr 1fr; gap:3px; border:1px solid #ffffff20; background:#06111580; padding:3px; border-radius:11px; }
+.astra-scout button { min-height:38px; background:transparent; font-weight:800; color:#b5cacc; font-size:13px; border:0; border-radius:8px; }
+.astra-scout button[aria-pressed="true"] { background:#29434b; color:#f0fffb; box-shadow:inset 0 1px 0 #5a8389; }
+.sheet .astra-grade-note { margin:7px 0 11px; font-size:12px; line-height:1.38; }
+
+/* Matchday. Preserve a stable bottom action and the full tab bar on short screens.
+   The top illustration spends only the space left by the live controls. */
+.matchday-art {
+  position:relative;
+  display:flex;
+  align-items:center;
+  isolation:isolate;
+  overflow:hidden;
+  background:#071829;
+  border-bottom:1px solid #43878a70;
+  contain:layout paint;
+  container-type:size;
+}
+.matchday-photo,.matchday-art::before,.matchday-art::after { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+.matchday-photo { z-index:-3; object-fit:cover; object-position:77% 29%; }
+.matchday-art::before { z-index:-2; content:''; background:linear-gradient(90deg,#02111fe8 0%,#031525a6 33%,#05192a00 64%),linear-gradient(0deg,#03162360,transparent 25%); }
+.matchday-art::after { z-index:-1; content:''; background:repeating-linear-gradient(126deg,transparent 0 8px,#55bfff0a 8px 9px); mask-image:linear-gradient(90deg,black,transparent 55%); }
+.art-nfl .matchday-photo { object-position:78% 32%; }
+.art-soccer .matchday-photo { object-position:76% 38%; }
+.matchday-title { padding-left:21px; transform:skewX(-4deg); }
+.matchday-title h1 { display:grid; margin:0; font-size:43px; font-size:clamp(30px,28cqh,53px); line-height:.87; font-stretch:73%; letter-spacing:-.02em; color:#fff; }
+.matchday-title h1 span { position:relative; display:block; text-shadow:0 2px 0 #94bad1,0 4px 0 #072934,0 6px 15px #020c1b; }
+.matchday-title h1 span + span { margin-left:8px; color:#35f7d6; text-shadow:0 2px 0 #088e87,0 4px 0 #072934,0 6px 15px #020c1b; }
+.matchday-title h1 span + span::after { content:''; position:absolute; width:91%; height:3px; left:0; bottom:-6px; clip-path:polygon(0% 35%,100% 0%,91% 70%,0% 100%); background:#ffbf4b; }
+.matchday-record { margin-top:15px; display:flex; align-items:center; gap:8px; color:#f1f7ff; transform:skewX(4deg); text-transform:uppercase; font-weight:800; font-size:8px; letter-spacing:.08em; }
+.matchday-record span { display:grid; text-shadow:0 1px 4px #020b17; line-height:1.25; }
+.matchday-record b { font-size:21px; line-height:1.1; letter-spacing:0; color:var(--teal); }
+.matchday-record span:last-child b {color: #ffc150;}
+.matchday-record i { display:block; width:1px; height:22px; margin:0 7px; transform:skewX(-15deg); background:#b7eeee57; }
+.matchday-tag { display:block; margin-top:19px; font-weight:900; color:#fff; font-size:10px; letter-spacing: .16em; }
+.page-view.home .home-scroll > .matchday-art { flex:1 0 97px; max-height:214px; }
+.page-view.home .home-scroll > .spacer { flex:0 0 6px; min-height:6px; }
+.page-view.home .home-scroll > .sportswitch {
+  align-self:stretch;
+  padding:0;
+  margin:0 16px;
+  height:46px;
+  background:transparent;
+  border-radius:0;
+  border:none;
+  border-bottom:1px solid #35535c91;
+}
+.page-view.home .sportswitch .ind { top:auto; bottom:-1px; height:3px; left:0; width:50%; border-radius:3px; background:var(--teal); box-shadow: 0 -4px 18px #00ffc378; }
+.page-view.home .sportswitch .ind::before {position:absolute; content:''; inset:-33px 0 0; background:linear-gradient(0deg,#33e8b91c,transparent);}
+.page-view.home .sportswitch.three .ind {width:calc(100% / 3);}
+.page-view.home .sportswitch button { font-size:12px; letter-spacing:.075em; width:auto; flex:1; height:100%; }
+.page-view.home .sportswitch button[aria-pressed="true"],.page-view.home .sportswitch button[aria-pressed="true"] svg { color:var(--teal); }
+.page-view.home .statstrip { margin:10px 16px 0; }
+.page-view.home .statchip { background:#0c232e; border-color:#1b3845; color:#e1edf0; }
+.page-view.home .home-scroll .training-entry { background:linear-gradient(112deg, #103337 0%,#0a212c 76%); border-color:#215059; color:#effbff; }
+.page-view.home .training-crosshair { color:var(--teal); }
+.page-view.home .training-entry small { color:#a3bcc5;font-size:11px; }
+.page-view.home .home-scroll > .modes { gap:9px; }
+.page-view.home .home-scroll .mode {
+  position:relative;
+  border:1px solid #21404e;
+  border-radius:12px;
+  padding:9px 11px;
+  color:#f5fafc;
+  background:radial-gradient(ellipse at 100% 0%, #19425280, transparent 76%),linear-gradient(115deg,#102b39,#091d2a);
+  box-shadow:inset 0 1px 0 #ffffff0d,0 2px 6px #020b1260;
+  gap:3px;
+}
+.page-view.home .home-scroll .mode[aria-pressed="true"] {
+  background:linear-gradient(115deg,#0d463f,#0b2c38);
+  border-color:var(--teal);
+  box-shadow:inset 0 0 0 1px #26e8cd75,0 2px 18px #0edded16;
+}
+.page-view.home .mode-mark { position:absolute; width:24px; height:24px; right:9px; top:10px; color:#7296a4; }
+.page-view.home .mode .disp { font-size:21px; line-height:1.08; max-width:calc(100% - 20px); letter-spacing:.02em; }
+.page-view.home .mode[aria-pressed="true"] :is(.disp,.mode-mark) { color:#53ffdd; }
+.page-view.home .mode small { color:#afc2cb; font-size:11.5px; line-height:1.22; }
+.page-view.home .mode[aria-pressed="true"] small { color:#ddf6f4; }
+.page-view.home .mode .livebadge { top:-5px; right:12px; font-size:8px; }
+.page-view.home .mode:has(.livebadge) .mode-mark { top:13px; }
+.page-view.home .under { color:#afc6ce; line-height:1.35; min-height:35px; margin:5px 0 0; }
+.home .playbar button { position:relative; background:linear-gradient(#66f9de,#23dfc4 48%,#0fc7ab); }
+.home .playbar button .astra-forward { position:absolute; top:50%; right:23px; transform:translateY(-50%); display:flex; gap:3px; }
+.astra-forward i { display:block; width:10px; height:21px; background:currentColor; clip-path:polygon(0 0,40% 0,100% 50%,40% 100%,0 100%,55% 50%); }
+.astra-forward i:first-child {opacity:.25;}
+.astra-forward i:nth-child(2) {opacity:.55;}
+.home.has-run .home-scroll > .matchday-art { max-height:154px; }
+.home.snug .mode-mark,.home.short .mode-mark { width:21px; height:21px; }
+.fit-compact .page-view.home .home-scroll > .sportswitch { height:39px; }
+.fit-compact .page-view.home .home-scroll .training-entry { min-height:44px; padding-block:5px; }
+.fit-compact .page-view.home .home-scroll .mode { height:53px; padding-block:6px; }
+.fit-compact .page-view.home .statstrip { margin-top:6px; }
+.fit-compact .page-view.home .home-scroll > .evo-home-actions { margin-top:6px; }
+.fit-compact .page-view.home .home-scroll > .modes { margin-top:7px; gap:7px; }
+.fit-compact .page-view.home .mode small {font-size:11px;}
+.fit-compact .page-view.home .mode .disp {font-size:20px;}
+@container (max-height: 135px) {
+  .matchday-record { margin-top:12px; gap:5px;}
+  .matchday-record span {display:flex;gap:4px;align-items:center;}
+  .matchday-record i {margin:0;height:13px;}
+  .matchday-record b {font-size:16px;}
+}
+.screen.welcome:not(.fav-step) { overflow-y:auto; }
+.screen.welcome > .art-welcome { flex:0 0 177px; width:100%; margin-bottom:17px; }
+.fit-compact .screen.welcome > .art-welcome { flex-basis:124px; margin-bottom:10px; }
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes matchday-settle {from{opacity:0; transform:translateX(-15px);}to{opacity:1; transform:translateX(0);}}
+  .matchday-title h1 span { animation:matchday-settle .33s cubic-bezier(.2,.8,.23,1) both; }
+  .matchday-title h1 span + span { animation-delay:70ms; }
+  .mode-mark { transition:color .14s, transform .22s; }
+  .mode[aria-pressed="true"] .mode-mark { transform:rotate(-7deg) scale(1.08); }
+}
+
+/* Training shares the stadium art but keeps the short drill list in reach.
+   The shell handles the insets for ordinary pages. Camp has a separate root. */
+.screen.evo-screen .evo-top {
+  padding:calc(var(--sat, 0px) + 6px) 15px 10px;
+  flex:none;
+}
+.screen.evo-screen .evo-top button { min-height:44px; }
+.screen.evo-screen .evo-top > span { font-size:10px; letter-spacing:.12em; }
+.screen.evo-screen .evo-scroll { padding-bottom:calc(var(--sab, 0px) + 22px); }
+.screen.evo-screen .camp-hero {
+  min-height:0; height:clamp(135px, 20vh, 184px);
+  margin-bottom:14px; padding:0 19px;
+}
+.camp-title .eyebrow { font-size:9px; color:#f4c867; letter-spacing:.14em; }
+.camp-title h1.disp {
+  font-size:clamp(30px, 26cqh, 46px);
+  margin:9px 0;
+  line-height:.89;
+  font-stretch:74%;
+}
+.camp-title p { color:#e0f6f5; margin:0; line-height:1.15; font-weight:600; font-size:11px; text-shadow:0 1px 3px #031923; }
+.screen.evo-screen .camp-controls .eyebrow { letter-spacing:.14em; font-size:10px; }
+.screen.evo-screen .evo-segment button { min-height:38px; font-size:11px; }
+.screen.evo-screen.camp-results {
+  padding:calc(var(--sat, 0px) + 16px) 19px calc(var(--sab, 0px) + 18px) !important;
+  gap:clamp(10px, 1.85vh, 18px);
+  min-height:0;
+  justify-content:flex-start;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  background:radial-gradient(ellipse at 50% 25%, #083440, #05141e 70%);
+}
+.screen.camp-results > * { flex:none; box-sizing:border-box; max-width:100%; }
+.screen.camp-results > :first-child { margin-top:auto; }
+.screen.camp-results > p { font-size:14px; margin:0; }
+.screen.camp-results .camp-instructions p { font-size:14px; line-height:1.45; }
+.camp-results .camp-attempts { width:min(310px, 100%); display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); }
+.screen.camp-results .camp-attempts span { width:auto; }
+.screen.camp-results > .btn.ghost { flex:0 0 48px; height:48px; width:100%; margin-bottom:auto; }
+.fit-compact .screen.camp-results .camp-medal { width:62px; height:62px; font-size:40px; }
+.fit-compact .screen.camp-results .camp-instructions { padding:12px; gap:8px; }
+.fit-compact .screen.camp-results .camp-instructions p { font-size:13px; }
+.fit-compact .screen.camp-results h1 { font-size:35px; }
+.fit-compact .screen.camp-results .camp-score { font-size:77px; }
+
+/* Player inspection and position comparison. All match figures share the same
+   angle-dependent shading as the players on the floor. */
+.ut-detail .player-tabs { grid-template-columns:repeat(3,1fr); margin-bottom:3px; }
+.player-tabs button { min-height:42px; }
+.ut-detail .ut-detail-id > strong { line-height:1.03; overflow-wrap:anywhere; }
+.ut-detail .ut-detail-id > small { font-size:12px; line-height:1.34; color:#adc6cc; }
+.ut-detail .ut-detail-top { gap:12px; align-items:center; }
+.scout-note {
+  position:relative; padding:14px; border:1px solid #32cdb445; border-radius:14px;
+  background:linear-gradient(107deg,#073a3c88,#081922);
+}
+.scout-note > div { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:9px; }
+.scout-note .disp { font-size:21px; line-height:1; color:var(--teal); text-transform:uppercase; }
+.scout-note span { display:flex; gap:9px; }
+.scout-note i { font:800 10px var(--body); color:#9cbec1; }
+.scout-note i b { margin-left:1px; color:#fff; font-size:12px; }
+.scout-note p { font-size:13px; line-height:1.42; margin:8px 0 0; color:#e0f2f2; }
+.kit-view {
+  position:relative; isolation:isolate; overflow:hidden; border-radius:15px; border:1px solid #6799a452;
+  height:clamp(286px,47vh,395px);
+  background:#061d27;
+  background:radial-gradient(ellipse at 50% 105%,color-mix(in srgb,var(--kit) 65%,#738ba2),transparent 70%),linear-gradient(135deg,#0e2f3b,#06141f);
+}
+.kit-view::before {
+  content:""; position:absolute; inset:0; z-index:-1; opacity:.23;
+  background:repeating-linear-gradient(126deg,#97dbff25 0 1px,transparent 1px 9px);
+  mask-image:linear-gradient(to bottom,#000,transparent 78%);
+}
+.kit-floor { position:absolute; left:50%; bottom:45px; width:74%; height:13%; transform:translateX(-50%); border-radius:50%;
+  border:1px solid #d7fdff79; background:radial-gradient(ellipse at center,#050d18d1 0 12%,#0613245e 28%,#86cff634 70%);
+  box-shadow:inset 0 -4px 6px #62f9fa3d,0 3px 1px #0005,0 0 34px #62f9fa24; }
+.kit-floor::before { content:""; position:absolute; inset:20% 9%; border:1px solid #77fffa47; border-radius:50%; }
+.kit-drag { position:absolute; inset:0; touch-action:pan-y; cursor:grab; display:flex; justify-content:center; align-items:center; }
+.kit-drag:active { cursor:grabbing; }
+.kit-drag img { height:calc(100% - 68px); bottom:calc(45px + 2.8%); position:absolute; pointer-events:none; image-rendering:pixelated; }
+.kit-spot { position:absolute; inset:0; background:radial-gradient(ellipse at 50% -10%,#ecfeff64,transparent 66%); clip-path:polygon(36% 0,64% 0,93% 91%,7% 91%); }
+.kit-label { position:absolute; top:13px; left:13px; display:grid; max-width:40%; gap:7px; }
+.kit-label small { font-size:10px; font-weight:800; color:#c1e7ef; letter-spacing:.035em; }
+.kit-label b { font-size:clamp(18px,5.3vw,26px); line-height:.98; text-transform:uppercase; max-width:95%; overflow-wrap:anywhere; }
+.kit-angle { position:absolute; right:12px; top:12px; font-size:12px; font-weight:800; color:#d3eaef; }
+.kit-number { font-size:124px; position:absolute; top:12%; right:7px; color:#fff1; -webkit-text-stroke:1px #fff3; }
+.kit-view button { color:#eeffff; font-weight:800; border:1px solid #ddf7fa28; border-radius:12px; min-height:44px; background:#0618239c; }
+.kit-view .kit-left,.kit-view .kit-right { position:absolute; top:47%; width:44px; font-size:26px; line-height:1; }
+.kit-view .kit-left { left:12px; }
+.kit-view .kit-right { right:12px; }
+.kit-options { position:absolute; inset:auto 0 0; display:flex; background:#061723c4; padding:0 4px; }
+.kit-options button { background:transparent; font-size:13px; flex:1; border:0; border-radius:0; }
+.kit-options button[aria-pressed=true] { color:var(--teal); }
+.kit-view button:active { color:#041213; background:var(--teal); }
+.player-compare { display:grid; gap:7px; min-width:0; grid-template-columns:minmax(0,1fr); }
+.player-compare label { display:flex; align-items:center; gap:8px; }
+.player-compare label span { font-size:10px; letter-spacing:.04em; flex:none; }
+.player-compare select,.player-compare input { font:700 16px var(--body); background:#071c28; padding:0 9px; line-height:1.2; border-radius:9px; min-width:0; color:#e0f6f7; min-height:44px; border:1px solid #98dce338; max-width:100%; }
+.player-compare input { flex:1; }
+.player-compare input::placeholder { color:#91afb1; font-size:13px; }
+.compare-head { display:grid; grid-template-columns:1fr 22px 1fr; padding:12px 7px; text-align:center; border-radius:13px; align-items:center; background:linear-gradient(110deg,#15e7c925,transparent 50%,#f8b34420); }
+.compare-head span { display:grid; gap:4px; }
+.compare-head b { font-size:32px; line-height:1; color:var(--teal); }
+.compare-head span:last-child b { color:var(--gold); }
+.compare-head i { font-size:13px; font-weight:900; color:#a4bcc5; }
+.compare-head strong { font-size:14px; line-height:1.1; }
+.compare-head small { font-size:10px; color:#bcd3db; }
+.player-compare .note { margin:0; text-align:center; color:#abcad2; font-size:12px; }
+.compare-row { display:grid; grid-template-columns:52px auto 52px; align-items:center; padding:0 7px 6px; border-bottom:1px solid #e2faff15; text-align:center; font-size:13px; }
+.compare-row b { border-radius:6px; padding:5px; font-size:16px; line-height:1; }
+.compare-row b.ahead { color:#60ffdc; background:#28ffce1f; }
+.compare-row b:last-child.ahead { color:var(--gold); background:#ffcc311f; }
+
+/* Keep the entire action strip accessible at large system text sizes. */
+.sheet.bottom .ut-detail .ut-detail-btns {
+  display:grid; grid-template-columns:minmax(60px,.77fr) minmax(87px,1.4fr) minmax(80px,1fr);
+  gap:7px; background:linear-gradient(#0c222d00,#0c222d 10px,#0c222d 100%); align-items:stretch;
+  justify-content:stretch;
+}
+.sheet.bottom .ut-detail .ut-detail-btns .btn {
+  display:flex; align-items:center; justify-content:center; white-space:normal; overflow-wrap:normal;
+  padding:4px; width:100%; min-height:49px; font-size:clamp(11px,3.5vw,14px); line-height:1.12; text-align:center;
+}
+.sheet.bottom .ut-detail .ut-detail-btns .btn.danger { flex-flow:column; gap:3px; font-size:12px; }
+.ut-detail .ut-detail-btns .danger .num { display:inline-flex; align-items:center; justify-content:center; gap:4px; }
+.ut-detail .ut-detail-btns:has(> :nth-child(2):last-child) { grid-template-columns:1fr 1fr; }
+.ut-detail .ut-detail-btns .btn.danger:last-child { grid-column:-2; }
+.ut-detail .ut-detail-btns .btn.danger .coin { width:13px; height:13px; }
+.ut-detail .astra-grade strong { overflow-wrap:normal; }
+.ut-detail .astra-grade { gap:7px; padding:6px 4px 6px 7px; }
+.utc .utc-top .utc-pos {
+  align-self:flex-start; margin-top:.04em; padding:.08em .2em; border-radius:.3em; color:var(--ink); text-shadow:0 .05em .15em #0008;
+}
+.utc.t-goat .utc-top .utc-pos,.utc.t-spotlight .utc-top .utc-pos,.utc.t-legend .utc-top .utc-pos {
+  background:#061118bf; color:#fff;
+}
+.utc:not(.xs):not(.with-attrs):not(.has-serial) .utc-px { height:63%; left:54%; }
+.utc.has-serial:not(.with-attrs):not(.xs) .utc-px { height:60%; left:54%; }
+
+/* Ultimate Team. The actual lineup supplies the matchday cover. */
+.ut .ut-hub .astra-club {
+  box-sizing:border-box; min-height:183px; flex:none; display:flex;
+  flex-direction:column; align-items:flex-start; justify-content:center;
+  gap:8px; padding:17px 13px 17px 17px; background:#061628;
+  background-image:linear-gradient(90deg,#030e1cf7 0%,#031426d9 40%,#05101a0a 79%),linear-gradient(0deg,#06101994,transparent 60%),url('../assets/astra/arena.webp');
+  background-size:cover; background-position:50% 61%; border-radius:16px;
+  border:1px solid #7beeea59; text-align:left; color:#f5fcff;
+  box-shadow:inset 0 1px #f4faff1c,0 8px 18px #0002;
+}
+.ut .ut-hub .astra-club::after { display:none; }
+.ut .ut-hub .astra-club.active-run { border-color:#f9c96b99; }
+.ut .astra-club .club-star {
+  position:absolute; pointer-events:none; bottom:0; right:-5%; z-index:-1;
+  height:96%; width:auto; image-rendering:pixelated;
+  filter:drop-shadow(2px 1px 0 #1c121a) drop-shadow(0 0 13px #f5c78544);
+}
+.ut .astra-club .club-status { font-size:11px; font-weight:900; letter-spacing:.1em; color:#8af4e6; }
+.ut .astra-club > .disp {
+  font-size:38px; letter-spacing:-.021em; line-height:.95; text-transform:uppercase;
+  max-width:62%; font-stretch:70%; text-shadow:0 2px 2px #03121f,0 3px 12px #0008;
+}
+.ut .astra-club.active-run > .disp { font-size:33px; }
+.ut .astra-club > small { max-width:54%; color:#d2e2e8; font-size:13px; font-weight:500; line-height:1.23; }
+.ut .astra-club .club-cta {
+  display:flex; justify-content:space-between; align-items:center; padding:0 15px;
+  height:42px; min-width:126px; gap:12px; border-radius:10px;
+  color:#041d1f; font:900 14px var(--body); margin-top:3px;
+  background:linear-gradient(165deg,#97fff2,var(--teal) 70%); box-shadow:0 3px 0 #0b837a;
+}
+.ut .astra-club.active-run .club-cta { background:linear-gradient(#ffe29a,var(--gold)); box-shadow:0 3px 0 #8b5d19; }
+.club-cta i { line-height:1; font-size:24px; font-weight:900; font-style:normal; }
+.ut .astra-club .club-player {
+  position:absolute; bottom:10px; right:8px; max-width:47%; padding:5px 8px;
+  background:#06121de8; border-left:2px solid var(--gold); border-radius:3px;
+  color:#fff; font-size:11px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.club-player b { color:var(--gold); margin-right:2px; }
+.ut .ut-hub .club-gift {
+  display:grid; grid-template-columns:33px minmax(0,1fr) auto; align-items:center; gap:10px;
+  padding:11px 10px 11px 13px; border-radius:14px; border-color:#f2cf736e; box-shadow:none;
+}
+.ut .club-gift .ut-new-era-crown { position:static; width:32px; height:30px; }
+.ut .club-gift > span { display:grid; gap:5px; }
+.ut .club-gift b { font-size:19px; text-transform:uppercase; line-height:1; }
+.ut .club-gift small { color:#e7daba; font-size:11px; }
+.ut .club-gift .btn { margin:0; height:44px; align-self:center; padding:0 13px; font-size:13px; flex:none; }
+.ut .uh-inbox .uh-claim { padding:0 11px; font-size:13px; }
+.ut .play-camp {
+  width:100%; padding:9px 13px; border-radius:14px; text-align:left; color:#e7fffa;
+  display:grid; grid-template-columns:38px minmax(0,1fr) 22px; align-items:center; gap:10px;
+  border:1px solid #34e2c64d; background:linear-gradient(108deg,#0d373d,#0a202c);
+}
+.play-camp svg { color:var(--teal); width:100%; height:36px; }
+.play-camp span { display:grid; gap:3px; }
+.play-camp .disp { font-size:20px; text-transform:uppercase; }
+.play-camp small { font-size:12px; color:#aed0d1; font-weight:500; }
+.ut .play-discovery .play-next-copy>p { font-size:12.5px; line-height:1.35; }
+.ut .play-discovery .play-filter button { font-size:12px; }
+.ut .play-discovery .play-next { border-radius:16px; }
+.ut .play-discovery .play-next .pa-squadfan .utc-px { image-rendering:pixelated; }
+.screen.ut .ut-top .ut-title { text-transform:uppercase; }
+.fit-compact .ut .ut-hub .astra-club { min-height:157px; padding:14px 13px; gap:5px; }
+.fit-compact .ut .astra-club > .disp { font-size:33px; }
+.fit-compact .ut .astra-club .club-star { right:-4%; }
+.fit-compact .ut .astra-club .club-cta { height:40px; }
+.utc.big.with-attrs .utc-px { height:51.5%; left:54%; }
+.utc.big.has-serial.with-attrs .utc-px { height:47.5%; left:54%; }
+/* Draft and binder. All text and rarity stay in the original card's own frame. */
+.tc-athlete {
+  display:flex; position:absolute; inset:0; align-items:flex-end; justify-content:center;
+  background:radial-gradient(ellipse at 50% 36%,#ffffff4a,#06101f0d 50%,#020d1c47);
+  pointer-events:none;
+}
+.tc-athlete img {
+  position:relative; width:auto; height:86%; image-rendering:pixelated;
+  filter:drop-shadow(0 2px 2px #010713ba);
+}
+.era-vintage .tc-athlete img { filter:sepia(.23) drop-shadow(0 2px 2px #0009); }
+.tcard .tc-body .tc-val { text-shadow:0 1px 2px #000,0 0 3px #010918,0 1px 4px #000; }
+.tcard .tc-body .tc-slot { background:#051223dc; }

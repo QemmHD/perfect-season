@@ -271,7 +271,7 @@ const CONTESTS: Contest[] = ['open', 'light', 'heavy', 'smothered'];
  * can't really contest it, 5 or more gets a light hand up, 3 or more a heavy one. Catch-and-shoot,
  * a step-back and coming off a screen pay off (before, even a closeout from 9 feet was 'light').
  */
-function closeoutCap(c: Contest, room: number | undefined): Contest {
+export function closeoutCap(c: Contest, room: number | undefined): Contest {
   if (room === undefined) return c;
   const cap = room >= 7 ? 0 : room >= 5 ? 1 : room >= 3 ? 2 : 3;
   return CONTESTS[Math.min(CONTESTS.indexOf(c), cap)];
@@ -368,7 +368,11 @@ export function greenWindow(p: Possession, b: Body, kind: ShotKind, contest: Con
   const motion = Math.hypot(b.vx, b.vz);
   const balance = kind === 'layup' ? 1 : lerp(1, 0.75, (motion - 3) / 13);
   const rhythm = b.lastCatchAt !== undefined && p.t - b.lastCatchAt < 0.85 && motion < 4 ? 1.16 * (1 + 0.12 * (b.dimed ?? 0)) : 1;
-  return Math.max(0.003, w * lerp(0.85, 1, b.energy) * (1 - 0.16 * p.defIQ) * balance * rhythm);
+  const clean = contest === 'open' || contest === 'light';
+  const patient = clean && kind !== 'layup' && motion < 4;
+  const ease = Math.max(0, -p.defIQ);
+  const extra = (patient ? 0.0012 : 0) + (clean ? 0.018 : 0.006) * ease;
+  return Math.max(clean ? 0.006 : 0.003, w * lerp(0.85, 1, b.energy) * (1 - 0.16 * p.defIQ) * balance * rhythm + extra);
 }
 
 /** Continuous timing response: being one frame outside green is not a sudden 60% penalty.
@@ -460,7 +464,9 @@ export function pressShoot(p: Possession, opts: { at?: number; provisional?: boo
   if (p.handler === null || p.ball || p.end || p.meter || p.finish) return;
   // a person's touch: the meter counts from the touch itself (its timestamp, in game time), never
   // from the 60 Hz step that happened to hear it
-  const t0 = opts.at !== undefined ? Math.min(p.t, Math.max(p.t - 0.25, opts.at)) : p.t;
+  // A touch can land in the small interval between the last simulated step
+  // and the next repaint. Keep that fraction on both the press and the lift.
+  const t0 = opts.at !== undefined ? clamp(opts.at, p.t - 0.25, p.t + 1 / 30) : p.t;
   const b = p.bodies[p.handler];
   const d = dist(b, RIM);
   const speed = Math.hypot(b.vx, b.vz);
@@ -496,6 +502,7 @@ export function pressShoot(p: Possession, opts: { at?: number; provisional?: boo
   const style = b.lastCatchAt !== undefined && p.t - b.lastCatchAt < 0.85 && speed < 4 ? 'catch' : speed > 6 ? 'pullup' : 'set';
   const top = style === 'catch' ? 0.45 : style === 'pullup' ? 0.59 : JUMPER_TOP;
   b.shotTempo = JUMPER_TOP / top;
+  b.loadTime = 0;
   p.meter = { t0, top, style, green: greenWindow(p, b, kind, contest), kind, room: closest(p, b).r };
   if (opts.provisional) {
     // he gathers; he leaves the floor at GATHER_S unless a tap or a swipe takes it back first
@@ -516,6 +523,7 @@ function rise(p: Possession, b: Body) {
   if (m?.gather) delete m.gather;
   const before = { at: p.t, vx: b.vx, vz: b.vz, act: b.act, actAt: b.actAt };
   act(b, 'shoot', p.t);
+  b.loadTime = provisional && m ? clamp(p.t - m.t0, 0, m.top * 0.65) : 0;
   b.vh = 12.5;
   b.h = 0.01;
   b.vx *= 0.25;
@@ -523,13 +531,24 @@ function rise(p: Possession, b: Body) {
   p.events.push('rise');
   // the nearest defender closes out and goes up with him
   const { d: cd, r } = closest(p, b);
-  const goes = r < 8 && p.t >= cd.stunUntil;
+  // A defender has to be on balance, close enough and in front to jump
+  // with the shooter. A fly-by or a late help rotation gets a running closeout.
+  const dx = cd.cx - b.cx, dz = cd.cz - b.cz;
+  const rim = unit({ cx: RIM.cx - b.cx, cz: RIM.cz - b.cz });
+  const inFront = dx * rim.cx + dz * rim.cz > -0.55;
+  const runningAway = cd.vx * dx + cd.vz * dz > 3.5 * r;
+  const reach = 3.1 + 1.05 * rate(cd.p.prd) + 0.38 * rate(cd.p.vrt) + 0.32 * p.defIQ;
+  const goes = r < reach && p.t >= cd.stunUntil && cd.h === 0 && inFront && !runningAway;
   // a person's gather: remember what the rise changed, so a tap heard a few frames late is still a pump fake
-  if (provisional && m) m.rose = { ...before, def: goes ? cd.idx : null, dh: cd.h, dvh: cd.vh, dAct: cd.act, dActAt: cd.actAt };
+  if (provisional && m) m.rose = { ...before, def: goes ? cd.idx : null, dh: cd.h, dvh: cd.vh, dvx: cd.vx, dvz: cd.vz, dAct: cd.act, dActAt: cd.actAt };
   if (goes) {
     act(cd, 'contest', p.t);
     cd.vh = lerp(10, 13.5, rate(cd.p.vrt));
     cd.h = 0.01;
+    // Push off the outside foot. Keep some lateral momentum in the air.
+    const push = clamp((r - 1.85) * 1.7, 0, 3.3) / Math.max(0.5, r);
+    cd.vx = cd.vx * 0.32 - dx * push;
+    cd.vz = cd.vz * 0.32 - dz * push;
   }
 }
 
@@ -558,6 +577,8 @@ export function unrise(p: Possession, within = UNRISE_S): boolean {
     const d = p.bodies[r.def];
     d.h = r.dh;
     d.vh = r.dvh;
+    d.vx = r.dvx;
+    d.vz = r.dvz;
     d.act = r.dAct;
     d.actAt = r.dActAt;
   }
@@ -625,7 +646,8 @@ export function pumpFake(p: Possession): boolean {
   if (r < 7 && p.t >= d.stunUntil && d.h === 0) {
     const near = dist(h, RIM) < 10;
     const threat = near ? (h.p.lay + h.p.cls) / 2 : shotRating(h, shotKindAt(h));
-    const bite = clamp(0.2 + (threat - 70) / 110 - (d.p.prd - 70) / 160 - 0.12 * p.defIQ + (r < 4 ? 0.06 : 0), 0.04, 0.62);
+    const learned = d.baitedAt !== undefined && p.t - d.baitedAt < 5 ? 0.12 + 0.14 * rate(d.p.prd) : 0;
+    const bite = clamp(0.2 + (threat - 70) / 110 - (d.p.prd - 70) / 160 - 0.12 * p.defIQ + (r < 4 ? 0.06 : 0) - learned, 0.04, 0.62);
     if (p.rand() < bite) {
       d.baitedAt = p.t;
       act(d, 'contest', p.t);
@@ -1231,7 +1253,13 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
         }
         const moving = Math.hypot(b.vx, b.vz) > 1.5;
         if (rebounder && b.h === 0) act(b, moving ? 'run' : 'idle', t);
-        else if (!rebounder && !movingSkill && !(b.act === 'catch' && t - b.actAt < 0.22) && !(b.lastMoveAt !== undefined && t - b.lastMoveAt < 0.42)) act(b, 'dribble', t);
+        else if (!rebounder && !movingSkill && !(b.act === 'catch' && t - b.actAt < 0.22) && !(b.act === 'rebound' && !moving && t - (b.lastCatchAt ?? -1) < 0.32) && !(b.lastMoveAt !== undefined && t - b.lastMoveAt < 0.42)) act(b, 'dribble', t);
+        if (b.act === 'dribble') {
+          // Integrate, never multiply the entire possession time by current
+          // speed. Changing speed used to teleport the bounce to another beat.
+          const pace = clamp((Math.abs(b.vx) + Math.abs(b.vz)) / 21, 0, 1);
+          b.bounce = ((b.bounce ?? 0) + dt * (1.78 + pace * 1.07 + rate(b.p.hnd) * 0.41)) % 1;
+        } else b.bounce = 0;
         if (moving) b.face = Math.atan2(b.vz, b.vx);
         else b.face = Math.atan2(RIM.cz - b.cz, RIM.cx - b.cx);
         // into the backcourt is out
@@ -1534,7 +1562,13 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
     // the cushion: a sagging defense plays off a man who can't shoot and packs the paint
     // (on the ball a sag gives a non-shooter room to shoot, not a run at the rim: it's the help that
     // packs the paint; a 2.2-foot cushion for him had sent every drive in at full speed)
-    const sagOff = p.scheme === 'sag' ? (onBall ? 0.8 : 2.4) : 0;
+    // Guard a specialist out to the arc even in a sagging team defense.
+    // Against a reluctant shooter, keep the inside foot towards the paint.
+    const range = dist(seen, RIM);
+    const threat = rate(range > 20 ? man.p.thr : man.p.mid, 59, 94);
+    const know = clamp(0.6 + 0.24 * rate(b.p.prd) + 0.16 * iq, 0.35, 1);
+    const sagOff = (p.scheme === 'sag' ? (onBall ? 0.8 : 2.4) * (1 - 0.83 * threat) : 0)
+      + (range > 13 ? (0.46 - threat) * (onBall ? 1.1 : 1.65) * know : 0);
     const gap = Math.max(
       1.8,
       (onBall ? lerp(3.7, 2.15, rate(b.p.prd, 40, 99)) - 0.35 * iq : 3.2 + Math.min(2.5, dist(seen, ballAt) * 0.08) - iq - rate(man.p.thr, 65, 99)) + sagOff
@@ -1545,7 +1579,8 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
     target.cx += readVelocity.cx * anticipate;
     target.cz += readVelocity.cz * anticipate;
   }
-  const closing = p.meter && handler && closest(p, handler).d === b;
+  const closing = p.meter && handler && closest(p, handler).d === b &&
+    (!p.meter.gather || t - (p.meter.gatherAt ?? t) > (0.155 - rate(b.p.prd) * 0.08) * (1 - 0.2 * iq));
   if (onBall && handler && !p.meter && !p.finish) {
     const toward = unit({ cx: RIM.cx - handler.cx, cz: RIM.cz - handler.cz });
     const ahead = (b.cx - handler.cx) * toward.cx + (b.cz - handler.cz) * toward.cz;
@@ -1559,7 +1594,14 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
       target.cz -= toward.cz * retreat;
     }
   }
-  if (closing && handler) target = { cx: handler.cx + (RIM.cx - handler.cx) * 0.04, cz: handler.cz + (RIM.cz - handler.cz) * 0.04 };
+  if (closing && handler) {
+    // Aim for the release side and chop the last steps. A rushed closeout
+    // carries through when the shooter fakes or drives.
+    const dir = unit({ cx: RIM.cx - handler.cx, cz: RIM.cz - handler.cz });
+    const brake = 1.12 + 0.63 * rate(b.p.prd);
+    const hip = b.cz > handler.cz ? 0.39 : -0.39;
+    target = { cx: handler.cx + dir.cx * brake - hip * dir.cz, cz: handler.cz + dir.cz * brake + hip * dir.cx };
+  }
   // Read the obstacle and go around it. Contact consumes distance rather than stunning a defender
   // or gifting the ball handler an artificial shooting bonus.
   const call = p.playCall;
@@ -1578,7 +1620,16 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
   }
   // on the ball, quickness against quickness: a slow defender can't stay in front of a quick guard
   const footspeed = onBall ? clamp(1 + (quick(b.p) - quick(man.p)) / 150, 0.85, 1.08) : 1;
-  steer(b, target.cx, target.cz, topSpeed(b, false) * (closing ? 1.12 : onBall ? footspeed : 0.94) * (beaten ? 0.92 : 1), dt);
+  if ((b.act === 'contest' || b.act === 'block') && b.h > 0) {
+    // After takeoff there is no second push-off. Momentum survives the release
+    // even as the rest of the defense starts to box out.
+    const drift = Math.max(0, 1 - dt * 0.33);
+    b.vx *= drift;
+    b.vz *= drift;
+  } else {
+    const landing = b.act === 'contest' || b.act === 'block' ? 0.72 + 0.23 * rate(b.p.acc) : 1;
+    steer(b, target.cx, target.cz, topSpeed(b, false) * (closing ? 1.12 : onBall ? footspeed : 0.94) * (beaten ? 0.92 : 1) * landing, dt);
+  }
   move(b, dt);
   if (b.act === 'contest' || b.act === 'block' || b.act === 'stumble' || b.act === 'rebound') {
     if (t - b.actAt > 0.75 && b.h === 0) act(b, 'defend', t);

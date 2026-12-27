@@ -73,7 +73,10 @@ describe('the stand-in reaches the drawing', () => {
     const held = await import('./select-nba');
     expect(held.animOf(body('zzz', 12), 1, false, look, memo(), null).key.slice(0, 2)).toBe('rn');
     expect(held.animOf(body('zzz', 0), 1, false, look, memo(), null).key.slice(0, 2)).toBe('id');
-    expect(held.animOf(body('board', 0), 0.3, false, look, memo(), null).key.slice(0, 2)).toBe('co');
+    // Astra's rebound gathers with both hands. Contests still reach one hand up.
+    expect(held.animOf(body('board', 0), 0.3, false, look, memo(), null).key).toMatch(/^reach/);
+    expect(held.animOf(body('board', 0), 0.3, true, look, memo(), null).key).toMatch(/^rebound/);
+    expect(held.animOf(body('contest', 0), 0.3, false, look, memo(), null).key).toMatch(/^co/);
     vi.doUnmock('./ready');
     vi.resetModules();
     // and once they're in, the recorded strides

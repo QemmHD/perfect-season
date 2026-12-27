@@ -3,6 +3,9 @@
 
 /** A player rated Madden-style: attributes 0-99 keyed by their short names (SPD, THP, CTH, MCV...). */
 export interface FbPlayer {
+  /** Seasons in a Draft cell, for the era-specific kit. */
+  from?: number;
+  to?: number;
   id: string;
   name: string;
   tag: string;

@@ -52,7 +52,7 @@ const results = [];
 for (const f of fixtures)
   for (const difficulty of [-0.5, 0, 1])
     for (const run of ['inside', 'power', 'outside'] as RunPlay[])
-      for (const control of ['lane', 'straight', 'pilot']) {
+      for (const control of ['lane', 'straight', 'pilot', 'stick', 'cut', 'delay']) {
         const gains: number[] = [],
           handoffs: number[] = [],
           crossings: number[] = [];
@@ -68,7 +68,14 @@ for (const f of fixtures)
           let handed = false,
             crossed = false;
           for (let k = 0; k < 1500 && !p.end; k++) {
-            const steer = control === 'pilot' ? decide(p, g, pl) : control === 'straight' ? (p.carrier?.x ?? null) : null;
+            // Test the actual two-axis input the iPhone sends in addition to historic
+            // auto-lane and numeric pilot targets. A cut follows the play then straightens.
+            const lane = Math.max(-1, Math.min(1, (p.hole - p.rb.x) * 0.36));
+            const steer = control === 'pilot' ? decide(p, g, pl)
+              : control === 'straight' ? (p.carrier?.x ?? null)
+              : control === 'stick' ? { x: 0, y: 1 }
+              : control === 'cut' && handed ? { x: lane, y: p.rb.y < p.los && run === 'outside' ? 0.5 : 1 }
+              : control === 'delay' && p.t > 0.94 ? { x: 0, y: 1 } : null;
             step(p, 1 / 60, steer);
             if (!handed && p.carrier === p.rb) {
               handed = true;

@@ -57,7 +57,15 @@ try {
   await click('MY ACCOUNT');await shot(page,'admin-'+sport+'-account');await page.getByText('Card levels',{exact:false}).click();await page.getByLabel('Owned copy',{exact:true}).selectOption(original.ut.owned[0].uid);await page.getByLabel('Card level',{exact:true}).selectOption('4');await click('APPLY TO THIS COPY');
   await page.getByText('Replay & reset tools',{exact:false}).click();for(const name of ['RESET PAID GAMES','REDO CHALLENGES','RESTART LADDER','REPLAY DAILY','RESET MISSIONS','DAILY REWARD AGAIN'])assert.equal(await page.getByRole('button',{name,exact:true}).count(),1);
   await click('CLOSE ADMIN');await page.getByRole('button',{name:/Ultimate Team:/}).click();await page.locator('.ut-tabs button').filter({hasText:'STORE'}).click();
-  const before=await current();await page.getByRole('button',{name:/Buy Captains Pack for/}).click();await page.locator('.ut-open-screen').waitFor();await dismissPack(page);const after=await current();assert.equal(after.coins,before.coins-({nba:2400,nfl:1000,soccer:2300}[sport]));
+  // The Captains recipe was repriced in the earlier pack economy update.
+  // Check both the actual offer and the debit against its published price.
+  const price={nba:2400,nfl:1000,soccer:1450}[sport];
+  const before=await current();
+  await click('Buy Captains Pack for '+price+' coins');
+  await page.locator('.ut-open-screen').waitFor();
+  await dismissPack(page);
+  const after=await current();
+  assert.equal(after.coins,before.coins-price);
   for(const c of original.ut.owned){const got=after.ut.owned.find(x=>x.uid===c.uid);assert.ok(got);assert.equal(got.cardId,c.cardId);if(c.uid!==original.ut.owned[0].uid){assert.equal(got.level,c.level);assert.equal(got.xp,c.xp);}}
   assert.deepEqual(errors,[]);console.log(JSON.stringify({sport,giftSteps:true,draftsPreserved:true,reviewBeforeSend:true,repeatSendGuard:true,originalTools:true,storePurchase:true,errors}));await context.close();
  }

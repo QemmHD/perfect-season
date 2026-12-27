@@ -1,3 +1,4 @@
+import { matchGrade, promoteSpecialist, showcase, scoutHoops, scoutFootball, scoutPitch } from './scouting';
 import { pickFor } from '../engine/sport';
 import { nflIdentity } from './nfl-identity';
 import { rateEdition } from './editions';
@@ -97,11 +98,15 @@ export const NBA_KEYS: Record<string, string[]> = {
 };
 
 /** Football attribute names, from every position's keys. */
-const NFL_NAME: Record<string, string> = Object.fromEntries(Object.values(NFL_KEYS).flatMap((ks) => ks.map(([c, n]) => [c, n])));
+const NFL_NAME: Record<string, string> = {
+  ...Object.fromEntries(Object.values(NFL_KEYS).flatMap((ks) => ks.map(([c, n]) => [c, n]))),
+  TRK: 'Trucking', SPM: 'Spin move', SFA: 'Stiff arm', BCV: 'Ball carrier vision', STA: 'Stamina',
+};
 
 const SOCCER_NAME: Record<string, string> = Object.fromEntries([...SOCCER_OUT_FACE, ...SOCCER_GK_FACE]);
 export function attrName(code: string, sport?: UtSport): string {
   if (sport === 'soccer') return SOCCER_NAME[code] ?? code;
+  if (sport === 'nfl') return NFL_NAME[code] ?? NBA_NAME[code] ?? code;
   return NBA_NAME[code] ?? NFL_NAME[code] ?? code;
 }
 
@@ -310,7 +315,13 @@ export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
   // The season profile: attributes and overall brought together, so the face reads like the number.
   // Every edition of the season starts from this same profile.
   const fit = RATING_CONTEXT.support ? supportOverall(line.sport, facePos, attrs, base, { referenced: Object.keys(line.ratingReference?.attrs ?? {}), signature: (line.games ?? 0) >= 10 }) : { attrs, ovr: base };
-  attrs = fit.attrs;
+  // Astra: fit the immutable pack grade with the historic formula, then recalibrate the
+  // actual season skills once, before any boosts. Both phones build this exact profile.
+  attrs = pickFor(line.sport, {
+    nba: () => scoutHoops(line, fit.attrs),
+    nfl: () => scoutFootball(line, at, fit.attrs),
+    soccer: () => fit.attrs,
+  })();
   if (special) {
     // Spotlight/GOAT: unchanged Codex model (signature skills raised to support 100–110).
     attrs = editionAttributes(attrs, boost, limit, true);
@@ -331,9 +342,20 @@ export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
     // boost once (weaknesses kept), and the face shows the season face raised to the edition's number.
     const seasonShown = shownBase;
     shownBase = Math.max(seasonShown + (line.kind === 'promo' ? 1 : 0), editionDisplay(line.sport, line.kind, seasonShown));
-    attrs = editionAttributes(attrs, boost, 99, false);
+    attrs = promoteSpecialist(line, at, editionAttributes(attrs, boost, 99, false), shownBase);
     baseOvr = cap(baseOvr + boost);
     faceLift = Math.max(0, shownBase - Math.round(shownFaceMean(line.sport, facePos, attrs)));
+  }
+  // The optional UT breakdown lives on the compressed collectible scale. Anchor
+  // that view to the printed grade while preserving the spread between skills.
+  // Use a single offset before levels. Match skills, pack prices and the values
+  // shown beside the player in the main card view remain independent of it.
+  if (!special && line.sport === 'nfl') {
+    const gap = shownBase - shownFaceMean(line.sport, facePos, attrs);
+    if (Math.abs(gap) > 2.5) faceLift = Math.round(gap - Math.sign(gap) * 2);
+  }
+  if (line.kind === 'promo' || line.kind === 'legend' || (at === 'RB' && attrs.RBK != null)) {
+    keys = showcase(line, at, keys.map(([k]) => k), attrs).map(k => [k, attrName(k, line.sport)]);
   }
   const lv = levelAttrBonus(Math.min(MAX_LEVEL, level));
   if (lv) for (const [code] of keys) attrs[code] = bounded((attrs[code] ?? baseOvr) + lv);
@@ -366,8 +388,10 @@ function rateSoccerCard(line: CardLine, level: number, pos?: string): RatedCard 
   const raw = line.fixedFace ?? [];
   const base = Math.max(40, Math.min(99, Math.round(line.fixedOvr ?? 60)));
   const lv = levelAttrBonus(Math.min(MAX_LEVEL, level));
-  const attrs: Record<string, number> = {};
-  keys.forEach(([code], i) => (attrs[code] = Math.max(1, Math.min(99, Math.round((raw[i] ?? base) + lv)))));
+  const core: Record<string, number> = {};
+  keys.forEach(([code], i) => (core[code] = Math.max(1, Math.min(99, Math.round(raw[i] ?? base)))));
+  const attrs = scoutPitch(line, core);
+  for (const [code] of keys) attrs[code] = Math.min(99, attrs[code] + lv);
   const abil: string[] = [];
   if (line.kind === 'promo') abil.push(PROMO_ABILITY);
   if (line.kind === 'legend') abil.unshift(LEGEND_ABILITY);
@@ -380,7 +404,7 @@ function rateSoccerCard(line: CardLine, level: number, pos?: string): RatedCard 
 /** A rated basketball card as the arcade game's player (for the match step). */
 export function toHooper(rc: RatedCard): Hooper {
   const h = hooper(nbaLineOf(rc.line), rc.pos, rc.line.num);
-  const out = { ...h, ovr: rc.ovr, abil: rc.abil.slice() } as Hooper;
+  const out = { ...h, ovr: matchGrade(rc), abil: rc.abil.slice() } as Hooper;
   for (const [c, f] of NBA_ATTRS) if (typeof rc.attrs[c] === 'number') (out as unknown as Record<string, number>)[f as string] = rc.attrs[c];
   return out;
 }

@@ -13,6 +13,7 @@ import {
 import { SPORT } from "../engine/sport";
 import { NS_SUFFIX, KIND_APP } from "../net/nostr";
 import { openPack, packName, packDefs } from "../ut/packs";
+import { testOpening } from "./pack-preview";
 import { getPool, type Pool } from "../ut/pool";
 import { giftEvent, giftOf } from "../net/gifts";
 import { withGift } from "../ui/Admin";
@@ -22,6 +23,29 @@ beforeAll(async () => {
   pool = await getPool();
 }, 60000);
 describe("Codex admin studio " + SPORT, () => {
+  it("uses an unsaved recipe and returns only throwaway copies for test openings", () => {
+    const before = JSON.stringify(catalogOf(SPORT));
+    const pack = defaultCatalog(SPORT).captains;
+    pack.name = "Trial only";
+    pack.counts = {silver: 3, gold: 1, rare: 0, standout: 0};
+    const sample = testOpening(pool,{kind:"captains", pack},"attempt");
+    expect(sample.cards).toHaveLength(4);
+    expect(readPackSnapshot(sample.kind)?.pack.counts).toEqual(pack.counts);
+    expect(sample.title).toBe(pack.name);
+    const icon = testOpening(pool,{kind:"admin-icon"},"icon");
+    expect(icon.cards[0].rc.tier).toBe("legend");
+    const samples = [sample,icon];
+    if (Object.values(pool.buckets.goat).flat().length > 0) {
+      const goat = testOpening(pool,{kind:"admin-goat"},"showcase");
+      expect(goat.cards[0].rc.tier).toBe("goat");
+      samples.push(goat);
+    } else expect(() => testOpening(pool,{kind:"admin-goat"},"showcase")).toThrow();
+    for (const s of samples) {
+      expect(s.mint).toBeUndefined();
+      expect(s.cards.every(c => c.uid.startsWith("preview/") && !c.mint)).toBe(true);
+    }
+    expect(JSON.stringify(catalogOf(SPORT))).toBe(before);
+  });
   it("validates finite prices and bounded complete recipes", () => {
     const c = defaultCatalog(SPORT);
     expect(checkedCatalog(c)).toEqual(c);

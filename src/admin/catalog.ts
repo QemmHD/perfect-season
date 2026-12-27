@@ -119,7 +119,10 @@ export function studioKind(k: string): k is StudioKind {
 }
 export function snapshotPack(sport: UtSport, kind: string): string {
   if (!studioKind(kind)) return kind;
-  const p = catalogOf(sport)[kind];
+  return encodeRecipe(kind, catalogOf(sport)[kind]);
+}
+/** The same recipe encoding for awarded packs and unsaved local samples. */
+export function encodeRecipe(kind: StudioKind, p: StudioPack): string {
   return (
     "studio:" +
     kind +

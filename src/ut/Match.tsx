@@ -111,7 +111,8 @@ import type { UtSport } from './types';
 // soccer 2 (Claude 2026-11-02): the aim/shoot, keeper and passing update changes how a match comes out
 // Wave 1 (Claude 2026-11-16, studio overhaul): NBA 11, NFL 12, soccer 3, for the same match changes as
 // DRAFT_RULES in src/net/match.ts.
-const UT_RULES: Record<UtSport, number> = { nba: 11, nfl: 12, soccer: 3 };
+// Codex (OpenAI) · Astra match ratings and rules. Same accounts, card IDs, gifts and leaderboards.
+const UT_RULES: Record<UtSport, number> = { nba: 12, nfl: 13, soccer: 4 };
 const queueOf = (pool: Pool) => 'ut-' + UT_RULES[pool.sport] + '-' + pool.print;
 /** Seconds of searching before an AI squad steps in: the window is at its widest (10) from 40. */
 export const UT_AI_AFTER = 50;
@@ -1040,7 +1041,7 @@ export default function UtMatch(props: {
           rememberUtReturn('store');
           leave();
         }}
-        onPractice={SOCCER ? undefined : props.onPractice}
+        onPractice={props.onPractice}
         onAgain={() => {
           sfx.click();
           const r = setup.rung;

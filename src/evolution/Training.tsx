@@ -2,22 +2,25 @@ import { progressChanged } from '../lib/save-events';
 import { ArrowMark, DrillMark, MedalMark } from './Marks';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CELLS } from '../engine/data';
+import { campSide, campRival } from './camp-roster';
 import { pick, SPORT, SPORT_LABEL } from '../engine/sport';
 
-// Training Camp is basketball's and football's (its drills run their engines): Home doesn't offer it
-// in soccer (Claude 2026-11-01), so soccer never reaches the football branches below.
+// Astra / Codex. Soccer keeps its lazy boundary even when visiting camp.
+import { loadSoccerGame, type SoccerGame } from '../soccer-lazy';
+import { SOCCER_DRILLS, soccerReps, soccerTips } from './training';
+const SOCCER = pick({ nba: false, nfl: false, soccer: true });
 const FOOTBALL = pick({ nba: false, nfl: true, soccer: false });
-import { SLOTS, type Lineup } from '../engine/types';
 import { Hoops2, kitsFor } from '../game/hoops2/Hoops2';
 import { Football2, fbKitsFor } from '../game/football2/Football2';
 import type { Profile } from '../lib/profile';
 import { sfx } from '../lib/sound';
-import { ArenaHero } from '../ui/Hero';
+import { pixelReady } from '../game/pixel/ready';
+import { loadAttrs } from '../game/attrs';
+import { matchdayArt } from '../ui/MatchdayArt';
 import { Confetti } from '../ui/common';
 import { getPool } from '../ut/pool';
-import { lineupOf, teamsOf, type Teams } from '../ut/teams';
-import { startersComplete } from '../ut/squad';
+import { lineupOf, fiveOfSquad, offenseOfSquad, pitchCardsOf, type Teams } from '../ut/teams';
+import { setSoccerFormation, startersComplete } from '../ut/squad';
 import {
   HOOPS_DRILLS,
   FOOTBALL_DRILLS,
@@ -25,7 +28,7 @@ import {
   type DrillDef,
 } from './training';
 
-const DRILLS = FOOTBALL ? FOOTBALL_DRILLS : HOOPS_DRILLS;
+const DRILLS = pick({ nba: HOOPS_DRILLS, nfl: FOOTBALL_DRILLS, soccer: SOCCER_DRILLS });
 const STORE = 'perfect-season:training:' + SPORT;
 function bests(): Record<string, number> {
   try {
@@ -34,32 +37,24 @@ function bests(): Record<string, number> {
     return {};
   }
 }
-function sample(): Lineup {
-  const all = CELLS.flatMap((c) => c.players).sort((a, b) => a.val - b.val),
-    used = new Set<string>();
-  return Object.fromEntries(
-    SLOTS.map((slot) => {
-      const pool = all.filter((p) => p.pos.includes(slot) && !used.has(p.pid));
-      const p = pool[Math.floor((pool.length - 1) * 0.94)];
-      used.add(p.pid);
-      return [slot, p];
-    })
-  );
-}
 export function Training({
   profile,
   onExit,
   autoplay = false,
+  fromClub = false,
+  useSquad = false,
 }: {
   profile: Profile;
   onExit: () => void;
   autoplay?: boolean;
+  fromClub?: boolean;
+  useSquad?: boolean;
 }) {
   const [drill, setDrill] = useState<DrillDef | null>(null),
     [round, setRound] = useState(0),
     [results, setResults] = useState<Attempt[]>([]),
     [pressure, setPressure] = useState(0),
-    [owned, setOwned] = useState(false),
+    [owned, setOwned] = useState(useSquad),
     [teams, setTeams] = useState<Teams | null>(null),
     [records, setRecords] = useState(bests),
     [playing, setPlaying] = useState(false),
@@ -67,14 +62,16 @@ export function Training({
     [loading, setLoading] = useState(false),
     [error, setError] = useState('');
   const alive = useRef(true);
-  useEffect(
-    () => () => {
-      alive.current = false;
-    },
-    []
-  );
-  const lineup = useMemo(sample, []),
-    successes = results.filter((r) => r.success).length,
+  const [soccer, setSoccer] = useState<SoccerGame | null>(null);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+  const lineup = useMemo(() => campSide(0.94), []);
+  const [starters, setStarters] = useState<string[]>([]);
+  const rivals = useMemo(() => campRival(pressure, starters.length > 0 ? starters :
+    Object.values(lineup).map((p) => p!.pid)), [pressure, starters, lineup]);
+  const successes = results.filter((r) => r.success).length,
     done = results.length >= 10;
   useEffect(() => {
     if (!done || !drill) return;
@@ -94,6 +91,16 @@ export function Training({
     setError('');
     try {
       let t: Teams | null = null;
+      let skip: string[] = [];
+      // Start loading during the briefing instead of revealing a dark court under a live clock.
+      void pixelReady(SPORT);
+      if (!SOCCER) void loadAttrs();
+      if (SOCCER) {
+        const game = soccer ?? await loadSoccerGame();
+        if (!alive.current) return;
+        setSoccer(game);
+        setSoccerFormation(profile.ut.formation);
+      }
       if (owned) {
         const p = await getPool();
         const cards = Object.fromEntries(
@@ -108,9 +115,13 @@ export function Training({
           throw new Error(
             'Fill your Ultimate Team starters first, or use the camp squad.'
           );
-        t = teamsOf(SPORT, cards, cards, 'camp');
+        skip = Object.values(cards).map((c) => c.line.pid);
+        if (SOCCER) t = { soccerCards: { us: pitchCardsOf(cards), them: [] } };
+        else if (FOOTBALL) t = { offense: offenseOfSquad(cards, 'camp') };
+        else t = fiveOfSquad(cards);
       }
       if (!alive.current) return;
+      setStarters(skip);
       setTeams(t);
       setDrill(d);
       setResults([]);
@@ -128,7 +139,7 @@ export function Training({
   const attempt = (a: Attempt) =>
     setResults((r) => (r.length < 10 ? [...r, a] : r));
   if (brief && drill) {
-    const tips = FOOTBALL
+    const tips = SOCCER ? soccerTips(drill.id) : FOOTBALL
       ? drill.id === 'kick'
         ? [
             'Tap KICK on the gold button to start the meter.',
@@ -138,7 +149,8 @@ export function Training({
         : drill.id === 'run'
           ? [
               'Choose your run, then tap SNAP.',
-              'The left stick steers. Push past its ring to burst.',
+              'Steer toward the gap. Teal means open, orange means closing.',
+              'Turn upfield and push past the ring to burst.',
               'JUKE, SPIN and POWER sit on the right.',
             ]
           : [
@@ -150,7 +162,7 @@ export function Training({
           'Use the left stick to move. Push to sprint.',
           drill.id === 'pass'
             ? 'Point the stick at a teammate, then PASS.'
-            : 'Hold SHOOT to rise; release in the green.',
+            : 'Hold SHOOT to rise. Let go at the notch.',
           drill.id === 'finish'
             ? 'Attack the rim before you hold SHOOT.'
             : drill.id === 'pass'
@@ -159,7 +171,7 @@ export function Training({
         ];
     return (
       <div className="screen evo-screen camp-results camp-brief">
-        <span className="eyebrow">TEN REPS. YOUR NEXT LEVEL.</span>
+        <span className="eyebrow">DRILL BRIEFING · 10 REPS</span>
         <div className="camp-medal">
           <DrillMark drill={drill.id} />
         </div>
@@ -192,16 +204,30 @@ export function Training({
     );
   }
   if (playing && drill && !done) {
+    if (SOCCER && soccer) {
+      const ourClub = { name: 'Camp', abbr: 'YOU', c1: '#19e3c9', c2: '#082f38' };
+      const rivalClub = { name: 'Training', abbr: 'DEF', c1: '#9b7bff', c2: '#5b3fd1' };
+      const us = teams?.soccerCards ? soccer.cardSquad(teams.soccerCards.us, ourClub) : soccer.draftSquad(lineup, ourClub);
+      // A fixed sparring team for each pressure level. A keeper upgrade on your roster should
+      // never strengthen the keeper you face in a finishing drill.
+      const them = soccer.draftSquad(rivals, rivalClub);
+      return <soccer.Soccer2 key={round} us={us} them={them} rivalName="DRILL" rival={null}
+        kits={soccer.soccerKitsFor(null, null)} seed={'camp:' + drill.id + ':' + round}
+        attacks={10} deal={soccerReps(drill.id)} defIQ={pressure} shootout={false} practice={{ drill: drill.id, target: drill.target, onAttempt: attempt }}
+        autoplayHook={autoplay} timeScale={autoplay && import.meta.env.DEV ? 5 : 1}
+        onProgress={() => {}} onDone={() => {}} quitNote="Return to camp. Your personal best stays."
+        onQuit={() => setPlaying(false)} />;
+    }
     const common = {
       seed: 'camp:' + drill.id + ':' + round,
-      rivalName: 'TRAINING',
+      rivalName: 'CAMP',
       rival: null,
       defIQ: pressure,
       autoplayHook: autoplay,
       timeScale: autoplay && import.meta.env.DEV ? 5 : 1,
       onProgress: () => {},
       onDone: () => {},
-      practice: { drill: drill.id, onAttempt: attempt },
+      practice: { drill: drill.id, target: drill.target, good: successes, onAttempt: attempt },
     };
     return (
       <>
@@ -210,9 +236,8 @@ export function Training({
             key={round}
             {...common}
             lineup={teams ? undefined : lineup}
-            rivalLineup={lineup}
+            rivalLineup={rivals}
             offense={teams?.offense}
-            rivalDefense={teams?.rivalDefense}
             drives={10}
             ourKit={fbKitsFor('#082f38', '#19e3c9').home}
             theirKit={fbKitsFor('#8e6c32', '#f5b83d').away}
@@ -230,9 +255,8 @@ export function Training({
             key={round}
             {...common}
             lineup={teams ? undefined : lineup}
-            rivalLineup={lineup}
+            rivalLineup={rivals}
             five={teams?.five}
-            rivalFive={teams?.rivalFive}
             possessions={10}
             ourKit={kitsFor('#082f38', '#19e3c9').home}
             theirKit={kitsFor('#8e6c32', '#f5b83d').away}
@@ -240,7 +264,7 @@ export function Training({
           />
         )}
         {createPortal(
-          <div className="camp-overlay">
+          <div className={FOOTBALL ? "camp-overlay" : "camp-overlay camp-hoops"}>
             <button
               aria-label="Leave training"
               onClick={() => setPlaying(false)}
@@ -326,28 +350,20 @@ export function Training({
     <div className="screen evo-screen camp-screen">
       <header className="evo-top">
         <button onClick={onExit} aria-label="Leave Training Camp">
-          ← HOME
+          ← {fromClub ? 'CLUB' : 'HOME'}
         </button>
-        <span>THE WORK BEFORE THE WIN</span>
+        <span>TRAINING CAMP</span>
         <b>{SPORT_LABEL[SPORT]}</b>
       </header>
       <div className="evo-scroll">
-        <ArenaHero>
-          <div className="camp-hero">
-            <span className="eyebrow">WELCOME TO THE LAB</span>
-            <h1 className="disp">
-              GREATNESS
-              <br />
-              <em>STARTS HERE.</em>
-            </h1>
-            <p>No record. No pressure. Just your next level.</p>
-            <span className="camp-stamp">
-              TRAINING
-              <br />
-              <b>CAMP</b>
-            </span>
+        <div className={'camp-hero matchday-art art-' + SPORT}>
+          <img className="matchday-photo" src={matchdayArt[SPORT]} alt="" draggable="false" />
+          <div className="camp-title">
+            <span className="eyebrow">PRACTICE · 10 REPS</span>
+            <h1 className="disp">TRAINING<br /><em>CAMP</em></h1>
+            <p>Beat your best. Keep your record.</p>
           </div>
-        </ArenaHero>
+        </div>
         <div className="camp-controls">
           <div>
             <span className="eyebrow">YOUR ROSTER</span>
@@ -385,7 +401,7 @@ export function Training({
               style={{ '--drill-index': i } as React.CSSProperties}
             >
               <div className="drill-visual" aria-hidden="true">
-                <div className={'drill-court ' + (FOOTBALL ? 'football' : '')} />
+                <div className={'drill-court ' + pick({ nba: '', nfl: 'football', soccer: 'soccer' })} />
                 <b>
                   <DrillMark drill={d.id} />
                 </b>

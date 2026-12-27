@@ -289,7 +289,7 @@ export function Store(props: {
                   // Claude (packs-1 fix): a reward pack from a newer build says so before the tap (it stays saved)
                   knownPack(props.sport, p.kind) ? (
                     <button key={p.id} className="ut-mine-pack" onClick={() => props.onPending(p.id)} aria-label={'Open your ' + packName(props.sport, p.kind)}>
-                      <PackArt kind={p.kind} label={SHORT[p.kind.split(':')[0]] ?? 'PACK'} sport={props.sport} small />
+                      <PackArt kind={p.kind} label={SHORT[p.kind.split(':')[0]] ?? (p.kind.startsWith('event-spotlight:') ? 'SPOTLIGHT' : 'PACK')} sport={props.sport} small />
                       <b>{packName(props.sport, p.kind).replace(/ Pack$/, '')}</b>
                       <i className="ut-open">OPEN</i>
                     </button>

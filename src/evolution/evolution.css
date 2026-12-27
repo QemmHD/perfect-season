@@ -386,7 +386,8 @@
   padding: 10px;
   font-weight: 800;
   font-size: 10px;
-  min-height: 38px;
+  min-height: 42px;
+  min-width: 42px;
 }
 .camp-overlay > span {
   margin: auto;
@@ -397,6 +398,22 @@
   text-align: center;
   gap: 3px;
   max-width: 210px;
+}
+/* Codex · Astra. The hoops scoreboard already tracks goals and reps.
+   Reserve the area directly beneath it for the rim and the shot arc. */
+.camp-hoops {
+  justify-content: space-between;
+}
+.camp-hoops > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.camp-overlay > button[aria-label="Restart drill"] {
+  font-size: 18px;
+  padding: 6px;
 }
 .camp-overlay b {
   font-size: 10px;
@@ -1319,3 +1336,14 @@ button:disabled {
 .cloud-save-status.is-conflict,.cloud-save-status.is-offline,.cloud-save-status.is-blocked{color:var(--gold);background:rgba(255,196,62,.06)}
 .cloud-save-includes{display:flex;flex-direction:column;gap:9px;margin:22px 0;padding:16px;border:1px solid var(--line);border-radius:14px;color:var(--sub);font-size:12px}
 .cloud-save-includes b{color:var(--teal);font-size:10px;letter-spacing:.15em;margin-bottom:5px}.cloud-save-panel .btnrow{flex-wrap:wrap}
+
+/* Astra. The pitch shares the same isometric tile as the court and gridiron. */
+.drill-court.soccer {
+  background: repeating-linear-gradient(90deg, #0d735d88 0 13%, #08705d22 13% 26%),
+    linear-gradient(transparent 49%, #70ffef80 49% 51%, transparent 51%);
+}
+.drill-court.soccer::before {
+  left: 50%; top: 50%; width: 30%; height: 21%; border: 1px solid currentColor;
+  border-radius: 50%; transform: translate(-50%, -50%);
+}
+.drill-court.soccer::after { border-radius: 0; width: 56%; height: 15%; left: 22%; }

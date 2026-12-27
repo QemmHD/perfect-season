@@ -110,6 +110,7 @@ export function matchLook(sport: Sport, ref: Ref | null, kit: KitColors, ctx: Ma
   const app = ref ? appearanceFor(sport, ref.pid, ref.season, { pos: ctx.pos, span: ref.span }) : appearanceFor(sport, ctx.id ?? '', undefined, { pos: ctx.pos });
   const { htIn, wt } = buildOf(sport, ctx);
   const look = fromApp(sport, app, kit, htIn, wt, ctx.num);
+  if (ref) look.season = ref.season;
   const longSleeves = app.armL === 'long' && app.armR === 'long';
   pickFor(sport, {
     nba: () => undefined,
@@ -136,10 +137,11 @@ function lum(c: string): number {
 }
 
 /** A card's look: his season's colours (club colours only, no real kits) and his record for that season. */
-export function cardLook(line: CardLine): AppLook {
+export type PortraitLine = Pick<CardLine, 'sport' | 'pos' | 'pid' | 'season' | 'num' | 'ht' | 'wt' | 'c1' | 'c2'> & Partial<Pick<CardLine, 'name' | 'abbr'>>;
+export function cardLook(line: PortraitLine, span?: [number, number]): AppLook {
   const sport = line.sport;
   const keeper = line.pos[0] === 'GK';
-  const app = appearanceFor(sport, line.pid, line.season, { pos: line.pos[0] });
+  const app = appearanceFor(sport, line.pid, line.season, { pos: line.pos[0], span });
   const { htIn, wt } = buildOf(sport, { ht: line.ht, wt: line.wt, pos: line.pos[0] });
   // pants: white against a dark jersey, the trim colour against a light one
   const fbPants = lum(line.c1) < 0.5 ? '#e8e8e4' : line.c2;
@@ -150,6 +152,9 @@ export function cardLook(line: CardLine): AppLook {
     soccer: { jersey: shirt, trim: keeper ? '#16161c' : line.c2, shorts: keeper ? shirt : lum(line.c2) > 0.75 ? line.c2 : line.c1, socks: shirt, shoes: '#1b1b1f', gloves: keeper ? '#f2f2ee' : undefined },
   });
   const look = fromApp(sport, app, kit, htIn, wt, line.num);
+  look.season = line.season;
+  look.club = line.abbr;
+  look.name = line.name;
   const longSleeves = app.armL === 'long' && app.armR === 'long';
   pickFor(sport, {
     nba: () => undefined,
