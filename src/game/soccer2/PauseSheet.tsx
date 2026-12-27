@@ -81,7 +81,13 @@ export function PauseSheet({ online, rivalName, quitNote = 'It counts as a loss.
                 <b>Give and go.</b> Pass on the sprint. Your player runs for the return.
               </li>
               <li>
-                <b>Beat a marker.</b> Flick sideways on the pitch to cut. Flick on empty grass just before a low pass arrives to turn on your first touch. Slow down to shield the ball.
+                <b>Beat a marker.</b> Aim sideways and tap CUT, or flick sideways on grass. Try it just as a low pass arrives. Slow down to shield the ball.
+              </li>
+              <li>
+                <b>Run into space.</b> Move forward and tap PUSH. The next touch is longer, so defenders can steal it. Line up a pass or shot as you run onto it.
+              </li>
+              <li>
+                <b>Second chances.</b> Tap CHASE after a loose touch or rebound. Steer away to take over.
               </li>
               <li>
                 <b>Power strike.</b> Swipe up on empty grass and hold. Stay straight for AUTO or slide sideways to aim. Release in the green. Leave room for the longer wind-up.
@@ -110,14 +116,16 @@ export function PauseSheet({ online, rivalName, quitNote = 'It counts as a loss.
               <dd>Tap a teammate to pass. Tap the next as the ball arrives.</dd>
               <dt>Call a run</dt>
               <dd>Swipe up on a teammate. Angle the swipe to pick his lane.</dd>
-              <dt>Cut</dt>
-              <dd>Flick sideways on grass while dribbling or just before a low pass arrives. Each cut costs stamina.</dd>
+              <dt>D · Skill</dt>
+              <dd>Aim sideways and tap CUT, or flick across grass. Run forward and tap PUSH for a longer touch. Both cost stamina.</dd>
+              <dt>D · Chase</dt>
+              <dd>Tap to sprint after a loose ball. Change direction to cancel.</dd>
               <dt>Power strike</dt>
               <dd>Swipe up on grass and hold for AUTO. Slide to pick a post. Release on green.</dd>
               <dt>Free kick</dt>
               <dd>B crosses, C plays it short, D or a swipe bends it.</dd>
               <dt>Keyboard</dt>
-              <dd>Arrows run, Shift sprints, Space shoots, J passes, K plays through, Q/E cut, R calls a run, X powers up, Esc pauses.</dd>
+              <dd>Arrows run, Shift sprints, Space shoots, J passes, K plays through, F uses the skill button, Q/E cut, R calls a run, X powers up, Esc pauses.</dd>
             </dl>
             {back}
           </>

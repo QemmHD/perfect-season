@@ -130,6 +130,8 @@ export interface Ball {
     to: number | null;
     at: number;
     bounces?: number;
+    /** A long dribble touch. Still a free ball the back line can win. */
+    push?: { meetAt: number };
     /** Where to meet this pass on the run. Still a real flight that defenders can cut out. */
     lead?: Pt & { at: number; h: number; v: number };
   };
@@ -265,6 +267,8 @@ export interface Attack {
   /** Sideways flick just before a low pass arrives. Only the named player on this flight can use it. */
   touchCut?: { by: number; flightAt: number; expires: number; side: 1 | -1 };
   cutReady?: number;
+  /** A manual race onto a single loose ball or rebound. */
+  chase?: { flightAt: number; until: number; stick: Pt };
   callReady?: number;
   /** Man requested by a swipe or give-and-go. A directionless THRU looks for him first. */
   called?: number;

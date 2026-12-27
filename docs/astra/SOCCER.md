@@ -7,7 +7,9 @@ Codex (OpenAI), 27 December 2026. This update keeps Perfect Season's seven attac
 | Play | With your thumbs | What to watch |
 | --- | --- | --- |
 | Turn inside | Ease off the sprint ring, then steer across the defender. | A light touch keeps the ball near your feet. Holding sprint pushes it ahead into tackle range. |
-| Cut past a marker | Flick sideways on the pitch. | The carrier takes a short lateral step before accelerating. Wait for the defender to commit. Each cut costs stamina and has a short recovery. |
+| Cut past a marker | Point sideways and tap CUT or flick sideways on the pitch. With a centered stick, CUT picks the side away from a challenge. | The carrier takes a short lateral step before accelerating. Wait for the defender to commit. Each cut costs stamina and has a short recovery. |
+| Attack open space | Aim forward, including diagonally, and tap PUSH. | The ball skips ahead. Start a pass or shot as you run onto it. A defender in the lane can take it. |
+| Recover a second ball | Tap CHASE when a tackle, spill or rebound leaves the ball loose. | The controlled attacker sprints towards the rolling or bouncing ball. Change direction to break off. |
 | Turn on your first touch | Keep the stick pointing upfield and flick left or right on empty grass just before a low pass arrives. | A small pair of chevrons beside your receiver shows the chosen side. He stays on his run, then plants and cuts. The defender can still tackle him. |
 | Send a runner | Swipe up from a teammate or his edge arrow. Angle the swipe to choose his lane. | Release the stick and tap THRU to find that runner, or point at someone else to change the pass. Time the kick before he breaks the line. |
 | Give and go | Sprint forward, play a short PASS, then tap THRU with the stick centered. | The original passer attacks the space beyond his marker. The return can still be intercepted. |
@@ -15,7 +17,7 @@ Codex (OpenAI), 27 December 2026. This update keeps Perfect Season's seven attac
 | Find the corner | Hold SHOOT, drag toward a post, release in green. Holding still lets the game suggest a side. | A screened keeper still has teammates who can block the shot. Open the lane first. |
 | Hit a power shot | Swipe up from empty grass and hold. Stay straight for AUTO, or slide sideways to pick a post. Release in the green. | The ball travels faster. The longer wind-up, greater spread and narrower green reward finding room first. |
 
-Open Pause → Controls or How to Play for the in-game guide. The joystick and buttons own their touches. Pitch swipes begin on the field. A free kick still accepts a sideways bend and the BEND button. Keyboard controls include arrows or WASD, Shift to sprint, J to pass, K for through balls, Space to shoot, Q/E to cut, R to call a run, X for power and Escape to pause.
+Open Pause → Controls or How to Play for the in-game guide. The joystick and buttons own their touches. Pitch swipes begin on the field. A free kick still accepts a sideways bend and the BEND button. Keyboard controls include arrows or WASD, Shift to sprint, J to pass, K for through balls, Space to shoot, F to use the current footwork button, Q/E to cut, R to call a run, X for power and Escape to pause.
 
 ## How play changed
 
@@ -48,6 +50,29 @@ Codex (OpenAI) extended the existing sideways cut to an incoming ground or throu
 In a drill with the stick forward, equal 80-grade sides and 36 returns to midfield, a sideways flick about 111 ms before contact previously left the receiver almost straight ahead. He now averages 1.01 m toward the chosen side and 1.35 m forward after 400 ms, matching a flick on the exact frame of contact. With an active defender starting about two metres ahead, that defender was still within 1.5 m on 26 of 36 attempts. At DRI 60 and 95 the lateral movement averaged 0.90 m and 1.07 m. No defender is frozen or pushed away by the command.
 
 The [pitch renderer](../../src/game/soccer2/render.ts) uses the [shared receive mark](../../src/game/pixel/receive-mark.ts) for a pending turn. A second controlled exercise covered 432 low receptions across ground and through passes, left and right cuts, a neutral or forward stick and DRI 60, 80 or 95. The ball was within 2.7 m when the command was issued and there was no defensive interference. All 432 commands took effect on contact. Mobile Chromium and WebKit tests used synthetic pointer events and fixed simulation steps for precise timing. They checked both directions, swipes spanning reception, later cuts, cancellation, small drags and distant attempts. The controls sheet stayed within the viewport at 390×844, 320×568 and 740×360.
+
+## Open play and recovery follow-up
+
+Codex (OpenAI) added a fourth right-thumb action in [Soccer2.tsx](../../src/game/soccer2/Soccer2.tsx) using the existing D position in [controls.ts](../../src/game/soccer2/controls.ts). Its label changes as the ball moves. A dim SKILL means the action is cooling down or unavailable. The same button still cycles BEND at a free kick and stays off corners and penalties. Pause → Controls and How to play explain how to use it.
+
+- CUT and a sideways flick share the same planted turn, including the existing short window at the end of a low pass. No second cut can stack during recovery.
+- PUSH lets the ball leave the boot. Pace, momentum and close control set a shallow skipping touch. A clear lane can get the player off the mark faster. A defender, keeper or teammate may reach the free ball first. A returning pass or timed finish can be prepared on the following stride. Both depend on reaching the ball. PUSH reserves enough stamina for the sprint and shares the cut recovery timer.
+- CHASE tracks a loose ball for up to 1.8 seconds using the normal speed, stamina, collision and contact rules. It ends on a change of direction, new flight, possession, pause or restart. The seven-chance format still gives each player control of their attacks. Challenges in open play come from the opposing team's defenders.
+- An ordinary low pass to a teammate now uses the actual ball path to meet him near the intended spot. Longer ground passes leave the boot a little firmer. A receiver on a forward run can keep moving instead of running back to the passer. The existing THRU command still leads the runner farther into space. Only human passes use the new weight and reception logic. No saved data or network message fields changed.
+
+### Verification of this follow-up
+
+During a Cloud outage I loaded the TypeScript sources into a standalone V8 runtime and transpiled them with the TypeScript 4.9 compiler. A small synchronous matcher harness ran the engine and repository test bodies for Astra flow (44), controls (14), rules (20) and golden (3). All 81 passed, including the original 60 attack, 20 match and 50 shootout fingerprints. I also checked types in an isolated program for the pure engine modules. These checks exclude the full app build, Vitest runner, browser rendering and physical phone input. The device checks in the earlier verification section below predate this follow-up.
+
+| Seeded exercise | Observation |
+| --- | --- |
+| Open 25 m low pass to a receiver moving forward at 6 m/s, 20 synthetic elevens | Mean reception changed from 1.7 m behind the starting point to 3.9 m ahead. All 20 received the ball. |
+| Tapped low passes to all available teammates on both sides in build, counter and wide starts, maximum defensive IQ | 221 of 260 reached the intended receiver, compared with 243 before. There were 22 receptions moving back faster than 0.5 m/s, down from 123. The defense gets more time to contest a longer pass. |
+| PUSH from a run against one defender 3.1 m ahead, 24 trials per lane | Straight into the defender, 0 of 24 escaped. With the defender offset 1.8 m, 24 of 24 kept the ball and gained over 5 m. |
+| Isolated glancing tackle with no covering defender, 66 loose balls | At 1.67 seconds the neutral stick recovered none. Manual steering and CHASE with a 167 ms reaction both recovered all 66. |
+| Open PUSH with DRI 54, 82 or 95 and next command at 0, 10 or 20 frames | All 162 queued ground passes and 162 timed finishes fired on contact. This measures whether the input fired. |
+
+These are controlled exercises. Real match conversion rates will vary. Recheck the controls at 320 px, on WebKit and on device before release.
 
 ## Cards, saves and online matches
 
@@ -120,9 +145,11 @@ The primary reference was EA SPORTS FC Mobile. These are design comparisons. Per
 | [FC Mobile 26 gameplay update](https://www.ea.com/games/ea-sports-fc/fc-mobile/news/fc-mobile-26-update-gameplay) | How do lofted balls, crossing under pressure and physical headers stay contestable? | Long lofts trade speed and accuracy for height. Crosses consider the nearest marker. Headers consider position relative to the ball. |
 | [FC Mobile 27 update](https://www.ea.com/games/ea-sports-fc/fc-mobile/news/fc-mobile-27-update) | Can attackers check their run and defenders avoid a single rushing pack? | Runners brake near the line. The closest defender presses, another covers, and the others mark. |
 
+The fourth action also draws on the FC Mobile gameplay deep dive above, particularly its knock-on and the cost of consecutive skills. The [eFootball mobile manual](https://img.konami.com/efootball/s/img/manual/ef23_mobile_manual_en.pdf) was a secondary reference for sharp touches and steering. This game uses a contextual tap, a separate field flick and its own ball simulation.
+
 Secondary references were the [FC 26 console gameplay notes](https://www.ea.com/games/ea-sports-fc/fc-26/news/pitch-notes-fc26-gameplay-deep-dive) on first-time passing and the [public FC player breakdown](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/kylian-mbappe/231747) showing how pace, agility, balance and ball control can differ on one player. The console ratings are a qualitative cross-check. The engine uses the game's own available attributes and does not purport to match proprietary FC Mobile data.
 
-## Verification
+## Verification before the open play follow-up
 
 [The audit script](../../scripts/audit_astra_soccer.ts) uses fixed seeds and the same historical squad fixtures as [the soccer harness](../../scripts/soccer/lib.ts). Each level uses 150 pairs across build-up, counter and wide starts, 450 chances per policy. The sprint script runs straight at goal, holds sprint while it has stamina, aims with assist and tries to shoot at 16 m with 60 ms timing jitter. The passing pilot uses the same 0.68 decision skill at each level. The solo rival uses its level's skill. All-Star is an intermediate test point of 0.76 skill and 0.5 defense. Ultimate Team matchups can vary in strength. These are per-chance scripted outcomes, with no claims about real players' win rates.
 

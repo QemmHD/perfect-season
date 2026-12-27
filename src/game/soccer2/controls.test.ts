@@ -154,13 +154,15 @@ describe('where a touch lands (C3)', () => {
 });
 
 describe('the cluster', () => {
-  it('never offers more than four targets; A is always SHOOT when it holds anything; D is empty in open play (TRICK is soccer-6)', () => {
+  it('never offers more than four targets; A is always SHOOT when it holds anything; D offers a skill in open play and bend on a free kick', () => {
     for (const phase of PHASES) {
       const s: Slots = slotsFor(phase);
       expect(targetsOf(s).length).toBeLessThanOrEqual(4);
       if (s.A) expect(s.A.act).toBe('shoot');
     }
-    expect(slotsFor('attack').D).toBeNull();
+    expect(slotsFor('attack').D).toEqual({ act: 'skill', label: 'CUT' });
+    expect(slotsFor('penalty').D).toBeNull();
+    expect(slotsFor('corner').D).toBeNull();
     expect(slotsFor('attack').C?.act).toBe('thru');
     expect(slotsFor('attack').B?.act).toBe('pass');
     expect(slotsFor('penalty').B).toBeNull();

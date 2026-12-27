@@ -15,7 +15,7 @@ import { soccerFeedback, type PlayFeedback } from '../play-feedback';
 // says why. Claude 2026-11-16 (studio overhaul soccer-2, Game Design V2 A.5): the shared control
 // grammar. A floating stick under the left thumb (push past its ring to sprint, so SPRINT leaves the
 // right thumb), the A/B/C/D cluster on the V2 geometry (A SHOOT, B PASS, C THRU with a lofted hold, D
-// for set pieces now and TRICK later), tap a teammate to pass, the score bug "YOU 1 · 67' · 5/7 · 1
+// for set pieces and contextual footwork), tap a teammate to pass, the score bug "YOU 1 · 67' · 5/7 · 1
 // RIV" with its clock line, the toast line in place of the hint over the goal, and the pause sheet
 // with QUIT (solo) and FORFEIT (online). Claude 2026-11-16 (soccer-3, V2 B.3.3, B.3.7, B.0.4): the camera
 // frames the V2 action-safe box (read from the page), the juice goes through fx.ts (hit-stop, trauma,
@@ -39,7 +39,7 @@ import { useInputInterrupt } from '../useInputInterrupt';
 import { WaitLine } from '../Wait';
 import { decide, pilot } from './autopilot';
 import { finalShot } from './finishing';
-import { bendCurl, callRun, cancelQueued, cancelShoot, ctrlOf, cutWithBall, GX, kickOff, pass, passPlan, passTarget, PL, PW, pressDrive, pressShoot, releaseShoot, setAim, setCurl, setSprint, settle, shotVerdict, snapAim, step, timingWord } from './engine';
+import { bendCurl, callRun, cancelQueued, cancelShoot, ctrlOf, cutWithBall, footSkill, type FootSkill, playSkill, GX, kickOff, pass, passPlan, passTarget, PL, PW, pressDrive, pressShoot, releaseShoot, setAim, setCurl, setSprint, settle, shotVerdict, snapAim, step, timingWord } from './engine';
 import type { SoccerKits } from './kits';
 import { attackFor, ATTACKS, END_TEXT, isStoppage, minuteOf, newMatch, recordAttack, SCENARIO_HINTS, SCENARIO_NAMES, scenarioToast, SET_PIECE_WAIT, setPieceCountdown, totalOf, type Match } from './match';
 import { SoccerRenderer } from './render';
@@ -82,7 +82,8 @@ const ORDINAL = ['', '1ST', '2ND', '3RD', '4TH', '5TH', '6TH', '7TH'];
 const TIPS = {
   move: 'PASS · it goes where the stick points',
   run: 'RUN · swipe up on a teammate',
-  cut: 'CUT · flick sideways on the pitch',
+  cut: 'CUT · tap or flick sideways on grass',
+  push: 'PUSH · run forward, tap into space',
   drive: 'POWER · swipe up on grass, hold',
   exchange: 'SPRINT + PASS · run for the return',
   corner: 'CROSS · the stick picks your man',
@@ -241,6 +242,10 @@ export function Soccer2({
   const [shooting, setShooting] = useState(false);
   /** the buttons held down now (their pressed look) */
   const [held, setHeld] = useState<Partial<Record<SlotId, boolean>>>({});
+  // Only render the slot again on an actual change. Preserve its DOM key
+  // through a press so a PUSH turning into a loose ball keeps pointer capture.
+  const skillRef = useRef<FootSkill>('cut');
+  const [skill, setSkill] = useState<FootSkill>('cut');
   const [wide, setWide] = useState(false);
   const [compact, setCompact] = useState(false);
   /** the score bug's clock line (the attack's time left), written each frame without a render */
@@ -327,6 +332,8 @@ export function Soccer2({
     sprintPointer.current = null;
     swipe.current = null;
     setHeld({});
+    skillRef.current = 'cut';
+    setSkill('cut');
     setShooting(false);
     const a = atkRef.current;
     if (a) {
@@ -387,7 +394,7 @@ export function Soccer2({
     else if (sc === 'freekick') tip('fk', TIPS.fk);
     else if (sc === 'penalty') tip('pen', TIPS.pen);
     else {
-      const next = (['move', 'run', 'cut', 'drive', 'exchange'] as const).find((k) => !hinted.current.has(k));
+      const next = (['move', 'run', 'cut', 'drive', 'push', 'exchange'] as const).find((k) => !hinted.current.has(k));
       if (next) tip(next, TIPS[next]);
     }
   };
@@ -419,6 +426,8 @@ export function Soccer2({
       }
       else if (e === 'control' || e === 'chest') sfx.catch();
       else if (e === 'cut') sfx.whoosh();
+      else if (e === 'push') sfx.kick();
+      else if (e === 'chase') sfx.click();
       else if (e === 'heavy-touch' && swipe.current?.incoming) swipe.current = null;
       else if (e === 'bounce') sfx.bounce();
       else if (e === 'save-catch' || e === 'claim' || e === 'smother') {
@@ -438,7 +447,7 @@ export function Soccer2({
       else if (e === 'poke') {
         sfx.tackle(0.22);
         shootCancel();
-        say('LOOSE BALL', 'plain', 520);
+        say('LOOSE BALL · TAP CHASE', 'plain', 720);
       }
       else if (e === 'beat') {
         swell(0.5);
@@ -936,6 +945,11 @@ export function Soccer2({
     // actual move, so an intercepted pass never plays a successful cut.
     if (a && live() && cutWithBall(a, side)) haptic('tick');
   };
+  const doFootwork = () => {
+    const a = atkRef.current;
+    if (!a || !live() || swipe.current || shotPointer.current !== null || passDown.current || thruDown.current) return false;
+    return playSkill(a, steerNow());
+  };
   // keyboard: arrows/WASD run, Space shoot, J pass, K through ball, Shift sprint, Esc pause
   useEffect(() => {
     if (autoplayHook) return;
@@ -955,6 +969,7 @@ export function Soccer2({
         else shootDown('key');
       } else if (k === 'j') doPassDown('key');
       else if (k === 'k') doThruDown('key');
+      else if (k === 'f') doFootwork();
       else if (k === 'x') shootDown('drive-key', 0, 0, performance.now(), true);
       else if (k === 'q' || k === 'e') cut(k === 'q' ? -1 : 1);
       else if (k === 'r' && atkRef.current) {
@@ -979,7 +994,7 @@ export function Soccer2({
     };
   }, []);
   // The stick and the action cluster handle their own pointers. Only a pointer
-  // originating on the pitch may start a run, cut or driven strike.
+  // originating on the pitch can produce a field swipe.
   const fieldDown = (e: React.PointerEvent) => {
     const a = atkRef.current;
     if (!a || !live() || swipe.current || e.button !== 0 || shotPointer.current !== null || passDown.current || thruDown.current) return;
@@ -1155,6 +1170,13 @@ export function Soccer2({
         countdownRef.current = null;
         setCountdown(null);
       }
+      if (a && u === 'live' && !pausedRef.current && !a.end && !autoplayHook) {
+        const next = footSkill(a, steerNow());
+        if (next !== skillRef.current) {
+          skillRef.current = next;
+          setSkill(next);
+        }
+      }
       // the camera's frame: the action-safe box and the rects a name tag must keep off (from the page,
       // re-read every half second and on a resize), and Clutch
       if (frameN++ % 30 === 0 || renderer.frameInfo.safe === null) readFrame(wrap, canvas);
@@ -1253,6 +1275,7 @@ export function Soccer2({
   const phase: ControlPhase = sp === 'penalty' || ui === 'so-kick' ? 'penalty' : sp === 'corner' ? 'corner' : sp === 'freekick' ? 'freekick' : 'attack';
   const go: Slot = { act: 'shoot', label: ui === 'intro' ? 'KICK OFF' : usKicking.current ? 'STEP UP' : 'READY' };
   const slots: Slots | null = autoplayHook || !a || ui === 'loading' ? null : intro ? { A: go, B: null, C: null, D: null } : playing ? slotsFor(phase) : null;
+  if (slots?.D?.act === 'skill') slots.D.label = skill === 'wait' ? 'SKILL' : skill.toUpperCase();
   const bendK: -1 | 0 | 1 = !a || Math.abs(a.curl) < 0.05 ? 0 : Math.sign(a.curl) === Math.sign(bendCurl(-1)) ? -1 : 1;
 
   // the toast line (V-3: it replaces the hint over the goal): the countdown, a tip, the attack's line
@@ -1291,6 +1314,7 @@ export function Soccer2({
     }
     let took = false;
     if (sl.act === 'shoot') took = shootDown(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+    else if (sl.act === 'skill') took = doFootwork();
     else if (sl.act === 'pass') {
       doPassDown(e.pointerId);
       took = passDown.current?.id === e.pointerId;
@@ -1305,7 +1329,7 @@ export function Soccer2({
     if (!took) return;
     haptic('tick');
     press(id, true);
-    if (sl.act === 'shoot' || sl.act === 'pass' || sl.act === 'thru') capturePointer(e);
+    if (sl.act === 'shoot' || sl.act === 'pass' || sl.act === 'thru' || sl.act === 'skill') capturePointer(e);
   };
   const slotUp = (id: SlotId, sl: Slot, e: React.PointerEvent<HTMLButtonElement>) => {
     slotPointerAt.current = performance.now();
@@ -1333,6 +1357,7 @@ export function Soccer2({
       doThruUp('key');
     } else if (sl.act === 'cross' || sl.act === 'short') setPiecePass(sl.act === 'cross');
     else if (sl.act === 'bend') cycleBend();
+    else if (sl.act === 'skill') doFootwork();
   };
   const slotCancel = (id: SlotId, sl: Slot, pointer: number) => {
     if (sl.act === 'shoot' && pointer === shotPointer.current) shootCancel();
@@ -1434,11 +1459,13 @@ export function Soccer2({
             const tone = id === 'A' ? 'gold' : id === 'B' ? 'teal' : 'glass';
             return (
               <button
-                key={id + sl.act + sl.label}
+                key={sl.act === 'skill' ? id + sl.act : id + sl.act + sl.label}
                 type="button"
                 className={'sc2-ctl sc2-ctl-' + id.toLowerCase() + ' tone-' + tone + (held[id] || (sl.act === 'shoot' && shooting) ? ' down' : '') + (intro ? ' go' : '')}
                 data-slot={id}
                 data-act={sl.act}
+                data-skill={sl.act === 'skill' ? skill : undefined}
+                aria-disabled={sl.act === 'skill' && skill === 'wait' ? true : undefined}
                 aria-label={bend ? 'Bend: ' + (bendK === 0 ? 'straight' : bendK < 0 ? 'left' : 'right') + '. Tap to change' : sl.label + (sl.sub ? ' (' + (sl.hold ? 'hold: ' : '') + sl.sub.toLowerCase() + ')' : '')}
                 onPointerDown={(e) => slotDown(id, sl, e)}
                 onPointerMove={sl.act === 'shoot' ? (e) => shootDrag(e.pointerId, e.clientX, e.clientY) : undefined}

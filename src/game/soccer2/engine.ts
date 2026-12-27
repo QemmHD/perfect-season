@@ -540,24 +540,118 @@ export function callRun(a: Attack, id: number, slope = 0): boolean {
   return true;
 }
 
+/** Astra (Codex, OpenAI). This is the fourth button's *current* action.
+ * The turf flick still cuts either way regardless of the stick. */
+export type FootSkill = 'cut' | 'push' | 'chase' | 'wait';
+
+function canChase(a: Attack): boolean {
+  const f = a.ball.flight;
+  return a.phase === 'live' && !a.end && !a.setPiece && !a.kick && !a.strike && (!a.meter || (a.meter.first && !!f?.push)) &&
+    a.ball.owner === null && !!f && (f.kind === 'clear' || f.kind === 'parry') && ctrlOf(a).side === 'A';
+}
+
+function nearCut(a: Attack): boolean {
+  const f = a.ball.flight;
+  if (!f || (f.kind !== 'ground' && f.kind !== 'through') || f.to !== a.ctrl || a.passStick === undefined) return false;
+  if (a.phase !== 'live' || a.end || a.setPiece || a.first || a.meter || a.strike || a.kick || a.oneTouch || a.touchCut) return false;
+  const q = ctrlOf(a);
+  if (q.side !== 'A' || a.t < q.stunUntil) return false;
+  // Account for the 0.8 m trap radius. A runner reaches the ball before
+  // its centre arrives at the planned lead.
+  const b = a.ball;
+  const gap = dist(q, b);
+  const closing = ((q.x - b.x) * (b.vx - q.vx) + (q.y - b.y) * (b.vy - q.vy)) / Math.max(0.01, gap);
+  return gap <= 0.8 + 0.3 * clamp(closing, 0, 20) || (meetPoint(a, q, 1.1)?.t ?? Infinity) <= 0.3;
+}
+
+export function footSkill(a: Attack, stick: Pt): FootSkill {
+  if (!Number.isFinite(stick.x + stick.y)) return 'wait';
+  if (canChase(a)) return a.chase || a.first || a.oneTouch || a.meter ? 'wait' : 'chase';
+  if (a.t < (a.cutReady ?? 0) || a.stamina < 0.16) return 'wait';
+  if (a.ball.owner === null) return nearCut(a) ? 'cut' : 'wait';
+  const c = freeCarrier(a);
+  if (!c) return 'wait';
+  if (stick.y < 0.53 || stick.y < Math.abs(stick.x)) return 'cut';
+  // Reserve enough for a long stride and its sprint. An exhausted player
+  // should not knock it out of his own reach, or cut when he expected PUSH.
+  return a.stamina >= 0.39 && c.vy >= -1.4 ? 'push' : 'wait';
+}
+
+/** Tap the fourth button. Sideways stick chooses a cut. With a centred stick,
+ * turn away from the nearest challenge, respecting the touchline. */
+export function playSkill(a: Attack, stick: Pt): boolean {
+  const action = footSkill(a, stick);
+  if (action === 'wait') return false;
+  const c = ctrlOf(a);
+  if (action === 'cut') {
+    const rival = nearestDefender(a, c, true).b;
+    const away = c.x < 2 || (c.x < PW - 2 && (rival && Math.abs(c.x - rival.x) > 0.2 ? rival.x < c.x : c.x < GX));
+    return cutWithBall(a, Math.abs(stick.x) > 0.2 ? (stick.x > 0 ? 1 : -1) : away ? 1 : -1);
+  }
+  const b = a.ball;
+  if (action === 'push') {
+    // Knock it out in front at the current contact point. Momentum sets the
+    // length, close control shortens the riskier touch. It is now anyone's ball.
+    const control = agility(c.p);
+    const direction = norm(stick.x, stick.y);
+    const top = topSpeed(c.p);
+    const stride = clamp((c.vx * direction.x + c.vy * direction.y) / top, 0, 1);
+    // Calculate his next long stride in metres. Include the distance already
+    // between ball and boot and the time he needs to turn and accelerate.
+    const strideTime = 0.48 + 0.17 * stride + 0.13 * (1 - control);
+    const pace = top * lerp(0.88, 1, a.stamina - 0.22);
+    const accel = accelOf(c.p) * (1.5 + control * 0.58);
+    const deficit = Math.max(0, pace - stride * top) ** 2 / (2 * accel);
+    const gap = (b.x - c.x) * direction.x + (b.y - c.y) * direction.y;
+    const travel = Math.max(1.7, pace * strideTime - deficit + 0.8 - gap);
+    // A shallow skip loses a fifth of its horizontal speed on its first
+    // bounce. Let stepBall handle the impact and drag after release.
+    const desired = travel / (strideTime - 0.2 * Math.max(0, strideTime - 0.38));
+    const speed = desired + DRAG * desired * desired * strideTime * 0.48;
+    a.offIds = offsideOnKick(a, c);
+    cancelQueued(a);
+    b.owner = null;
+    b.last = c.id;
+    b.vx = direction.x * speed;
+    b.vy = direction.y * speed;
+    b.vh = 2.04;
+    b.curl = b.dip = 0;
+    // A pass or finish can be lined up on the next stride. The other
+    // attackers can still reach the ball first, as on any clearance.
+    a.passStick = undefined;
+    b.flight = { kind: 'clear', from: c.id, to: c.id, at: a.t, push: { meetAt: a.t + strideTime + 0.03 } };
+    setPath(a, tracePath(b, 2.6));
+    a.chaser = null;
+    for (const q of a.bodies) {
+      q.tried = -1;
+      q.commit = Infinity;
+    }
+    a.cutReady = a.t + 1.53 - control * 0.34;
+    a.stamina = Math.max(0, a.stamina - 0.16 + control * 0.042);
+    act(c, 'kick', a.t);
+    a.events.push('push');
+  } else a.events.push('chase');
+  // One tap, one race. A deliberate change of direction takes back control.
+  a.chase = { flightAt: b.flight!.at, until: a.t + 1.8, stick: { ...stick } };
+  return true;
+}
+
+function chaseBall(a: Attack, c: Body, dt: number) {
+  const m = meetPoint(a, c, 1.4) ?? a.ball;
+  const direction = norm(m.x - c.x, m.y - c.y);
+  const pushing = !!a.ball.flight?.push;
+  const speed = topSpeed(c.p) * (a.stamina > 0.05 ? 1 : JOG) * lerp(0.88, 1, a.stamina);
+  const spring = pushing ? 1.5 + agility(c.p) * 0.58 : 1.1;
+  accelTo(c, direction.x * speed, direction.y * speed, dt, spring);
+}
+
 /** Swipe sideways on the pitch. The player leans one way, plants his foot and
  * drives the other. He never snaps position, gains immunity or exceeds top speed. */
 export function cutWithBall(a: Attack, side: 1 | -1): boolean {
   if ((side !== 1 && side !== -1) || a.t < (a.cutReady ?? 0) || a.stamina < 0.16) return false;
   if (a.ball.owner === null) {
-    const f = a.ball.flight;
-    if (!f || (f.kind !== 'ground' && f.kind !== 'through') || f.to !== a.ctrl || a.passStick === undefined) return false;
-    if (a.phase !== 'live' || a.end || a.setPiece || a.first || a.meter || a.strike || a.kick || a.oneTouch || a.touchCut) return false;
-    const q = ctrlOf(a);
-    if (q.side !== 'A' || a.t < q.stunUntil) return false;
-    // A through runner touches the ball before its center reaches the
-    // planned lead. Account for the 0.8 m trap radius using relative speed.
-    const b = a.ball;
-    const gap = dist(q, b);
-    const closing = ((q.x - b.x) * (b.vx - q.vx) + (q.y - b.y) * (b.vy - q.vy)) / Math.max(0.01, gap);
-    const near = gap <= 0.8 + 0.3 * clamp(closing, 0, 20);
-    if (!near && (meetPoint(a, q, 1.1)?.t ?? Infinity) > 0.3) return false;
-    a.touchCut = { by: q.id, flightAt: f.at, expires: a.t + 0.32, side };
+    if (!nearCut(a)) return false;
+    a.touchCut = { by: a.ctrl, flightAt: a.ball.flight!.at, expires: a.t + 0.32, side };
     return true;
   }
   const c = freeCarrier(a);
@@ -772,14 +866,14 @@ export function pass(a: Attack, how: PassKind | 'loftedThrough', dir: Pt | null,
   if (a.ball.owner === null && !a.setPiece && free) {
     const f = a.ball.flight;
     if (!f || f.to !== a.ctrl || a.first || a.strike || a.kick || a.meter || a.end || a.phase !== 'live') return false;
-    if (f.kind !== 'ground' && f.kind !== 'through' && f.kind !== 'lofted' && f.kind !== 'cross') return false;
+    if (f.kind !== 'ground' && f.kind !== 'through' && f.kind !== 'lofted' && f.kind !== 'cross' && !f.push) return false;
     // A short buffer tied to this ball. The thumb can set up a return ball while the
     // receiver is still meeting the first pass, without losing the assisted run.
     const q = ctrlOf(a);
     const near = dist(q, a.ball) < clamp(Math.hypot(a.ball.vx, a.ball.vy) * 0.52, 3.2, 8.5);
     if (!near || q.side !== 'A' || (target !== undefined && (target === q.id || a.bodies[target]?.side !== 'A'))) return false;
     a.touchCut = undefined;
-    a.oneTouch = { by: q.id, flightAt: f.at, expires: a.t + 0.56, kind: how, dir: dir && { ...dir }, target };
+    a.oneTouch = { by: q.id, flightAt: f.at, expires: a.t + (f.push ? 0.96 : 0.56), kind: how, dir: dir && { ...dir }, target };
     return true;
   }
   return playPass(a, how, dir, free, target, false);
@@ -835,7 +929,12 @@ function playPass(a: Attack, how: PassKind | 'loftedThrough', dir: Pt | null, fr
   } else {
     // and the weight: a person's pass is over- or under-hit by PAS too (about 11% at PAS 40, 2.5% at 99)
     const dw = free ? d * (1 + gauss(a.rand) * passError(p) * 0.016 * (pressed ? 1.3 : 1)) : d;
-    const v0 = Math.min(26, groundSpeedFor(Math.max(2, dw), receivingSpeed(p, d, kind === 'through')));
+    // The receiver stays higher up the pitch on a pass to feet. A firmer
+    // delivery offsets the extra distance. The top end still asks for a
+    // clean first touch when he checks towards a hard, overhit ball.
+    const firm = free && to && kind === 'ground' && !sp ? clamp((d - 6) / 13, 0, 1) * 1.32 : 0;
+    const endSpeed = receivingSpeed(p, d, kind === 'through');
+    const v0 = Math.min(26, groundSpeedFor(Math.max(2, dw), firm ? Math.min(13.6, endSpeed + firm) : endSpeed));
     vx = rd.x * v0;
     vy = rd.y * v0;
     vh = 0;
@@ -848,6 +947,10 @@ function playPass(a: Attack, how: PassKind | 'loftedThrough', dir: Pt | null, fr
     // above his jogging pace is on the sprint even if the stick lifted first.
     const fast = Math.hypot(c.vx, c.vy) > topSpeed(p) * dribblePace(p) * (JOG + 0.045);
     a.kick.exchange = !first && (a.sprinting || fast);
+    // A ground pass is to feet. Let the receiver hold his lane or carry
+    // his momentum into its real point of arrival instead of running straight
+    // down the pass and taking the ball back towards the passer.
+    if (to) a.kick.lead = spot;
   }
   a.called = undefined;
   if (kind === 'through' && to && !sp) a.kick.lead = spot;
@@ -908,7 +1011,8 @@ export function pressShoot(a: Attack): boolean {
   // The meter shows the actual time to contact. On a very late press, let
   // him cushion the pass and continue charging instead of forcing a scuff.
   const contact = incoming && !cornerPlay(a) ? meetPoint(a, c, 2.4) : null;
-  const top = contact ? clamp(contact.t - 0.04, 0.34, TOP) : TOP;
+  const rejoin = incoming && a.chase && a.ball.flight?.push;
+  const top = rejoin ? clamp(rejoin.meetAt - a.t - 0.06, 0.34, TOP) : contact ? clamp(contact.t - 0.04, 0.34, TOP) : TOP;
   const minGreen = sp ? 0.012 : 0.028;
   a.meter = {
     by: c.id, flightAt: incoming ? a.ball.flight!.at : undefined,
@@ -974,6 +1078,7 @@ export function cancelQueued(a: Attack) {
   a.oneTouch = undefined;
   a.touchCut = undefined;
   a.cut = undefined;
+  a.chase = undefined;
   a.called = undefined;
 }
 
@@ -1415,7 +1520,7 @@ export function meetPoint(a: Attack, b: Body, maxH = 1.7): PathPt | null {
   const now = a.t - a.pathAt;
   let last: PathPt | null = null;
   for (const q of path) {
-    if (q.t < now + 0.03) continue;
+    if (q.t < now + 0.03 || (f?.push && f.from === b.id && q.t + a.pathAt < f.at + 0.3)) continue;
     last = q;
     if (q.h > maxH) continue;
     const need = Math.max(0, dist(b, q) - 0.6) / sp;
@@ -1507,8 +1612,12 @@ export function step(a: Attack, dt: number, stick: Pt | null) {
 
   // stamina: sprinting drains it, jogging brings it back
   const c = ctrlOf(a);
+  if (a.chase) {
+    const changed = !stick || (Math.hypot(stick.x, stick.y) > 0.3 && dist(stick, a.chase.stick) > 0.5);
+    if (changed || t > a.chase.until || a.chase.flightAt !== ball.flight?.at || !canChase(a)) a.chase = undefined;
+  }
   const moving = stick ? Math.hypot(stick.x, stick.y) > 0.15 : Math.hypot(c.vx, c.vy) > 2;
-  const sprint = a.sprinting && a.stamina > 0.05 && moving;
+  const sprint = a.stamina > 0.05 && (!!a.chase || (a.sprinting && moving));
   a.stamina = clamp(a.stamina + (sprint ? -0.2 : 0.09) * dt, 0, 1);
 
   // the meter held too long: it goes anyway (and goes over)
@@ -1531,6 +1640,7 @@ export function step(a: Attack, dt: number, stick: Pt | null) {
         ((b.act === 'kick' || b.act === 'header') && t - b.actAt > 0.37)) act(b, 'idle', t);
     if (b.role === 'gk') keeper(a, b, dt);
     else if (b.side === 'D') defend(a, b, dt);
+    else if (b.id === a.ctrl && a.chase) chaseBall(a, b, dt);
     else if (b.id === a.ctrl && stick && !receiving(a, b)) human(a, b, stick, sprint, dt);
     else attackOffBall(a, b, dt, b.id === a.ctrl ? sprint : false);
     // nobody leaves the pitch by much (the touchline, the goal line)
@@ -1597,6 +1707,7 @@ export function step(a: Attack, dt: number, stick: Pt | null) {
   }
   if (a.end) return;
   if (ball.owner === null && !a.strike && !a.kick) contact(a, stick);
+  if (a.chase && (ball.owner !== null || a.chase.flightAt !== ball.flight?.at)) a.chase = undefined;
   if (a.end) return;
   if (ball.x < -0.2 || ball.x > PW + 0.2) {
     overTheTouchline(a);
@@ -1616,6 +1727,13 @@ function receiving(a: Attack, b: Body): boolean {
   return !!f && a.ball.owner === null && f.to === b.id && f.kind !== 'shot' && f.kind !== 'clear' && f.kind !== 'parry';
 }
 
+/** A teammate who runs onto a long touch is subject to the same offside
+ * line as the target of an ordinary pass. */
+function offsideOnKick(a: Attack, by: Body): number[] {
+  const line = Math.max(PL / 2, offsideLine(a) + 0.15, a.ball.y);
+  return a.bodies.filter(q => q.side === 'A' && q.id !== by.id && q.y > line).map(q => q.id);
+}
+
 function launchPass(a: Attack) {
   const k = a.kick!;
   a.kick = null;
@@ -1631,9 +1749,8 @@ function launchPass(a: Attack) {
   by.passKind = k.loftedThrough ? 'loftedThrough' : k.kind;
   // offside is judged now: who's past the second-last defender and the ball, in their half (never
   // from a throw-in)
-  const line = offsideLine(a);
   const exempt = k.kind === 'throw' || a.setPiece?.kind === 'corner';
-  a.offIds = exempt ? [] : a.bodies.filter((q) => q.side === 'A' && q.id !== by.id && q.y > line + 0.15 && q.y > b.y && q.y > PL / 2).map((q) => q.id);
+  a.offIds = exempt ? [] : offsideOnKick(a, by);
   setPath(a, tracePath(b, 4));
   if (k.lead && k.to !== null && a.path) {
     const dest = onTheRun(a.path, k.lead, a.bodies[k.to]);
@@ -1788,6 +1905,7 @@ function duringFlight(a: Attack, prev: Pt & { h: number }) {
     const post = Math.abs(Math.abs(x - GX) - GHALF) < BALL_R + 0.06 && h < GH + 0.06;
     const bar = Math.abs(h - GH) < BALL_R + 0.06 && Math.abs(x - GX) < GHALF + 0.06;
     if (inside) {
+      if (f?.push) a.shotBy = f.from;
       a.events.push('goal');
       b.flight = { kind: f?.kind ?? 'shot', from: f?.from ?? b.last ?? 0, to: null, at: a.t };
       endAttack(a, 'G', 'GOAL');
@@ -2149,7 +2267,8 @@ function attackOffBall(a: Attack, b: Body, dt: number, sprint: boolean) {
     if (m) {
       if (f.lead && f.lead.at > a.t + 0.08) {
         const need = dist(b, m) / Math.max(0.05, m.t);
-        steer(b, m.x, m.y, clamp(need * 1.04, 0.55 * top, top), dt, false);
+        const minimum = f.kind === 'ground' ? 0 : 0.55 * top;
+        steer(b, m.x, m.y, clamp(need * 1.04, minimum, top), dt, false);
       } else steer(b, m.x, m.y, top * (sprint || dist(b, m) > 4 ? 1 : 0.9), dt);
       return;
     }
@@ -2770,7 +2889,7 @@ function keeper(a: Attack, gk: Body, dt: number) {
     }
   }
   // a cross or through ball he can reach first: claim it
-  if (f && (f.kind === 'cross' || f.kind === 'lofted' || f.kind === 'through') && a.path) {
+  if (f && (f.kind === 'cross' || f.kind === 'lofted' || f.kind === 'through' || f.push) && a.path) {
     const m = meetPoint(a, gk, 2.5);
     // from a corner he commands a little more of his box
     const corner = cornerPlay(a);
