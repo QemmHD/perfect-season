@@ -1,12 +1,13 @@
 import { floorGlass, gridLines } from '../pixel/markings';
 import { ModelAtlas } from '../pixel/court3d/atlas';
-// Draws arcade football as pixel art. Sideways it's the classic side-on look (the whole field drawn
+// Draws arcade football in Astra's arena. Sideways it's the broadcast sideline (the whole field drawn
 // once, blitted under a camera that follows the ball); upright it's a broadcast camera from behind
 // the offense with perspective, the grass drawn a row at a time. On top: twenty-two rigged players
 // in their kits, the ball, the posts, the lines, the routes before the snap and the slingshot's arc.
 // What each player looks like and which clip or pose he shows is chosen in pixel/select-nfl.ts.
 import { drawBody, SpriteCache, CanvasOut, freeCanvas } from '../pixel/body';
 import { drawField, type FieldCam, fieldAt, fieldCam, fieldFacing, type FieldTheme } from '../pixel/field';
+import { makeSideline } from './sideline';
 import { frameAt, mocapJoints, mocapJointsAt, mocapKey } from '../pixel/mocap';
 import { drawGate } from '../pixel/ready';
 import { type ArtScale, ART_C, type ArtSprite, blitSprite, quantPx, toView } from '../pixel/art-scale';
@@ -325,10 +326,17 @@ export class FootballRenderer {
   private drawGround(ctx: CanvasRenderingContext2D) {
     if (this.side) {
       const c = this.side;
-      if (!this.field) this.field = drawField(c, this.theme);
+      if (!this.field) {
+        try {
+          this.field = makeSideline(c, this.theme);
+        } catch {
+          // A constrained browser may refuse the extra canvas for the stands.
+          this.field = drawField(c, this.theme, { crowd: false });
+        }
+      }
       const fld = this.field;
       const origin = fieldAt(fld.cam, c.fx, c.fy);
-      ctx.fillStyle = '#10160f';
+      ctx.fillStyle = '#101e35';
       ctx.fillRect(0, 0, this.W, this.H);
       ctx.drawImage(fld.canvas, Math.round(c.ax - origin.x), Math.round(c.ay - origin.y));
       return;

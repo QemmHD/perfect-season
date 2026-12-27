@@ -80,6 +80,16 @@
 .fb2 .v2-stick.sprint .v2-stick-ring i {
   background: radial-gradient(circle at 38% 30%, #fff3c4 0%, #ffd97a 30%, #e9a21f 72%, #9b6a10 100%);
 }
+/* Keep the play visible through the lower third of the side camera.
+   The centre can float over a blocker. Leave the aim and sprint rims intact. */
+.fb2.wide .v2-stick .v2-stick-ring {
+  background: radial-gradient(circle, transparent 48%, #05182418 62%, #061e3044 72%);
+  box-shadow: inset 0 0 0 1px #03102160, 0 2px 3px #03132238;
+}
+.fb2.wide .v2-stick.held .v2-stick-ring i {
+  opacity: 0.72;
+  box-shadow: inset 0 2px 4px #ffffff7d, inset 0 -3px 5px #02132e40, 0 0 0 1px #0314288f;
+}
 /* HOLD TO RUN, over the ghost while the ball is in the air */
 .fb2 .v2-stick-label {
   position: absolute;
@@ -294,15 +304,16 @@
 .fb2 .fb2-icon span {
   box-sizing: border-box;
   max-width: var(--chip-limit, 100vw);
+  width: calc(var(--name-width, 44px) + 12px);
   position: absolute;
   left: 50%;
   bottom: 6px;
   transform: translateX(-50%);
-  padding: 4px 7px 3px;
+  padding: 4px 6px 3px;
   border-radius: 5px;
   white-space: nowrap;
   font: 900 italic 11px/1 var(--display);
-  letter-spacing: 0.5px;
+  letter-spacing: 0;
   color: #10121a;
   background: linear-gradient(180deg, color-mix(in srgb, var(--chip) 70%, #fff), var(--chip) 55%, color-mix(in srgb, var(--chip) 75%, #000));
   box-shadow:
@@ -310,11 +321,23 @@
     0 2px 0 rgba(0, 0, 0, 0.45),
     0 4px 10px rgba(0, 0, 0, 0.4);
 }
-.fb2 .fb2-icon span b {
+.fb2 .fb2-icon span b,
+.fb2 .fb2-icon span small {
   display: block;
   font: inherit;
+  width: max-content;
+  transform-origin: left center;
+  transform: scaleX(var(--name-fit, 1));
+  pointer-events: none;
+}
+.fb2 .fb2-icon:not(.compact-id) span small,
+.fb2 .fb2-icon.compact-id span b {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
+  visibility: hidden;
 }
 .fb2 .fb2-icon span::after {
   content: '';

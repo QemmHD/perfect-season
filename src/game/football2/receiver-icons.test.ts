@@ -1,7 +1,31 @@
 // Claude (nfl-2 review fix): the name chips' fan-out separates every overlapping pair, not only
 // neighbours in x (a chip at another height between two stacked ones used to hide the overlap).
 import { describe, expect, it } from 'vitest';
-import { fanOut, ICON_HIT, paintedReceiver, spaceReceivers } from './ReceiverIcons';
+import { fanOut, ICON_HIT, nameFit, paintedReceiver, receiverLabel, spaceReceivers } from './ReceiverIcons';
+import type { Body } from './types';
+
+describe('receiver names on a phone', () => {
+  const body = (id: number, slot: string, name: string, num: number | null, key = 'card') =>
+    ({ id, slot, p: { id: key, name, num } }) as Body;
+
+  it('retains surnames and uses unique route IDs for identical names and backups', () => {
+    const group = [
+      body(1, 'X', 'D. Robinson Jr. (2020)', 3),
+      body(2, 'SL', 'WR #84', 84, 'depth:SLOT:47'),
+      body(3, 'RB', 'J. Miller', 10),
+      body(4, 'TE', 'R. Brown', 84),
+      body(5, 'Z', 'K. Brown', null),
+    ];
+    expect(group.map(b => receiverLabel(b, group))).toEqual(['ROBINSON', 'SL 84', 'MILLER', 'TE 84', 'Z']);
+  });
+
+  it('fits five crossing routes on a 320 px phone and restores full labels on rotation', () => {
+    const limit = Math.floor((320 - 24) / 5);
+    expect(nameFit(70, 29, limit)).toEqual({ compact: false, scale: 47 / 70, width: 47 });
+    expect(nameFit(110, 29, limit)).toEqual({ compact: true, scale: 1, width: 29 });
+    expect(nameFit(110, 29, 140)).toEqual({ compact: false, scale: 1, width: 110 });
+  });
+});
 
 /** every pair whose touch areas would overlap after the fan */
 function overlaps(xs: number[], ys: number[]) {

@@ -16,14 +16,35 @@ export const ICON_HIT = 44;
 /** How long a fan-out holds (ms). */
 const FAN_MS = 1400;
 
-/** The chip's words: the surname, else the number, else the slot letter. */
+/** The receiver’s surname, or the existing number or slot if he is a depth player. */
 export function chipLabel(b: Body): string {
-  const parts = (b.p.name ?? '').trim().split(/\s+/).filter((w) => /[A-Za-z]/.test(w) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(w));
+  const parts = (b.p.name ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim().split(/\s+/).filter((w) => /[A-Za-z]/.test(w) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(w));
   const last = parts[parts.length - 1];
-  // (a fill-in's "name" is his position and number: no surname there)
-  if (last && last.replace(/[^A-Za-z]/g, '').length > 2) return last.replace(/[^A-Za-z'.-]/g, '').toUpperCase().slice(0, 10);
+  // A fill-in's display name is a position followed by # and the number.
+  if (last && (parts.length > 1 || last.replace(/[^A-Za-z]/g, '').length > 2))
+    return last.replace(/[^A-Za-z'.-]/g, '').toUpperCase();
   if (b.p.num !== null && b.p.num !== undefined) return '#' + b.p.num;
   return b.slot;
+}
+
+/** A real backup has a slot and jersey number and can share a number with
+ * a starter. In a surname collision, use both pieces rather than a guess. */
+export function receiverLabel(b: Body, group: readonly Body[]) {
+  const name = chipLabel(b);
+  const duplicate = group.some(other => other.id !== b.id && chipLabel(other) === name);
+  if (name[0] === '#' || duplicate || /^depth:/.test(b.p.id)) {
+    return b.p.num == null ? b.slot : b.slot + ' ' + b.p.num;
+  }
+  return name;
+}
+
+/** Keep the name at full height. Very long names use a compact, distinct
+ * route ID at small widths rather than several indistinguishable prefixes. */
+export function nameFit(full: number, short: number, limit: number) {
+  const room = Math.max(1, limit - 12);
+  const compact = room < full * 0.64;
+  const natural = Math.max(1, compact ? short : full);
+  return { compact, scale: Math.min(1, room / natural), width: Math.min(natural, room) };
 }
 
 export interface IconPlace {
@@ -158,13 +179,25 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
         cap.current = limit;
         painted.current.length = 0;
         widths.current.clear();
-        for (const el of chips.current.values()) el.style.setProperty('--chip-limit', limit + 'px');
+        // Read natural ink widths in one batch at the first snap or rotation.
+        // Width reads during animation would force layout on every render.
+        const places = receivers.map((b) => {
+          const el = chips.current.get(b.id);
+          const title = el?.querySelector('b');
+          const alt = el?.querySelector('small');
+          return { id: b.id, el, full: title?.offsetWidth ?? 0, short: alt?.offsetWidth ?? 0 };
+        });
+        for (const { id, el, full, short } of places) {
+          if (!el) continue;
+          const { compact, scale, width } = nameFit(full, short, limit);
+          widths.current.set(id, width + 12);
+          el.style.setProperty('--chip-limit', limit + 'px');
+          el.style.setProperty('--name-fit', String(scale));
+          el.style.setProperty('--name-width', width + 'px');
+          el.classList.toggle('compact-id', compact);
+        }
       }
-      const half = ids.map((id) => {
-        const el = chips.current.get(id)!;
-        if (!widths.current.has(id)) widths.current.set(id, (el.firstElementChild as HTMLElement | null)?.offsetWidth ?? ICON_HIT);
-        return Math.min(limit, Math.max(ICON_HIT, widths.current.get(id)!)) / 2;
-      });
+      const half = ids.map(id => Math.max(ICON_HIT, widths.current.get(id) ?? ICON_HIT) / 2);
       const fx = spaceReceivers(xs, ys, half, left, right);
       centres.current.clear();
       halves.current.clear();
@@ -288,7 +321,10 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
             if (e.detail === 0) onThrow(b.id);
           }}
         >
-          <span><b>{chipLabel(b)}</b></span>
+          <span>
+            <b>{receiverLabel(b, receivers)}</b>
+            <small aria-hidden="true">{b.p.num == null ? b.slot : b.slot + ' ' + b.p.num}</small>
+          </span>
         </button>
       ))}
     </div>
