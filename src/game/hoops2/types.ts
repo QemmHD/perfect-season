@@ -135,6 +135,8 @@ export interface Body {
   /** Passing out of a jump keeps this player's momentum until he lands. */
   airPass?: boolean;
   reboundAt?: number;
+  /** A timed block in the local defensive session. */
+  challengeAt?: number;
   shotTempo?: number;
   /** In-game seconds between this shot's gather and takeoff. */
   loadTime?: number;
@@ -220,6 +222,8 @@ export interface PossEnd {
 }
 
 export interface Possession {
+  /** Local playable defense only. An absent order keeps the seeded AI path. */
+  guard?: { idx: number; target?: Pt; pace: number };
   drive?: import('./spacing').Drive;
   t: number;
   clock: number;

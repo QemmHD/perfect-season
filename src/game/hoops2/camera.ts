@@ -213,6 +213,8 @@ export interface Subject {
   locked?: boolean;
   /** Passing options in play, used for a soft lateral pan only. */
   outlets?: readonly Pt2[];
+  /** Also fit the user-controlled defender on a local defensive possession. */
+  defender?: Pt2;
 }
 
 export interface CamState {
@@ -291,6 +293,13 @@ export function camTarget(st: CamState, fr: Frame): Target {
     bHi = Math.max(Math.min(bHi, feet), bLo);
     bLo = Math.max(bLo, Math.min(head, bHi));
   } else bLo = Math.min(bLo, bRim);
+  if (sub.defender) {
+    const f = dot(sub.defender, c.fwd);
+    const bottom = box.safeBottom - CAM.pad - H * CAM.shotTilt;
+    const feet = Math.min(f, dot(sub.ball, c.fwd)) - rowOffset(c, bottom, 0);
+    bHi = Math.max(Math.min(bHi, feet), bLo);
+    bLo = Math.max(bLo, Math.min(f - rowOffset(c, box.safeTop + CAM.pad, CAM.head), bHi));
+  }
   const b = Math.min(Math.max(bRim, bLo), bHi);
   // across: a dead zone round the subject, leaning toward a ball in the air
   const lead = sub.lead && !sub.locked && fr.mode !== 'wide' ? dot(sub.lead, c.across) : 0;
@@ -318,6 +327,10 @@ export function camTarget(st: CamState, fr: Frame): Target {
   // Across the corners, allow the far edge of the glass to go before
   // taking the player's head out of view.
   keep(at, CAM.head, 24);
+  if (sub.defender) {
+    keep(sub.ball, 6, 14);
+    keep(sub.defender, CAM.head, 24);
+  }
   // Prefer a view with the complete passing lane. Minor pans are cheap. A
   // distant man in the opposite corner should never pull the handler off centre.
   if (sub.outlets?.length && !sub.locked) {
@@ -365,7 +378,27 @@ function fitZoom(fr: Frame, yaw: number, zoom: number): number {
   const kw = slope(Math.max(top, box.land ? pin : pin + 8));
   const width = (side * cam.f + arm * (CAM.head * sn + front * cs) + glass * rim.h * sn +
     (arm + glass) * rim.h * (cs + kw) / sn * cs) / ((arm + glass) * (1 + kw * cs));
-  return Math.min(zoom, cam.D / Math.max(1, depth, width));
+  const guard = fr.subject.defender;
+  if (!guard) return Math.min(zoom, cam.D / Math.max(1, depth, width));
+  // Any two of the three anchors can be the widest pair. Solve the
+  // defender's space against both the ball and the rim using the same
+  // projection as the handler. A switch can put him on the weak side.
+  const gx = rim.cx - guard.cx, gz = rim.cz - guard.cz;
+  const guardFront = gx * cam.fwd.cx + gz * cam.fwd.cz;
+  const guardSide = gx * cam.across.cx + gz * cam.across.cz;
+  const row = slope(box.safeBottom - CAM.pad - H * CAM.shotTilt);
+  const ball = fr.subject.ball;
+  const ballFront = (rim.cx - ball.cx) * cam.fwd.cx + (rim.cz - ball.cz) * cam.fwd.cz;
+  const far = (Math.max(guardFront, ballFront) + atRim) / Math.max(0.001, k0 - row);
+  const denom = 1 + kw * cs;
+  const offset = rim.h * (cs + kw) / sn * cs;
+  const glassSpan = (Math.abs(guardSide) * cam.f + arm * (CAM.head * sn + guardFront * cs) + glass * rim.h * sn +
+    (arm + glass) * offset) / ((arm + glass) * denom);
+  const pair = (dx: number, dz: number, depth: number) =>
+    (Math.abs(guardSide - (dx * cam.across.cx + dz * cam.across.cz)) * cam.f / (2 * arm) +
+    CAM.head * sn + (guardFront + depth) / 2 * cs + offset) / denom;
+  const span = Math.max(pair(dx, dz, front), pair(rim.cx - ball.cx, rim.cz - ball.cz, ballFront));
+  return Math.min(zoom, Math.max(0.54, cam.D / Math.max(1, depth, width, far, glassSpan, span)));
 }
 
 // The release tilt moves the whole image down. Fade only the part we have
@@ -374,7 +407,9 @@ function holdShoes(st: CamState, fr: Frame): CamState {
   const at = fr.subject.at;
   if (!at || fr.spot || st.tilt <= 1e-6 || fr.H <= 0) return st;
   const c = makeCam(fr.W, fr.H, fr.box, st.yaw, st.zoom, st.a, st.b);
-  const space = fr.box.safeBottom - CAM.pad - project(c, at.cx, at.cz, 0).y;
+  const d = fr.subject.defender;
+  const row = project(c, at.cx, at.cz, 0).y;
+  const space = fr.box.safeBottom - CAM.pad - (d ? Math.max(row, project(c, d.cx, d.cz, 0).y) : row);
   if (space >= st.tilt * fr.H) return st;
   return { ...st, tilt: Math.max(0, space / fr.H) };
 }
@@ -409,7 +444,25 @@ export function camStep(st: CamState, fr: Frame, dt: number, reduced = false): C
   const t = camTarget({ ...st, ...o, yaw, zoom }, { ...fr, yaw, zoom });
   const track = fr.subject.flying && !fr.subject.shot ? 10 : fr.mode === 'close' ? 6 : CAM.kA;
   const held = clampTo(t, o.a + (t.a - o.a) * ease(track), o.b + (t.b - o.b) * ease(CAM.kB));
-  return holdShoes({ ...held, yaw, zoom, tilt: st.tilt + ((fixed ? 0 : t.tilt) - st.tilt) * ease(CAM.kB), ready: true }, fr);
+  const next = holdShoes({ ...held, yaw, zoom, tilt: st.tilt + ((fixed ? 0 : t.tilt) - st.tilt) * ease(CAM.kB), ready: true }, fr);
+  if (!fr.subject.defender || fr.spot) return next;
+  // A tap or cross-court pass can change the selected body by forty feet
+  // in a single tick. Keep the new edge arrow live through the short pan.
+  // Limit motion in screen units, independent of display refresh and pitch.
+  const { W, H, box, rim } = fr;
+  const from = project(camOf(st, W, H, box), rim.cx, rim.cz, rim.h);
+  const to = project(camOf(next, W, H, box), rim.cx, rim.cz, rim.h);
+  const span = Math.max(130, Math.min(W, box.safeBottom - box.safeTop));
+  const travel = Math.max(Math.hypot(to.x - from.x, to.y - from.y), Math.abs(st.zoom - zoom) * span * 0.58);
+  const mix = Math.max(0, dt) * span * (reduced ? 0.96 : 1.32) / Math.max(0.001, travel);
+  if (mix >= 1) return next;
+  return {
+    ...next,
+    a: o.a + (next.a - o.a) * mix,
+    b: o.b + (next.b - o.b) * mix,
+    tilt: st.tilt + (next.tilt - st.tilt) * mix,
+    zoom: st.zoom + (zoom - st.zoom) * mix,
+  };
 }
 
 /** The zoom for how far out the play is: 1 within CAM.fixedWithin of the rim (the ball's distance

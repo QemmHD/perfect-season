@@ -758,7 +758,7 @@ function rise(p: Possession, b: Body) {
   const near = r < reach && p.t >= cd.stunUntil && cd.h === 0 && inFront && !runningAway;
   const drift = near ? flyByTime(cd, dx, dz, r) : 0;
   if (m && drift) m.flyBy = { def: cd.idx, recoverAt: p.t + drift };
-  const goes = near && !drift;
+  const goes = near && !drift && p.guard?.idx !== cd.idx;
   // a person's gather: remember what the rise changed, so a tap heard a few frames late is still a pump fake
   if (provisional && m) m.rose = { ...before, def: goes ? cd.idx : null, dh: cd.h, dvh: cd.vh, dvx: cd.vx, dvz: cd.vz, dAct: cd.act, dActAt: cd.actAt };
   if (goes) {
@@ -911,7 +911,7 @@ export function jumpRebound(p: Possession): boolean {
   return true;
 }
 
-function reboundJump(p: Possession, b: Body) {
+export function reboundJump(p: Possession, b: Body) {
   b.reboundAt = p.t;
   b.vh = lerp(10, 14.5, rate(b.p.vrt, 35, 99)) * lerp(0.85, 1, b.energy);
   b.h = 0.01;
@@ -943,13 +943,24 @@ function jumperBlock(b: Body, cd: Body, contest: Contest, kind: ShotKind) {
   return contest === 'smothered' && kind !== 'layup' ? clamp(0.04 + (cd.p.blk - 60) / 250 + (cd.p.ht - b.p.ht) / 120, 0.02, 0.22) : 0;
 }
 
+/** A manual leap needs the right player, a live hand and an actual release.
+ * The same single block roll resolves it. A late reach cannot alter a ball in flight. */
+function challenge(p: Possession, cd: Body, r: number, contest: Contest, base: number, finish: boolean): number {
+  if (cd.challengeAt === undefined || cd.h < 0.45 || cd.act !== 'contest' || p.t < cd.stunUntil) return base;
+  const age = p.t - cd.challengeAt;
+  if (age < 0.08 || age > 0.58 || r > 3.7 || contest === 'open') return base;
+  const timing = clamp(1 - Math.abs(age - 0.3) / 0.28, 0, 1);
+  const quality = timing * clamp((4 - r) / 1.9, 0, 1) * (contest === 'light' ? 0.4 : 1);
+  return Math.min(0.58, base + quality * (0.13 + 0.19 * rate(cd.p.blk) + 0.06 * rate(finish ? cd.p.ind : cd.p.prd)));
+}
+
 function shoot(p: Possession, b: Body, kind: ShotKind, greened: boolean, off: number, green: number) {
   const r = p.rand;
   const contest = closeoutCap(contestOf(p, b), p.meter?.room);
   const { d: cd, r: cr } = closest(p, b);
   const d = dist(b, RIM);
   const pm = releaseProbability(p, b, kind, contest, off, green);
-  const blockP = jumperBlock(b, cd, contest, kind);
+  const blockP = challenge(p, cd, cr, contest, jumperBlock(b, cd, contest, kind), false);
   if (r() < blockP && cr < 3.5) {
     act(cd, 'block', p.t);
     // swatted: he comes down off balance
@@ -1058,12 +1069,14 @@ function finishNow(p: Possession, b: Body, kind: ShotKind) {
   const contest = contestOf(p, b);
   const { d: cd, r: cr } = closest(p, b);
   const anchor = paintAnchor(p, cd, cr);
-  const blockP = finishBlock(b, kind, cd, cr, anchor, releaseGreened);
+  const blockP = challenge(p, cd, cr, contest, finishBlock(b, kind, cd, cr, anchor, releaseGreened), true);
   if (r() < blockP) {
     badgeEvent(p, cd, 'rim-protector');
     act(cd, 'block', p.t);
-    cd.vh = 13;
-    cd.h = 0.01;
+    if (cd.challengeAt === undefined || p.t - cd.challengeAt > 0.8 || !cd.h) {
+      cd.vh = 13;
+      cd.h = 0.01;
+    }
     b.bumped = true;
     loose(p, b, false);
     p.lastShot = { kind, contest, greened: releaseGreened, off: releaseOff, make: false, p: 0, and1: false };
@@ -1593,7 +1606,7 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
       b.vz = toRim.cz * sp;
       if (f.target !== null) {
         const d = p.bodies[f.target];
-        if (t >= d.stunUntil) {
+        if (t >= d.stunUntil && p.guard?.idx !== d.idx && !(d.challengeAt !== undefined && d.h > 0)) {
           act(d, 'contest', t);
           d.vh = lerp(10, 13.5, rate(d.p.vrt));
           d.h = 0.01;
@@ -1843,6 +1856,7 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
       for (const b of p.bodies)
         if (
           b.idx !== p.rebounder &&
+          b.idx !== p.guard?.idx &&
           b.h === 0 &&
           dist(b, at) < 3.5 &&
           age > 0.18 + 0.065 * (1 - rate(b.p.reb)) - (b.side === 'D' ? 0.04 * p.defIQ : 0) &&
@@ -2037,6 +2051,10 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
     const hip = b.cz > handler.cz ? 0.39 : -0.39;
     target = { cx: handler.cx + dir.cx * brake - hip * dir.cz, cz: handler.cz + dir.cz * brake + hip * dir.cx };
   }
+  // Only the selected defender takes a stick order. Keep his screens, momentum,
+  // contact, gravity, stamina and the other four defenders on the same court.
+  const order = p.guard?.idx === b.idx ? p.guard : undefined;
+  if (order?.target) target = order.target;
   // Read the obstacle and go around it. Contact consumes distance rather than stunning a defender
   // or gifting the ball handler an artificial shooting bonus.
   const call = p.playCall;
@@ -2055,7 +2073,7 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
   }
   // on the ball, quickness against quickness: a slow defender can't stay in front of a quick guard
   const footspeed = onBall ? clamp(1 + (quick(b.p) - quick(man.p)) / 150, 0.85, 1.08) : 1;
-  if ((b.act === 'contest' || b.act === 'block') && b.h > 0) {
+  if ((b.act === 'contest' || b.act === 'block' || (order && b.act === 'rebound' && p.t - (b.reboundAt ?? 0) < 0.16)) && b.h > 0) {
     // After takeoff there is no second push-off. Momentum survives the release
     // even as the rest of the defense starts to box out.
     const drift = Math.max(0, 1 - dt * 0.33);
@@ -2067,7 +2085,8 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
     // contest on the ground. Help defenders retain their full closeout.
     const fly = p.meter?.flyBy;
     const plant = fly?.def === b.idx && t < fly.recoverAt ? 0.24 : 1;
-    steer(b, target.cx, target.cz, topSpeed(b, false) * (closing ? 1.12 : onBall ? footspeed : 0.94) * (beaten ? 0.92 : 1) * landing, dt * plant);
+    const pace = order?.target ? order.pace : closing ? 1.12 : onBall ? footspeed : 0.94;
+    steer(b, target.cx, target.cz, topSpeed(b, false) * pace * (beaten ? 0.92 : 1) * landing, dt * plant);
   }
   move(b, dt);
   if (b.act === 'contest' || b.act === 'block' || b.act === 'stumble' || b.act === 'rebound') {
@@ -2077,7 +2096,7 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
   // reaching in on the dribble: a thief against a loose handle
   // (and the help, digging at a drive into the paint: a driver who barrels into traffic gives it up
   // sometimes, Claude 2026-11-01)
-  if ((onBall || trapping || helper) && handler && !p.meter && !p.finish && !p.ball && dist(b, handler) < 2.6) {
+  if (!order && (onBall || trapping || helper) && handler && !p.meter && !p.finish && !p.ball && dist(b, handler) < 2.6) {
     // (0.13 a second before: reach-in steals ended one possession in six for even teams; 0.09 until
     // the AI started driving, Claude 2026-11-01)
     // (by steal rating, but not as steeply: a 90 thief against even handles took 1.7x a 75's
