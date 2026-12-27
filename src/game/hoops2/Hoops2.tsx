@@ -27,7 +27,7 @@ import { PausableTimers } from '../hud/timers';
 import { ToastLine, ToastProvider, type Toast } from '../hud/ToastLine';
 import '../hud';
 import type { StickOut } from '../stick';
-import { HoopsControls, type HoopsCtx, liftShoot, offOf } from './HoopsControls';
+import { HoopsControls, type HoopsCtx, liftShoot, offOf, type Read, readOf, ShotTouch } from './HoopsControls';
 import './match.css';
 import { Juice } from '../juice';
 import { BADGE_LABEL, tierLabel } from './badges';
@@ -42,7 +42,10 @@ import type { Progress, RivalLive } from '../progress';
 import { frameAt, Recorder, type Replay, REPLAY_AFTER, REPLAY_BEFORE, REPLAY_SPEED, replayTime, REPLAYS_IN_AUTOPLAY } from '../replay';
 import { WaitLine } from '../Wait';
 import { autoplay, decide, pilot } from './autopilot';
-import { aimPass, callPlay, cancelGather, cancelShoot, crossover, driving, euroStep, jumpRebound, pressShoot, releaseShoot, RIM, RIM_H, spin, step, stepback, unrise } from './engine';
+import {
+  aimPass, callPlay, cancelGather, cancelShoot, canDish, crossover, dish, dishTarget, driving, euroStep, jumpRebound,
+  pressShoot, releaseShoot, RIM, RIM_H, slipScreen, spin, step, stepback, unrise
+} from './engine';
 import { afterPossession, CLUTCH, half, type HoopsGame, type Mark, newHoopsGame, POSSESSIONS, practiceStart, startPossession } from './game';
 import { draftedHooper, SPOTS } from './ratings';
 import { type Fx, HoopsRenderer, type Kit } from './render';
@@ -95,15 +98,16 @@ const HINTS: [number, string][] = [
   [0, 'Move with your left thumb · push to sprint'],
   [1, 'Hold SHOOT · tap to fake · swipe to move'],
   [2, 'Hold PASS to lob · tap a teammate to pass'],
-  [3, 'Slide CALL to SCREEN, CUT or ISO']
+  [3, 'Slide CALL to SCREEN, CUT or ISO'],
+  [5, 'At the rim · hold SHOOT then slide to PASS']
 ];
 const BOARD_HINT = 4;
 
 // Training uses the same single line as the scouting report. Teach the
 // action before the pass is in flight, then restore the usual defense read.
-const PRACTICE_TIPS: Partial<Record<Practice['drill'], [string, string]>> = {
-  pass: ['Pass · hold SHOOT just before the catch', 'Tap PASS before the catch to swing it'],
-  finish: ['Jab sideways · cut across toward the rim', 'Beat his hip · drive straight to dunk'],
+const PRACTICE_TIPS: Partial<Record<Practice['drill'], string[]>> = {
+  pass: ['Pass · hold SHOOT just before the catch', 'Tap PASS before the catch to swing it', 'Call SCREEN · tap SLIP for an early cut'],
+  finish: ['Jab sideways · cut across toward the rim', 'Beat his hip · drive straight to dunk', 'Hold SHOOT · slide to PASS at the rim'],
   shoot: ['Hold SHOOT · release at the top', 'Tap SHOOT to fake · let him fly by']
 };
 
@@ -322,8 +326,12 @@ export function Hoops2({
   const toastApi = useRef<{ show(t: Toast): void; clear(): void } | null>(null);
   const [prefs, setPrefs] = useState<TouchPrefs>(() => loadPrefs());
   const [callOpen, setCallOpen] = useState(false);
+  const calling = useRef(false);
   const ctlRef = useRef<HTMLDivElement>(null);
   const touch = useMemo(() => new Receiving(), []);
+  const shotTouch = useMemo(() => new ShotTouch(), []);
+  const [read, setRead] = useState<Read>('normal');
+  const readRef = useRef<Read>('normal');
   const pilotRef = useRef(pilot(0.75, seed));
   const fxRef = useRef<Fx>({ swish: 0, shake: 0, crowd: 0, flash: 0, juice: new Juice({ reducedMotion: reducedMotion() }) });
   const slowUntil = useRef(0);
@@ -351,6 +359,8 @@ export function Hoops2({
 
   const next = (g: HoopsGame) => {
     touch.clear();
+    shotTouch.clear();
+    calling.current = false;
     setCallOpen(false);
     possRef.current = startPossession(g);
     tipAt.current = performance.now();
@@ -423,12 +433,13 @@ export function Hoops2({
     tipOff(game);
   };
 
-  /** The stick as a direction on the court (the two cameras turn it differently); null when centred. */
+  /** Use the current player's feet in the actual camera perspective. */
   const stickOnCourt = (): Pt | null => {
     const s = stickRef.current;
     if (!s || !s.active || s.mag === 0) return null;
-    // up the screen is the camera's forward (it's yawed 12°: camera.ts)
-    return renderer.stickToCourt(s.x, s.y);
+    const p = possRef.current;
+    const i = p ? p.handler ?? incoming(p)?.who ?? p.rebounder : undefined;
+    return renderer.stickToCourt(s.x, s.y, i === undefined ? undefined : p?.bodies[i]);
   };
 
   /** Juice (render only): sweat at the rim, confetti, the camera's kick and hit-stop. */
@@ -502,7 +513,12 @@ export function Hoops2({
       } else if (e.startsWith('call:')) {
         sfx.squeak();
         const star = e === 'call:iso' && p.playCall ? p.bodies[p.playCall.actor] : null;
-        say(e === 'call:screen' ? 'SCREEN & ROLL' : e === 'call:cut' ? 'CUT TO THE RIM' : star ? 'ISO · CLEAR OUT FOR ' + star.p.tag : 'SPREAD THE FLOOR', 'plain', 1100);
+        say(e === 'call:screen' ? 'SCREEN · TAP SLIP FOR AN EARLY CUT' : e === 'call:cut' ? 'CUT TO THE RIM' : star ? 'ISO · CLEAR OUT FOR ' + star.p.tag : 'SPREAD THE FLOOR', 'plain', 1100);
+      } else if (e.startsWith('slip:')) {
+        squeak();
+        say(p.bodies[Number(e.slice(5))].p.tag + ' · CUTTING', 'plain', 650);
+      } else if (e.startsWith('draw-kick:')) {
+        say('OPEN · ' + p.bodies[Number(e.slice(10))].p.tag, 'good', 650);
       } else if (e.startsWith('pump:bit:')) {
         sfx.squeak();
         say('BIT ON THE FAKE · ' + p.bodies[Number(e.slice(9))].p.tag + ' IS IN THE AIR', 'good', 900);
@@ -828,6 +844,7 @@ export function Hoops2({
             const before = p.handler;
             const direction = stickOnCourt();
             if (p.handler !== null && !p.ball && !p.meter && !p.finish) p.target = aimPass(p, direction);
+            else if (canDish(p)) p.target = dishTarget(p, direction);
             touch.apply(p, direction);
             const stick = autoplayHook ? decide(p, pilotRef.current) : direction;
             step(p, DT, stick, autoplayHook ? undefined : !!stickRef.current?.sprint);
@@ -860,6 +877,11 @@ export function Hoops2({
       if (ctl) {
         const off = offOf(p, !!replayRef.current);
         if (ctl.dataset.off !== off) ctl.dataset.off = off;
+        const cue = readOf(p, !!replayRef.current);
+        if (cue !== readRef.current) {
+          readRef.current = cue;
+          setRead(cue);
+        }
       }
       // the shot clock, from the possession itself every frame (NBA-08): a warning at 5, a tick each
       // second under 4, and a violation reads 0 before the toast says so
@@ -921,6 +943,7 @@ export function Hoops2({
     const drive = driving(p);
     cancelGather(p);
     if (p.meter || p.finish || p.ball) return;
+    shotTouch.clear();
     const h = p.bodies[p.handler];
     const before = h.lastMoveAt;
     const toRimCx = Math.sign(RIM.cx - h.cx) || 1;
@@ -932,6 +955,18 @@ export function Hoops2({
     if (before === h.lastMoveAt && !p.end) say('MOVE RECHARGING · KEEP YOUR DRIBBLE', 'plain', 650);
   };
   const stickSide = () => (stickRef.current && Math.abs(stickRef.current.x) > 0.2 ? Math.sign(stickRef.current.x) : 1);
+  // A pass out of a live gather has no lob wind-up. Route a slide, PASS
+  // with a second finger, and a tap on a teammate through the same rule.
+  const passOut = (p: Possession, target = dishTarget(p, stickOnCourt())) => {
+    const before = p.handler;
+    if (target === null || !dish(p, target)) return;
+    shotTouch.clear();
+    touch.clear();
+    boxRef.current.onStep(p, before);
+    handleEvents(p);
+    tapHaptic(8);
+  };
+  const passBounds = () => ctlRef.current?.querySelector('[data-slot="B"]')?.getBoundingClientRect();
   const onA = (e: ClusterInput, p: Possession | null) => {
     if (e.phase === 'down') {
       if (replayRef.current) return endReplay();
@@ -941,32 +976,34 @@ export function Hoops2({
         return;
       }
       if (touch.beginShot(p)) {
+        shotTouch.begin(e);
         setCallOpen(false);
         tapHaptic(6);
         return;
       }
-      if (p.handler === null || p.bodies[p.handler].h > 0.15) return;
+      if (p.handler === null || p.bodies[p.handler].h > 0.15 || p.meter || p.finish) return;
+      shotTouch.begin(e);
       setCallOpen(false);
       // the gather starts on touch-down, timed from the touch; it leaves the floor at 125 ms
       pressShoot(p, { at: gameAt(e.t), provisional: true });
       return;
     }
-    if (!p || p.end) return;
-    // Some browsers batch a short swipe into pointerup. The tracker emits it
-    // exactly once, either here on the move or with the final position on lift.
-    if (e.phase !== 'move' || (e.dist ?? 0) >= TAP_PX) touch.clearShot();
-    if (e.gesture?.kind === 'swipe') {
-      const d = e.gesture.dir;
-      moveBy(d === 'D' ? 'step' : d === 'U' ? 'spin' : 'cross', d === 'L' ? -1 : d === 'R' ? 1 : stickSide());
-      return;
-    }
-    if (e.phase === 'move') {
-      if ((e.dist ?? 0) >= TAP_PX && p.meter?.gather) cancelGather(p);
-      return;
-    }
-    if (e.phase === 'cancel') {
+    if (!p || p.end || pausedRef.current || replayRef.current) return;
+    const action = shotTouch.read(e, canDish(p), passBounds);
+    if (action === 'wait') return;
+    touch.clearShot();
+    if (action === 'dish') return passOut(p);
+    if (action === 'cancel') {
       cancelShoot(p);
       return;
+    }
+    if (action === 'swipe') {
+      if (p.handler === null) return shotTouch.clear();
+      const d = e.gesture?.dir;
+      moveBy(d === 'D' ? 'step' : d === 'U' ? 'spin' : 'cross', d === 'L' ? -1 : d === 'R' ? 1 : stickSide());
+      // If it was already too late to take back a live jumper, a lift
+      // delivered in this same event still has to time the shot.
+      if (e.phase !== 'up' || (!p.meter && !p.finish)) return;
     }
     // up: the gesture decides (a tap is a pump fake, even when its lift got here a frame or three
     // after the gather rose); otherwise the shot goes, timed from the lift
@@ -979,7 +1016,9 @@ export function Hoops2({
   };
   const onB = (e: ClusterInput, p: Possession | null) => {
     if (e.phase === 'down') {
-      if (!p || p.end || pausedRef.current || replayRef.current || !touch.beginPass(p, stickOnCourt())) return;
+      if (!p || p.end || pausedRef.current || replayRef.current) return;
+      if (canDish(p)) return passOut(p);
+      if (!touch.beginPass(p, stickOnCourt())) return;
       setCallOpen(false);
       tapHaptic(8);
     } else if (e.phase === 'up' && p) touch.liftPass(p, stickOnCourt());
@@ -998,8 +1037,21 @@ export function Hoops2({
     }
   };
   const onC = (e: ClusterInput) => {
-    if (e.phase === 'down') setCallOpen((o) => !o);
-    else if (e.phase === 'up' && e.x !== undefined && e.y !== undefined && ((e.dist ?? 0) >= TAP_PX || e.gesture?.kind !== 'tap')) {
+    if (e.phase === 'down') {
+      const p = possRef.current;
+      calling.current = false;
+      if (!p || p.end || replayRef.current || pausedRef.current) return;
+      if (slipScreen(p)) {
+        setCallOpen(false);
+        haptic('tick', true);
+        handleEvents(p);
+      } else if (p.playCall?.kind !== 'screen' || p.t >= (p.callReadyAt ?? 0)) {
+        // Ignore an accidental second press while the screener is just
+        // starting out. Opening another radial would cover the SLIP cue.
+        calling.current = true;
+        setCallOpen((o) => !o);
+      }
+    } else if (e.phase === 'up' && calling.current && e.x !== undefined && e.y !== undefined && ((e.dist ?? 0) >= TAP_PX || e.gesture?.kind !== 'tap')) {
       // slid from CALL onto an item and lifted there (a plain tap on CALL only opens the menu: its items
       // still sit on CALL while they fan out, and a quick tap's lift would land on one)
       const id = radialAt(e.x, e.y);
@@ -1021,7 +1073,9 @@ export function Hoops2({
     if (!p || !canvas || p.end || pausedRef.current || (p.handler === null && !incoming(p))) return;
     const r = canvas.getBoundingClientRect();
     const target = renderer.teammateAt(p, ((x - r.left) * renderer.W) / r.width, ((y - r.top) * renderer.H) / r.height, 26 / renderer.zoom);
-    if (target !== null) touch.beginPass(p, null, target);
+    if (target === null) return;
+    if (canDish(p)) passOut(p, target);
+    else touch.beginPass(p, null, target);
   };
   const courtPtr = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
   const onStick = (o: StickOut) => {
@@ -1030,6 +1084,8 @@ export function Hoops2({
   useInputInterrupt(() => {
     stickRef.current = null;
     touch.clear();
+    shotTouch.clear();
+    calling.current = false;
     courtPtr.current = null;
     setCallOpen(false);
     const p = possRef.current;
@@ -1042,11 +1098,20 @@ export function Hoops2({
     setCallOpen(false);
     setSheet(true);
     touch.clear();
-    if (online || pausedRef.current) return;
+    shotTouch.clear();
+    calling.current = false;
+    if (pausedRef.current) return;
+    const p = possRef.current;
+    if (p && !p.end) {
+      if (online) {
+        // The online clock keeps moving. Leave a finish committed when
+        // the sheet takes the finger away.
+        if (p.finish) p.finish.committed = true;
+      } else if (!cancelGather(p)) cancelShoot(p);
+    }
+    if (online) return;
     pausedRef.current = true;
     timers.current.pause();
-    const p = possRef.current;
-    if (p && !p.end) cancelGather(p);
     crowd.stop(0.3);
     setPaused(true);
   };
@@ -1144,6 +1209,7 @@ export function Hoops2({
         {playing && (
           <HoopsControls
             ctx={ctx}
+            read={read}
             buttonsOnly={prefs.controls === 'buttons'}
             callOpen={callOpen}
             rootRef={ctlRef}
@@ -1182,10 +1248,13 @@ export function Hoops2({
               <b>PASS</b> aim and tap · hold to lob · tap a teammate or his number at the edge
             </li>
             <li>
+              <b>AT THE RIM</b> hold SHOOT then slide to PASS or tap a teammate before release
+            </li>
+            <li>
               <b>ON THE CATCH</b> hold SHOOT just before it arrives or tap PASS to swing it on
             </li>
             <li>
-              <b>CALL</b> SCREEN · CUT · ISO (clears out for your star)
+              <b>CALL</b> SCREEN then tap SLIP for an early cut · CUT · ISO clears out for your star
             </li>
           </ul>
         </PauseSheet>

@@ -151,9 +151,23 @@ export const depthOf = (c: Cam3, cx: number, cz: number) => (cx - c.pos.cx) * c.
 /** The look-down angle at a court point (steep up close, shallow far away). */
 export const pitchAt = (c: Cam3, cx: number, cz: number) => Math.atan2(c.ch, Math.max(1, depthOf(c, cx, cz)));
 
-/** A screen direction (x right, y down) as a court direction: up the screen is the camera's forward. */
+/** A screen direction with yaw alone, e.g. before the controlled player is known. */
 export function screenToCourt(c: Pick<Cam3, 'fwd' | 'across'>, x: number, y: number): Pt2 {
   return { cx: -y * c.fwd.cx + x * c.across.cx, cz: -y * c.fwd.cz + x * c.across.cz };
+}
+
+/** Codex (OpenAI). Convert a stick direction at this player's feet. Pitch
+ * compresses the lane. Off the camera axis, running forward also drifts
+ * toward the vanishing point. Reverse both effects of project() before
+ * rotating by yaw, then restore the thumb's exact analog magnitude. */
+export function screenToCourtAt(c: Cam3, at: Pt2, x: number, y: number): Pt2 {
+  if (!x && !y) return { cx: 0, cz: 0 };
+  const foot = project(c, at.cx, at.cz);
+  const cos = Math.cos(c.pitch);
+  const forward = -y / (Math.sin(c.pitch) - (c.hy - foot.y) * cos / c.f);
+  const across = x + (foot.x - c.W / 2) * cos * forward / c.f;
+  const scale = Math.hypot(x, y) / Math.hypot(across, forward);
+  return screenToCourt(c, across * scale, -forward * scale);
 }
 
 /**

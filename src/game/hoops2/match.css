@@ -26,3 +26,20 @@
 .arcade-full.hg2-nba.paused .hg2-canvas {
   filter: saturate(0.6) brightness(0.8);
 }
+
+/* Context only, no new targets. Reuse the HUD teal on the live pass
+ * or slip without covering the edge labels or reducing the hit area. */
+.hg2-nba .hg2-controls[data-read='dish'] .ps-ctl-b,
+.hg2-nba .hg2-controls[data-read='slip'] .ps-ctl-c {
+  outline: 2px solid var(--ps-teal);
+  outline-offset: 2px;
+}
+.hg2-nba .hg2-controls[data-read='slip'] .ps-ctl-c {
+  font-size: 10px;
+  font-style: normal;
+  letter-spacing: 0.8px;
+}
+.hg2-nba .hg2-controls[data-read='slip'] .ps-ctl-c .ps-ctl-icon svg {
+  width: 20px;
+  height: 18px;
+}
