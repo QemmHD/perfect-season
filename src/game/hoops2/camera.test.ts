@@ -189,6 +189,37 @@ export function cameraRows(size: string, games = 6, seed = 'cam', which: 'new' |
 // Codex (OpenAI) · The projected floor under a player is the stick's
 // reference plane. Keep the old yaw-only helper for an unknown subject.
 describe('pointer aim on the court', () => {
+  it('keeps a defensive shuffle moving with the thumb through an opening camera turn', () => {
+    for (const size of Object.values(BOXES)) for (const hz of [20, 30, 60, 120])
+      for (const sign of [-1, 1]) {
+        const { W, H, box } = size;
+        const defender = { cx: 17, cz: 0 }, at = { cx: 12, cz: -1 };
+        const frame: Frame = { ...size, rim, mode: 'live', yaw: sign * 1.5 * CAM.yaw, zoom: 0.92,
+          subject: { at, ball: at, flying: false, shot: false, steering: true, defender, outlets: [defender] } };
+        let state = camStep(camStart(), frame, 1 / hz);
+        let c = camOf(state, W, H, box);
+        const start = project(c, defender.cx, defender.cz);
+        frame.yaw = -frame.yaw;
+        // A direct right stick through a fast crossing drive. Include
+        // camera motion in the measurement, as it appears on the phone.
+        for (let i = 0; i < 0.4 * hz; i++) {
+          const v = screenToCourtAt(c, defender, 1, 0);
+          defender.cx += v.cx * 10 / hz;
+          defender.cz += v.cz * 10 / hz;
+          at.cx += 13 / hz;
+          at.cz -= 6 / hz;
+          state = camStep(state, frame, 1 / hz);
+          c = camOf(state, W, H, box);
+        }
+        const feet = project(c, defender.cx, defender.cz);
+        const error = Math.abs(Math.atan2(feet.y - start.y, feet.x - start.x)) * 180 / Math.PI;
+        expect(feet.x - start.x).toBeGreaterThan(12);
+        expect(error).toBeLessThan(box.land && H < 340 ? 15 : 4);
+        expect(project(c, rim.cx, rim.cz, rim.h).y).toBeGreaterThan(box.safeTop);
+        expect(project(c, at.cx, at.cz).y).toBeLessThan(box.safeBottom);
+      }
+  });
+
   it('tracks the floor and preserves analog magnitude in each camera mode', () => {
     let error = 0;
     let drift = 0;
