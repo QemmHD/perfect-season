@@ -45,7 +45,7 @@ export function powerAim(dx: number, dy: number) {
 /* ---------- the four buttons ---------- */
 
 export type SlotId = 'A' | 'B' | 'C' | 'D';
-export type SlotAct = 'shoot' | 'pass' | 'thru' | 'cross' | 'short' | 'bend';
+export type SlotAct = 'shoot' | 'pass' | 'thru' | 'cross' | 'short' | 'bend' | 'skill';
 export interface Slot {
   act: SlotAct;
   label: string;
@@ -60,7 +60,7 @@ export type ControlPhase = 'attack' | 'freekick' | 'corner' | 'penalty';
 
 /**
  * The cluster for a phase. A is always the timed thing (SHOOT) and never moves; B passes; C is the
- * context button; D is empty in open play until TRICK arrives (soccer-6). At most four right-thumb
+ * context button. D offers a skill or pursuit in open play. At most four right-thumb
  * targets, ever. A free kick puts its bend on D (tap to cycle left, right, straight) beside the swipe
  * on the pitch, so the three BEND chips no longer crowd the cluster.
  */
@@ -73,7 +73,7 @@ export function slotsFor(phase: ControlPhase): Slots {
     case 'freekick':
       return { A: { act: 'shoot', label: 'SHOOT' }, B: { act: 'cross', label: 'CROSS', sub: 'TO HIM' }, C: { act: 'short', label: 'SHORT' }, D: { act: 'bend', label: 'BEND' } };
     default:
-      return { A: { act: 'shoot', label: 'SHOOT' }, B: { act: 'pass', label: 'PASS', sub: 'LOB', hold: true }, C: { act: 'thru', label: 'THRU', sub: 'LOFT', hold: true }, D: null };
+      return { A: { act: 'shoot', label: 'SHOOT' }, B: { act: 'pass', label: 'PASS', sub: 'LOB', hold: true }, C: { act: 'thru', label: 'THRU', sub: 'LOFT', hold: true }, D: { act: 'skill', label: 'CUT' } };
   }
 }
 

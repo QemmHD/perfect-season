@@ -10,6 +10,7 @@ import {
   ctrlOf,
   cutWithBall,
   dist,
+  footSkill,
   GX,
   keeperSpot,
   kickOff,
@@ -17,6 +18,7 @@ import {
   offsideLine,
   pass,
   passPlan,
+  playSkill,
   PL,
   pressDrive,
   pressShoot,
@@ -728,5 +730,163 @@ describe('Astra footwork', () => {
     slot(a, 'RCB').y = 83;
     slot(a, 'LCB').y = 83;
     expect(offsideLine(a)).toBe(83);
+  });
+});
+
+describe('Astra mobile skills and recovery', () => {
+  it('meets an ordinary pass in stride on both wings without pulling the receiver back down the pitch', () => {
+    for (const side of [1,-1]) {
+      for (const distance of [6,12,18,25]) {
+        const a = open('feet-' + side + '-' + distance, side);
+        const c = ctrlOf(a);
+        const q = slot(a, 'RCM');
+        Object.assign(c, { x: GX, y: 52, fx: 0, fy: 1 });
+        Object.assign(a.ball, { x: GX, y: 52.4 });
+        Object.assign(q, { x: GX + side * 0.6 * distance, y: 52 + 0.8 * distance, vx: 0, vy: 6 });
+        for (const other of a.bodies) if (other !== c && other !== q) other.stunUntil = 100;
+        const origin = q.y;
+        const dir = at(c, q);
+        expect(pass(a, 'ground', dir, true, q.id)).toBe(true);
+        expect(a.kick?.lead?.y).toBeGreaterThan(origin);
+        for (let i = 0; i < 145 && a.ball.owner !== q.id; i++) step(a, DT, dir);
+        expect(a.ball.owner).toBe(q.id);
+        expect(q.y).toBeGreaterThan(origin + 1);
+        expect(q.vy).toBeGreaterThan(-0.3);
+      }
+    }
+  });
+  it('offers the same cuts from the button and the field, including on an incoming pass', () => {
+    for (const receiving of [false, true]) for (const side of [-1, 1] as const) {
+      const tap = open();
+      const swipe = open();
+      if (receiving) {
+        incoming(tap);
+        incoming(swipe);
+      }
+      const dir = { x: side, y: 0 };
+      expect(footSkill(tap, dir)).toBe('cut');
+      expect(playSkill(tap, dir)).toBe(true);
+      expect(cutWithBall(swipe, side)).toBe(true);
+      expect(playSkill(tap, dir)).toBe(false);
+      run(tap, 33, dir);
+      run(swipe, 33, dir);
+      expect(tap.events).toEqual(swipe.events);
+      expect(tap.events).toContain('cut');
+      expect(tap.ball).toEqual(swipe.ball);
+      expect(tap.stamina).toBe(swipe.stamina);
+    }
+  });
+  it('keeps a neutral cut away from the nearest opponent and inside the touchline', () => {
+    for (const side of [-1,1]) {
+      const a = open();
+      const c = ctrlOf(a);
+      const marker = slot(a, 'RCB');
+      Object.assign(marker, { x: c.x + side * 1.4, y: c.y, stunUntil: 0 });
+      expect(playSkill(a, stop)).toBe(true);
+      expect(a.cut?.side).toBe(-side);
+      const line = open();
+      ctrlOf(line).x = side < 0 ? 0.8 : 67;
+      expect(playSkill(line, stop)).toBe(true);
+      expect(line.cut?.side).toBe(-side);
+    }
+  });
+  it('pushes a live ball into space, then runs onto the bounce with no teleport or free stamina', () => {
+    for (const side of [-1,0,1]) {
+      const a = open();
+      const c = ctrlOf(a);
+      const dir = { x: side * 0.48, y: 0.86 };
+      const start = { ...a.ball };
+      expect(footSkill(a, dir)).toBe('push');
+      expect(playSkill(a, dir)).toBe(true);
+      expect(a.ball.owner).toBeNull();
+      expect(a.ball.flight?.push?.meetAt).toBeGreaterThan(a.t);
+      expect(dist(start, a.ball)).toBe(0);
+      expect(playSkill(a, dir)).toBe(false);
+      run(a, 12, dir);
+      expect(a.ball.h).toBeGreaterThan(0.12);
+      expect(a.ball.h).toBeLessThan(0.26);
+      expect(dist(c, a.ball)).toBeGreaterThan(1.1);
+      expect(Math.sign(a.ball.vx)).toBe(side);
+      run(a, 40, dir);
+      expect(a.events).toContain('bounce');
+      expect(a.ball.owner).toBe(c.id);
+      expect(a.chase).toBeUndefined();
+      expect(a.stamina).toBeLessThan(0.89);
+      expect(playSkill(a, dir)).toBe(false);
+    }
+  });
+  it('rewards beating the marker to space and punishes knocking it straight into a defender or keeper', () => {
+    for (const role of ['RCB', 'GK']) {
+      const a = open('danger-' + role, 1, 1);
+      const c = ctrlOf(a);
+      const rival = slot(a, role);
+      if (role === 'GK') Object.assign(c, { x: GX, y: PL - 6 });
+      Object.assign(a.ball, { x: c.x, y: c.y + 0.5 });
+      Object.assign(rival, { x: c.x, y: c.y + 2.4, stunUntil: 0 });
+      expect(playSkill(a, ahead)).toBe(true);
+      expect(pass(a, 'ground', null, true, slot(a, 'RCM').id)).toBe(true);
+      run(a, 60, ahead);
+      expect(a.end?.kind).toBe(role === 'GK' ? 'S' : 'L');
+      expect(a.ball.owner).toBe(rival.id);
+      expect(a.oneTouch).toBeUndefined();
+      expect(a.chase).toBeUndefined();
+      expect(a.events).not.toContain('one-touch');
+    }
+  });
+  it('can set up a pass or a timed strike on the next stride', () => {
+    for (const action of ['pass','finish']) {
+      const a = open('next-stride');
+      const c = ctrlOf(a);
+      expect(playSkill(a, ahead)).toBe(true);
+      run(a, 6, ahead);
+      if (action === 'pass') {
+        expect(pass(a, 'ground', null, true, slot(a,'RCM').id)).toBe(true);
+        run(a, 60, ahead);
+        expect(a.events).toContain('one-touch');
+        expect(a.ball.flight?.from).toBe(c.id);
+      } else {
+        expect(pressShoot(a)).toBe(true);
+        expect(a.meter?.first).toBe(true);
+        run(a, Math.round(a.meter!.top / DT), ahead);
+        expect(releaseShoot(a, null)).toBe(true);
+        run(a, 36, ahead);
+        expect(a.events).toContain('release-green');
+        expect(a.events).toContain('shot');
+      }
+    }
+  });
+  it('chases a second ball on demand and yields to manual steering, pause or another flight', () => {
+    for (const mode of ['neutral','chase','turn','pause','new-ball']) {
+      const a = open('second');
+      const c = ctrlOf(a);
+      Object.assign(a.ball, { owner: null, x: c.x + 1, y: c.y + 2, vx: 1, vy: 4,
+        flight: { kind: 'clear', from: slot(a,'RCB').id, to: null, at: a.t } });
+      expect(footSkill(a, stop)).toBe('chase');
+      if (mode !== 'neutral') {
+        expect(playSkill(a, stop)).toBe(true);
+        expect(playSkill(a, stop)).toBe(false);
+      }
+      if (mode === 'pause') cancelQueued(a);
+      if (mode === 'new-ball') a.ball.flight!.at += DT;
+      run(a, 84, mode === 'turn' ? { x: -1, y: 0 } : stop);
+      expect(a.chase).toBeUndefined();
+      expect(a.ball.owner).toBe(mode === 'chase' ? c.id : null);
+      if (mode === 'turn') expect(c.vx).toBeLessThan(-1);
+    }
+  });
+  it('declines invalid, tired or competing commands, including set pieces', () => {
+    const a = open();
+    expect(playSkill(a, { x: NaN, y: 1 })).toBe(false);
+    a.stamina = 0.22;
+    expect(playSkill(a, ahead)).toBe(false);
+    a.stamina = 1;
+    expect(pressShoot(a)).toBe(true);
+    expect(playSkill(a, stop)).toBe(false);
+    for (const sc of ['freekick','corner','penalty'] as const) {
+      const piece = setupAttack(sc, squadFor('east',78), squadFor('west',78), 'piece');
+      kickOff(piece);
+      expect(playSkill(piece, ahead)).toBe(false);
+      expect(footSkill(piece, stop)).toBe('wait');
+    }
   });
 });
