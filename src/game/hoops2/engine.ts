@@ -20,7 +20,9 @@
 //   foul:<defender>             the contact on an and-one (its 'ft:make' / 'ft:miss' follows)
 // `box.ts` builds per-player lines from them.
 import { badgeMult, badgeTier } from './badges';
-import type { Act, Body, Contest, EndKind, Hooper, Possession, Pt, Scheme, ShotKind } from './types';
+import { leadCut, spread } from './spacing';
+import { contactStop, firstStep, launchAccel, plantEuro, shiftAdvantage } from './footwork';
+import type { Act, Body, Contest, EndKind, Hooper, Meter, Possession, Pt, Scheme, ShotKind } from './types';
 
 export const RIM: Pt = { cx: 41.75, cz: 0 };
 export const RIM_H = 10;
@@ -87,7 +89,29 @@ function body(idx: number, side: 'O' | 'D', p: Hooper, at: Pt, mark: number, ene
     stunUntil: 0,
     energy,
     burst: 1,
-    trail: []
+    trail: [],
+    // Keep both units on one object layout. Most actions start as optional
+    // fields and are updated very frequently by the fixed-step simulation.
+    bumped: undefined,
+    fallKind: undefined,
+    beatenAt: undefined,
+    lastMoveAt: undefined,
+    probe: undefined,
+    launchAt: undefined,
+    euroPlant: undefined,
+    winded: false,
+    contactWith: undefined,
+    contactAt: undefined,
+    bullyWin: undefined,
+    lastCatchAt: undefined,
+    dimed: undefined,
+    receivedFrom: undefined,
+    reboundAt: undefined,
+    shotTempo: undefined,
+    loadTime: undefined,
+    bounce: undefined,
+    pumpAt: undefined,
+    baitedAt: undefined
   };
 }
 
@@ -156,7 +180,12 @@ export function newPossession(ours: Hooper[], theirs: Hooper[], energy: number[]
     scheme,
     trapper: null,
     trapped: false,
-    sprinting: false
+    sprinting: false,
+    drive: undefined,
+    playCall: undefined,
+    callReadyAt: undefined,
+    rebounder: undefined,
+    rotation: undefined
   };
 }
 
@@ -428,7 +457,12 @@ export function releaseProbability(p: Possession, b: Body, kind: ShotKind, conte
   // A midrange specialist with a hand to the side can finish a nearly
   // timed release. A square block attempt still sets the same hard ceiling.
   const touchBonus = kind === 'mid' ? 0.18 * shotQ(b.p.mid) * (1 - touch) : 0;
-  const probability = (base + (perfect - base) * (touch + touchBonus)) * latePenalty;
+  // Timing a retreat is learnable. A perfectly timed jumper still earns
+  // the full make chance. Fading before the feet are set punishes misses
+  // more than a planted shot, especially with a weak handle.
+  const fade = p.handler === b.idx && p.meter?.kind === kind ? p.meter.retreat ?? 0 : 0;
+  const leaning = fade * (1 - touch);
+  const probability = (base + (perfect - base) * (touch + touchBonus)) * latePenalty * (1 - leaning);
   return clamp(probability * (p.fire === b.idx && missBy > 0 ? 1.05 : 1), 0.01, perfect);
 }
 
@@ -460,6 +494,12 @@ export function shotChance(p: Possession, b: Body): number {
   return shotChanceWith(p, b, contestOf(p, b));
 }
 
+/** A diagonal catch needs momentum toward the rim. Start farther
+ * out and the gather also requires a better dunk rating. */
+function canLaunch(b: Body, distance: number, forward: number) {
+  return distance < 11.5 && forward > 6 && b.p.ddk >= 68 + 3.25 * Math.max(distance - 6, 0);
+}
+
 /** The same with the contest given (a pass target's, as it will be once his man closes out). */
 export function shotChanceWith(p: Possession, b: Body, contest: Contest): number {
   const d = dist(b, RIM);
@@ -468,7 +508,7 @@ export function shotChanceWith(p: Possession, b: Body, contest: Contest): number
   if (d < 6 || (d < 11 && toward > 0.35 && speed > 6)) {
     const pp = b.p;
     let pm: number;
-    if ((pp.ddk >= 68 && speed > 6 && d < 10.5) || (d < 5.5 && pp.sdk >= 72 && speed < 7))
+    if (canLaunch(b, d, speed * toward) || (d < 5.5 && pp.sdk >= 72 && speed < 7))
       pm = lerp(0.78, 0.97, rate(Math.max(pp.ddk, pp.sdk), 60, 99)) * (contest === 'smothered' ? 0.8 : contest === 'heavy' ? 0.9 : 1);
     else {
       pm = ordinaryReleaseChance(p, b, 'layup', contest);
@@ -522,7 +562,7 @@ export function pressShoot(p: Possession, opts: { at?: number; provisional?: boo
     let kind: ShotKind = 'layup';
     if (d < 5.5 && pp.sdk >= 72 && speed < 7) kind = 'standdunk';
     // a driving dunk with a man in the way takes a real dunker (75+); a lesser one needs an open rim
-    if (pp.ddk >= 68 && speed > 6 && d < 11.5 && (!inWay || pp.ddk >= 75)) kind = 'dunk';
+    if (canLaunch(b, d, speed * toward) && (!inWay || pp.ddk >= 75)) kind = 'dunk';
     if (kind !== 'layup' && inWay) {
       // a man set in the way: an elite dunker goes up through him, an ordinary one lays it in around
       // him (shot blocking, interior defense, size and bounce against the dunk rating). Before, any
@@ -547,6 +587,7 @@ export function pressShoot(p: Possession, opts: { at?: number; provisional?: boo
   b.shotTempo = JUMPER_TOP / top;
   b.loadTime = 0;
   p.meter = { t0, top, style, green: greenWindow(p, b, kind, contest), kind, room: closest(p, b).r };
+  if (b.act === 'stepback' && style === 'pullup') setRetreat(p.meter, b);
   if (opts.provisional) {
     // he gathers; he leaves the floor at GATHER_S unless a tap or a swipe takes it back first
     p.meter.gather = true;
@@ -556,6 +597,13 @@ export function pressShoot(p: Possession, opts: { at?: number; provisional?: boo
   rise(p, b);
 }
 
+function setRetreat(m: Meter, b: Body) {
+  const balance = rate((b.p.hnd + shotRating(b, m.kind)) / 2, 62, 98);
+  const drift = clamp(Math.sqrt(b.vx * b.vx + b.vz * b.vz) / 15, 0, 1);
+  m.retreat = drift * (0.84 - 0.52 * balance);
+  m.green *= 1 - (0.45 - 0.3 * balance) * drift;
+}
+
 /** A person's SHOOT stays a gather this long before he goes up (the tap / swipe window, 120 ms + a frame's grace). */
 export const GATHER_S = 0.125;
 
@@ -563,7 +611,17 @@ export const GATHER_S = 0.125;
 function rise(p: Possession, b: Body) {
   const m = p.meter;
   const provisional = !!m?.gather;
-  if (m?.gather) delete m.gather;
+  if (m?.gather) {
+    // A gather can still carry us over the arc before leaving the floor.
+    // Resolve the real location once and lock the rating, meter and points.
+    const kind = shotKindAt(b);
+    if (kind !== m.kind) {
+      m.kind = kind;
+      m.green = greenWindow(p, b, kind, contestOf(p, b));
+      if (m.retreat !== undefined) setRetreat(m, b);
+    }
+    delete m.gather;
+  }
   const before = { at: p.t, vx: b.vx, vz: b.vz, act: b.act, actAt: b.actAt };
   act(b, 'shoot', p.t);
   b.loadTime = provisional && m ? clamp(p.t - m.t0, 0, m.top * 0.65) : 0;
@@ -770,7 +828,7 @@ function shoot(p: Possession, b: Body, kind: ShotKind, greened: boolean, off: nu
     b.bumped = true;
     loose(p, b, false);
     p.lastShot = { kind, contest, greened, off: clamp(off / 0.25, -1, 1), make: false, p: pm, and1: false };
-    p.events.push(fgaEvent(b, kind, isThree(b) ? 3 : 2), 'blocked:' + cd.idx);
+    p.events.push(fgaEvent(b, kind, kind === 'three' ? 3 : 2), 'blocked:' + cd.idx);
     return;
   }
   const make = r() < pm;
@@ -778,19 +836,23 @@ function shoot(p: Possession, b: Body, kind: ShotKind, greened: boolean, off: nu
   if (contest !== 'open') badgeEvent(p, b, 'deadeye', shotRating(b, kind));
   if (kind === 'three' && d > 26) badgeEvent(p, b, 'limitless', b.p.thr);
   if (b.dimed && b.lastCatchAt !== undefined && p.t - b.lastCatchAt < 0.9) {
-    const passer = p.bodies.find((o) => o.side === 'O' && o !== b && o.act === 'pass');
+    const passer = b.receivedFrom === undefined ? undefined : p.bodies[b.receivedFrom];
     if (passer) badgeEvent(p, passer, 'dimer');
   }
   if (cr < 5 && contest !== 'open') badgeEvent(p, cd, 'clamps');
   const flight = Math.max(0.55, 0.62 + d * 0.022);
-  const points = isThree(b) ? 3 : 2;
+  // Both the score and the box use the last grounded location. A foot
+  // drifting across the line while airborne cannot change the basket.
+  const points = kind === 'three' ? 3 : 2;
   p.ball = {
     kind: 'shot',
     from: { cx: b.cx, cz: b.cz, h: b.h + 8.2 },
     to: { cx: RIM.cx, cz: RIM.cz, h: RIM_H },
     t0: p.t,
     t1: p.t + flight,
-    arc: 5 + d * 0.28,
+    // Same gravity as the players (34 ft/s²). The high, softer floater
+    // keeps a little extra loft on the short jumper just outside the cup.
+    arc: (34 * flight * flight) / 8 + (kind === 'close' ? 0.72 : 0),
     who: b.idx,
     make,
     points,
@@ -902,9 +964,10 @@ function finishNow(p: Possession, b: Body, kind: ShotKind) {
 
 /**
  * Pass to a teammate (or, with none given, to the one the stick points at or the most open). To a
- * dunker cutting to the rim it's a lob: an alley-oop.
+ * dunker cutting to the rim, the AI can choose a lob automatically. An
+ * explicit tap (false) stays a regular pass, even to a great dunker.
  */
-export function pass(p: Possession, to: number | null, lob = false) {
+export function pass(p: Possession, to: number | null, lob?: boolean) {
   if (p.handler === null || p.ball || p.end || p.meter || p.finish) return;
   const h = p.bodies[p.handler];
   const target = to ?? p.target ?? bestOpen(p, h);
@@ -914,14 +977,18 @@ export function pass(p: Possession, to: number | null, lob = false) {
   const cutting = rcv.cutUntil > p.t || (Math.hypot(rcv.vx, rcv.vz) > 8 && rcv.vx * (RIM.cx - rcv.cx) + rcv.vz * (RIM.cz - rcv.cz) > 0);
   // PASS held (nba-2): a lob. To a dunker near the rim it's an alley-oop even before he cuts;
   // to anyone else it's a lofted pass over the hands, slower and harder to jump
-  const oop = dRim < 13 && (cutting || lob) && canOop(rcv.p);
-  const high = lob && !oop;
-  const lead = oop ? { cx: RIM.cx - 1.6 * Math.sign(RIM.cx - rcv.cx || 1), cz: rcv.cz * 0.25 } : { cx: rcv.cx + rcv.vx * 0.3, cz: rcv.cz + rcv.vz * 0.3 };
-  // a good passer's ball gets there sooner (and is harder to jump)
-  const flight = oop ? Math.max(0.55, dist(h, lead) / 30) : Math.max(0.2, dist(h, lead) / lerp(36, 50, rate(h.p.pas))) * (high ? 1.35 : 1);
+  const oop = dRim < 13 && (lob ?? cutting) && canOop(rcv.p);
+  const high = !!lob && !oop;
+  const speed = lerp(36, 50, rate(h.p.pas)) / (high ? 1.35 : 1);
+  const run = !oop && cutting ? leadCut(p, h, rcv, RIM, speed) : null;
+  const lead = oop
+    ? { cx: RIM.cx - 1.6 * Math.sign(RIM.cx - rcv.cx || 1), cz: rcv.cz * 0.25 }
+    : run?.at ?? { cx: clamp(rcv.cx + rcv.vx * 0.3, 0, MAX_CX), cz: clamp(rcv.cz + rcv.vz * 0.3, -MAX_CZ, MAX_CZ) };
+  const flight = oop ? Math.max(0.55, dist(h, lead) / 30) : Math.max(high ? 0.27 : 0.2, dist(h, lead) / speed);
   p.ball = {
     kind: oop ? 'lob' : 'pass',
     passer: h.idx,
+    ...(run ? { through: run.through } : {}),
     from: { cx: h.cx, cz: h.cz, h: 4.6 },
     to: { cx: lead.cx, cz: lead.cz, h: oop ? RIM_H + 1.5 : 4.4 },
     t0: p.t,
@@ -953,10 +1020,31 @@ export function canOop(p: Hooper): boolean {
 
 function bestOpen(p: Possession, h: Body): number | null {
   let best: number | null = null;
-  let score = -1;
+  let score = -Infinity;
   for (const m of p.bodies) {
     if (m.side !== 'O' || m === h) continue;
-    const s = openness(p, m) - dist(m, RIM) * 0.08;
+    const range = dist(m, RIM);
+    const shooting = isThree(m);
+    const threat = shooting ? m.p.thr : range < 8 ? Math.max(m.p.lay, m.p.sdk) : range > 14 ? m.p.mid : m.p.cls;
+    // With a neutral stick, reward a real open shooter or a rolling finisher,
+    // and avoid handing the ball straight to a defender in the lane.
+    const dx = m.cx - h.cx, dz = m.cz - h.cz;
+    const length = Math.sqrt(dx * dx + dz * dz) || 1;
+    let lane = 0;
+    for (let i = 5; i < 10; i++) {
+      const d = p.bodies[i];
+      if (p.t < d.stunUntil) continue;
+      const x = d.cx - h.cx, z = d.cz - h.cz;
+      const along = (x * dx + z * dz) / length;
+      if (along < 0.28 * length || along > 0.93 * length) continue;
+      const gap = Math.abs(x * dz - z * dx) / length;
+      lane = Math.max(lane, (2.4 - gap) * (0.45 + 0.43 * rate(d.p.stl)));
+    }
+    const call = p.playCall;
+    const read = call?.actor === m.idx && call.until > p.t && (call.rolling || call.kind === 'cut');
+    const s = openness(p, m) - length * 0.026 + (threat - 74) * 0.042
+      + (shooting ? rate(threat, 68, 91) * 1.2 : range < 6 ? 1.4 : 0)
+      + (read ? 2.2 : m.cutUntil > p.t ? 0.75 : 0) - lane;
     if (s > score) {
       score = s;
       best = m.idx;
@@ -1006,7 +1094,8 @@ export function crossover(p: Possession, dir: number) {
   if (!def || dist(def, h) > 6) return;
   const edge = (h.p.hnd - def.p.prd) / 100;
   const ankles = badgeMult(h.p, 'ankle-breaker');
-  const shake = clamp(0.12 + edge * 0.7 + 0.1 * ankles - 0.1 * badgeMult(def.p, 'clamps') - 0.1 * p.defIQ, 0.04, 0.5);
+  const wrongFoot = shiftAdvantage(def, side);
+  const shake = clamp(0.12 + 0.13 * wrongFoot + edge * 0.7 + 0.1 * ankles - 0.1 * badgeMult(def.p, 'clamps') - 0.1 * p.defIQ, 0.04, 0.5);
   if (r() < shake) {
     const dropped = ankles > 0 && r() < 0.22 * ankles;
     def.stunUntil = p.t + (dropped ? 1.2 : 0.38);
@@ -1054,7 +1143,11 @@ export function stepback(p: Possession) {
   act(h, 'stepback', p.t);
   h.lastMoveAt = p.t;
   const away = unit({ cx: h.cx - RIM.cx, cz: h.cz - RIM.cz });
-  const burst = topSpeed(h, true) * 0.85;
+  // A sudden change from a downhill sprint spends part of the plant on
+  // braking. Elite handles can reach the arc with a compact hop.
+  const brake = clamp(-(h.vx * away.cx + h.vz * away.cz) / 17, 0, 1);
+  const skill = rate(h.p.hnd, 52, 98);
+  const burst = topSpeed(h, true) * (0.59 + 0.27 * skill - brake * (0.2 - 0.13 * skill));
   h.vx = away.cx * burst;
   h.vz = away.cz * burst;
   // The hop creates actual space. A defender is only shaken when the handle/defense matchup wins,
@@ -1075,7 +1168,8 @@ export function spin(p: Possession, dir: number) {
   h.vx = toRim.cx * burst * 0.7 + side.cx * burst * 0.5;
   h.vz = toRim.cz * burst * 0.7 + side.cz * burst * 0.5;
   // a spin beats a man who's up on him more often, and the strong ones bully through
-  shakeMan(p, h, 0.04 + (h.p.str - 60) / 600);
+  const d = p.bodies.find((b) => b.side === 'D' && b.mark === h.idx);
+  shakeMan(p, h, 0.04 + (h.p.str - 60) / 600 + (d ? 0.09 * shiftAdvantage(d, side) : 0));
 }
 
 /** Driving at the rim: moving fast, mostly toward it, inside 24 ft (a swipe is a euro-step then). */
@@ -1105,9 +1199,11 @@ export function euroStep(p: Possession, dir: number) {
   const toRim = unit({ cx: RIM.cx - h.cx, cz: RIM.cz - h.cz });
   const side = { cx: -toRim.cz * dir, cz: toRim.cx * dir };
   const burst = topSpeed(h, true) * 0.95;
-  h.vx = toRim.cx * burst * 0.75 + side.cx * burst * 0.6;
-  h.vz = toRim.cz * burst * 0.75 + side.cz * burst * 0.6;
-  shakeMan(p, h, 0.06 + (h.p.lay - 60) / 500);
+  h.euroPlant = { ...toRim, side: dir };
+  h.vx = burst * (toRim.cx * 0.82 - side.cx * 0.51);
+  h.vz = burst * (toRim.cz * 0.82 - side.cz * 0.51);
+  const d = p.bodies.find((b) => b.side === 'D' && b.mark === h.idx);
+  shakeMan(p, h, 0.06 + (h.p.lay - 60) / 500 + (d ? 0.1 * shiftAdvantage(d, side) : 0));
 }
 
 /**
@@ -1200,9 +1296,14 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
   const r = p.rand;
   const live = !p.ball || p.ball.kind === 'pass' || p.ball.kind === 'lob';
   if (live) p.clock -= dt;
+  const trailLength = Math.ceil(0.5 / dt);
   for (const b of p.bodies) {
-    b.trail.push({ cx: b.cx, cz: b.cz });
-    if (b.trail.length > Math.ceil(0.5 / dt)) b.trail.shift();
+    // Reuse the expired sample. The defense and the renderer still see a
+    // chronological trail, without allocating 600 points a second.
+    const frame = b.trail.length >= trailLength ? b.trail.shift()! : { cx: 0, cz: 0 };
+    frame.cx = b.cx;
+    frame.cz = b.cz;
+    b.trail.push(frame);
   }
   const handler = p.handler !== null ? p.bodies[p.handler] : null;
   const rebounder = !handler && p.ball?.kind === 'loose' && p.rebounder !== undefined ? p.bodies[p.rebounder] : null;
@@ -1210,6 +1311,7 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
   const ballAt: Pt = handler ?? (p.ball ? ballPos(p) : RIM);
   const inside = handler ? dist(handler, RIM) < 14 : false;
   if (!handler) p.sprinting = false;
+  spread(p, handler, inside, RIM, DRIFT);
   // a trap: once the ball's past the top of the key, the nearest man off the ball comes to double it
   // (his own man is left open: the pass out beats it); it ends when the ball moves, once a possession
   if (p.scheme === 'trap') {
@@ -1284,6 +1386,7 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
       continue;
     }
     if (b === controlled) {
+      let attacking = false;
       if (p.meter && p.meter.kind !== 'layup' && !p.meter.gather) {
         b.vx *= 0.85;
         b.vz *= 0.85;
@@ -1295,15 +1398,20 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
         // the stick at its edge: a sprint while the stamina lasts (faster for a fast man), which
         // refills when he eases off
         const mag = s ? Math.min(1, Math.hypot(s.cx, s.cz)) : 0;
-        const sprint = (sprintHeld === undefined ? mag >= SPRINT_AT : sprintHeld && mag > 0.5) && b.burst > 0.04;
+        if (b.burst <= 0.04) b.winded = true;
+        else if (b.burst >= 0.22) b.winded = false;
+        const sprint = (sprintHeld === undefined ? mag >= SPRINT_AT : sprintHeld && mag > 0.5) && !b.winded;
         p.sprinting = sprint;
         b.burst = clamp(b.burst + (sprint ? -BURST_DRAIN : BURST_FILL) * dt, 0, 1);
         const sp = topSpeed(b, !!handler) * (sprint ? lerp(1.12, 1.22, rate(b.p.spd, 30, 99)) : 1);
         const want = s ? { x: (s.cx / mag) * sp * mag, z: (s.cz / mag) * sp * mag } : { x: 0, z: 0 };
-        const a = accelOf(b) * dt;
+        if (b.act === 'euro') plantEuro(b, t);
+        else if (b.euroPlant) b.euroPlant = undefined;
         const moveDuration = b.act === 'cross' ? 0.28 : b.act === 'stepback' ? 0.3 : b.act === 'spin' ? 0.38 : b.act === 'euro' ? 0.34 : b.act === 'pump' ? PUMP_T : 0;
         const movingSkill = moveDuration > 0 && t - b.actAt < moveDuration;
         if (!movingSkill) {
+          if (handler && !p.meter && firstStep(b, RIM, t, s, mag)) p.events.push('jab-go');
+          const a = accelOf(b) * dt * (handler ? launchAccel(b, t, want.x, want.z) : 1);
           b.vx += clamp(want.x - b.vx, -a, a);
           b.vz += clamp(want.z - b.vz, -a, a);
         }
@@ -1316,14 +1424,16 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
           const pace = clamp((Math.abs(b.vx) + Math.abs(b.vz)) / 21, 0, 1);
           b.bounce = ((b.bounce ?? 0) + dt * (1.78 + pace * 1.07 + rate(b.p.hnd) * 0.41)) % 1;
         } else b.bounce = 0;
-        if (moving) b.face = Math.atan2(b.vz, b.vx);
-        else b.face = Math.atan2(RIM.cz - b.cz, RIM.cx - b.cx);
+        // Load the jumper and retreat facing the rim. Running backward
+        // used to turn the shooter all the way around on a step-back.
+        attacking = moving && !p.meter && !movingSkill && b.act !== 'stepback' && b.act !== 'pump';
         // into the backcourt is out
         if (b.cx < -1.5) {
           end(p, 'out', 0, 'BACKCOURT', b.idx);
           return;
         }
       }
+      b.face = attacking ? Math.atan2(b.vz, b.vx) : Math.atan2(RIM.cz - b.cz, RIM.cx - b.cx);
       move(b, dt);
       continue;
     }
@@ -1344,13 +1454,14 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
       if (d.h > 2 || t < d.stunUntil) continue;
       const dx = o.cx - d.cx;
       const dz = o.cz - d.cz;
-      const dd = Math.hypot(dx, dz);
       const min = 1.7 * (0.85 + 0.15 * ((o.p.wt + d.p.wt) / 460));
+      if (Math.abs(dx) >= min || Math.abs(dz) >= min) continue;
+      const dd = Math.hypot(dx, dz);
       if (dd < min && dd > 1e-6) {
         const push = (min - dd) / dd;
         const nx = dx / dd,
           nz = dz / dd;
-        const entering = o.vx * nx + o.vz * nz;
+        let entering = o.vx * nx + o.vz * nz;
         // The ball handler driving into a set defender: one contact read per bump, size, strength
         // and the defender's perimeter D against the handle. The defender usually walls him off
         // (stonewall: the drive stops); a bigger, stronger driver often bullies through with half
@@ -1358,11 +1469,17 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
         // regardless of either man's strength.)
         if (o === handler && entering < 0 && (o.contactAt === undefined || t - o.contactAt > 0.3)) {
           o.contactAt = t;
+          o.contactWith = d.idx;
           d.contactAt = t;
           o.bullyWin = r() >= stonewallChance(d.p, o.p);
           if (!o.bullyWin) {
-            o.vx *= 0.35;
-            o.vz *= 0.35;
+            const stop = contactStop(o, -entering);
+            o.vx *= stop;
+            o.vz *= stop;
+            // Project only the momentum that's left. Removing the full
+            // incoming velocity a second time used to bounce the handler
+            // backward at more than half his approach speed.
+            entering *= stop;
           } else {
             // he moves the man back a step
             d.cx -= nx * 0.35;
@@ -1370,7 +1487,7 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
           }
           p.events.push(o.bullyWin ? 'bump-through:' + d.idx : 'body-up');
         }
-        const bully = o === handler && !!o.bullyWin && t - (o.contactAt ?? -9) < 0.3;
+        const bully = o === handler && o.contactWith === d.idx && !!o.bullyWin && t - (o.contactAt ?? -9) < 0.3;
         // A planted screener holds his ground. Moving screens retain the usual offensive give.
         const strength = plantedScreen(p, o)
           ? clamp(0.18 + (d.p.str - o.p.str) / 500, 0.1, 0.3)
@@ -1464,6 +1581,7 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
           p.handler = to.idx;
           to.cutUntil = 0;
           to.lastCatchAt = t;
+          to.receivedFrom = ball.passer;
           act(to, 'catch', t);
           p.events.push('catch');
         }
@@ -1515,6 +1633,8 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
         p.handler = grab.idx;
         p.rebounder = undefined;
         grab.lastCatchAt = t;
+        grab.dimed = 0;
+        grab.receivedFrom = undefined;
         p.clock = Math.max(p.clock, 10);
         p.events.push('orb:' + grab.idx);
       } else if (t > ball.t1 + 2.5) {
@@ -1536,7 +1656,8 @@ function offBall(p: Possession, b: Body, handler: Body | null, inside: boolean, 
     const tgt = p.ball.kind === 'loose' ? p.ball.to : big ? { cx: RIM.cx - 4, cz: b.cz > 0 ? 3 : -3 } : b.home;
     steer(b, tgt.cx, tgt.cz, topSpeed(b, false) * 0.9, dt);
   } else if ((p.ball?.kind === 'pass' || p.ball?.kind === 'lob') && p.ball.who === b.idx) {
-    steer(b, p.ball.to.cx, p.ball.to.cz, topSpeed(b, false), dt);
+    const to = p.ball.through ?? p.ball.to;
+    steer(b, to.cx, to.cz, topSpeed(b, false), dt);
     if (p.ball.kind === 'lob' && p.ball.t1 - t < 0.43 && dist(b, p.ball.to) < 5 && b.h === 0) {
       b.vh = lerp(11.5, 15.5, rate(b.p.vrt));
       b.h = 0.01;
@@ -1571,7 +1692,7 @@ function offBall(p: Possession, b: Body, handler: Body | null, inside: boolean, 
   } else if (b.cutUntil > t) {
     steer(b, RIM.cx - 2, b.cz > 0 ? 2.5 : -2.5, topSpeed(b, false), dt);
   } else {
-    const home = call?.kind === 'space' ? DRIFT[b.idx % DRIFT.length] : inside && b.p.pos !== 'C' ? nearestDrift(b) : b.home;
+    const home = call?.kind === 'space' ? DRIFT[b.idx % DRIFT.length] : p.drive?.spots[b.idx] ?? b.home;
     steer(b, home.cx, home.cz, topSpeed(b, false) * 0.62, dt);
     const md = p.bodies.find((d) => d.side === 'D' && d.mark === b.idx);
     // A slasher attacks behind a sleeping defender. A shooter holds for
@@ -1587,7 +1708,13 @@ function offBall(p: Possession, b: Body, handler: Body | null, inside: boolean, 
   if (plantedScreen(p, b)) act(b, 'screen', t);
   else if (b.act !== 'catch' && b.act !== 'pass' && b.act !== 'rebound') act(b, moving ? 'run' : 'idle', t);
   else if (t - b.actAt > 0.4 && !(b.act === 'rebound' && b.h > 0)) act(b, moving ? 'run' : 'idle', t);
-  b.face = moving ? Math.atan2(b.vz, b.vx) : handler ? Math.atan2(handler.cz - b.cz, handler.cx - b.cx) : 0;
+  const release = p.ball?.kind === 'shot' && p.ball.who === b.idx;
+  const facing = b.act === 'pass' && p.ball ? p.ball.to :
+    p.ball?.kind === 'pass' && p.ball.who === b.idx && !p.ball.through ? p.ball.from :
+    moving ? null : handler;
+  // Keep the follow-through facing the hoop until the feet land. A
+  // stationary receiving wing squares to the passer, not the baseline.
+  if (!release || b.h <= 0) b.face = facing ? Math.atan2(facing.cz - b.cz, facing.cx - b.cx) : moving ? Math.atan2(b.vz, b.vx) : b.face;
   move(b, dt);
 }
 
@@ -1654,6 +1781,13 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
     const driving = readVelocity.cx * toward.cx + readVelocity.cz * toward.cz;
     // Meet a direct drive with the chest. Mirroring a fixed cushion forever let every defender
     // backpedal underneath the basket without trying to contain the ball.
+    if (driving < -5 && ahead > 1.2 && lateral < 4) {
+      // Once a retreat is visible in the defender's delayed history, step
+      // out to contest. This commits him forward if the guard attacks again.
+      const chase = clamp((-driving - 5) / 8, 0, 1) * (0.54 + 0.95 * rate(b.p.prd) + 0.34 * iq);
+      target.cx -= toward.cx * chase;
+      target.cz -= toward.cz * chase;
+    }
     if (ahead > 1 && lateral < 3.3 && driving > 4) {
       const retreat = Math.max(0, (target.cx - b.cx) * toward.cx + (target.cz - b.cz) * toward.cz);
       target.cx -= toward.cx * retreat;
@@ -1767,10 +1901,6 @@ function helpDefender(p: Possession, h: Body): Body | null {
   }
   // a smarter defense comes over from further
   return best;
-}
-
-function nearestDrift(b: Body): Pt {
-  return DRIFT.slice().sort((a1, a2) => dist(a1, b) - dist(a2, b))[0];
 }
 
 /** A miss (off the rim) or a block: the ball comes loose, and the two sides' rebounding decides whose it is. */

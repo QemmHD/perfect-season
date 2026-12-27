@@ -92,12 +92,20 @@ const TONE = { good: 'teal', bad: 'red', big: 'gold', green: 'gold', plain: 'pla
 type Tone = keyof typeof TONE;
 /** The one-line hints, once per device (prefs hints.nba bits). */
 const HINTS: [number, string][] = [
-  [0, 'Left thumb: move · past the ring: sprint'],
-  [1, 'SHOOT: hold · tap: pump fake · swipe: moves'],
-  [2, 'PASS: hold for a lob · or tap a teammate'],
-  [3, 'CALL: slide to SCREEN, CUT or ISO']
+  [0, 'Move with your left thumb · push to sprint'],
+  [1, 'Hold SHOOT · tap to fake · swipe to move'],
+  [2, 'Hold PASS to lob · tap a teammate to pass'],
+  [3, 'Slide CALL to SCREEN, CUT or ISO']
 ];
 const BOARD_HINT = 4;
+
+// Training uses the same single line as the scouting report. Teach the
+// action before the pass is in flight, then restore the usual defense read.
+const PRACTICE_TIPS: Partial<Record<Practice['drill'], [string, string]>> = {
+  pass: ['Pass · hold SHOOT just before the catch', 'Tap PASS before the catch to swing it'],
+  finish: ['Jab sideways · cut across toward the rim', 'Beat his hip · drive straight to dunk'],
+  shoot: ['Hold SHOOT · release at the top', 'Tap SHOOT to fake · let him fly by']
+};
 
 /** What a replay needs to redraw a moment of a possession. */
 interface Snap {
@@ -361,10 +369,14 @@ export function Hoops2({
     setTick((n) => n + 1);
     if (g.done === g.total / 2) say('SECOND HALF', 'plain', 1300);
     // the one-line hints, once per device, through the first possession
-    if (g.done === 0 && !autoplayHook) {
+    if (g.done === 0 && !autoplayHook && !practice) {
       const seen = loadPrefs().hints?.nba ?? 0;
       let k = 0;
-      for (const [bit, text] of HINTS) if (!(seen & (1 << bit))) later(() => firstTime('nba', bit) && say(text, 'plain', 2700, 0), 300 + 2900 * k++);
+      for (const [bit, text] of HINTS) {
+        if (seen & (1 << bit)) continue;
+        const tip = bit === 1 && prefs.controls === 'buttons' ? 'Hold SHOOT to rise · tap to fake' : text;
+        later(() => firstTime('nba', bit) && say(tip, 'plain', 2700, 0), 300 + 2900 * k++);
+      }
     }
   };
 
@@ -473,7 +485,8 @@ export function Hoops2({
         // the defense's look and what beats it, read once at the start of the possession
         const sc = e.slice(7) as Scheme;
         // (at the hints' priority: a first-run hint replaces it rather than being lost behind it)
-        if (!autoplayHook) say(LOOK_TEXT[sc] + ' · ' + LOOK_TIP[sc], 'plain', 1500, 0);
+        const tip = practice && game ? PRACTICE_TIPS[practice.drill]?.[game.done] : undefined;
+        if (!autoplayHook) say(tip ?? LOOK_TEXT[sc] + ' · ' + LOOK_TIP[sc], 'plain', tip ? 2400 : 1500, 0);
       } else if (e.startsWith('trap:')) {
         sfx.squeak();
         vibrate(12);
@@ -496,7 +509,7 @@ export function Hoops2({
         sfx.whoosh();
         say('LOB!', 'plain', 600);
       } else if (e === 'catch' || e === 'oop-catch') sfx.catch();
-      else if (e === 'rise' || e.startsWith('cut:')) sfx.squeak();
+      else if (e === 'jab-go' || e === 'rise' || e.startsWith('cut:')) sfx.squeak();
       else if (e === 'release-green') {
         sfx.coin();
         vibrate(15);
@@ -1152,7 +1165,10 @@ export function Hoops2({
               <b>LEFT THUMB</b> push past the ring to sprint · jab sideways then cut across for a quick first step
             </li>
             <li>
-              <b>SHOOT</b> hold and release at the top · tap to fake · swipe sideways to cross or euro-step, up to spin, down to step back
+              <b>SHOOT</b> hold and release at the top · tap to fake ·{' '}
+              {prefs.controls === 'buttons'
+                ? 'STEP hops back · CROSS becomes a euro-step on a drive · SPIN turns toward the stick'
+                : 'swipe sideways to cross or euro-step, up to spin, down to step back'}
             </li>
             <li>
               <b>PASS</b> aim and tap · hold to lob · tap a teammate or his number at the edge

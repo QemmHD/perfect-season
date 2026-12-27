@@ -113,6 +113,15 @@ export interface Body {
   beatenAt?: number;
   /** Persistent across animation changes, so a dribble animation cannot reset a move's cooldown. */
   lastMoveAt?: number;
+  /** Short first-step read, then the outside foot used to change direction. */
+  probe?: { at: number; side: number };
+  launchAt?: number;
+  /** Direction on entry to the euro, held until its second step. */
+  euroPlant?: Pt & { side: number };
+  /** An exhausted sprint needs a short recovery before it can restart. */
+  winded?: boolean;
+  /** Which defender made the contact, so a second defender still matters. */
+  contactWith?: number;
   /** Brief planted-contact response, separate from a turnover or a stun. */
   contactAt?: number;
   /** the last drive into a set defender: he bullied through it (true) or was walled off */
@@ -120,6 +129,7 @@ export interface Body {
   lastCatchAt?: number;
   /** the last pass he caught was a Dimer's (its tier share, 0-1): his catch-and-shoot window opens up */
   dimed?: number;
+  receivedFrom?: number;
   reboundAt?: number;
   shotTempo?: number;
   /** In-game seconds between this shot's gather and takeoff. */
@@ -152,6 +162,8 @@ export interface Meter {
   style?: 'set' | 'catch' | 'pullup';
   /** the nearest defender's room at the press: a man that far off can only close out so well */
   room?: number;
+  /** Unsettled step-back at the gather. Clears on the next shot. */
+  retreat?: number;
   /** the result once released: -1 very early .. 1 very late, and whether it was green */
   off?: number;
   greened?: boolean;
@@ -185,6 +197,8 @@ export interface BallFlight {
   tried?: number[];
   /** a lofted pass (PASS held, to a man who can't finish an alley-oop): slower, over the hands */
   high?: boolean;
+  /** A cutting receiver runs through the pass. */
+  through?: Pt;
 }
 
 export type EndKind = 'make' | 'miss' | 'steal' | 'int' | 'block' | 'clock' | 'out';
@@ -198,6 +212,7 @@ export interface PossEnd {
 }
 
 export interface Possession {
+  drive?: import('./spacing').Drive;
   t: number;
   clock: number;
   bodies: Body[];
