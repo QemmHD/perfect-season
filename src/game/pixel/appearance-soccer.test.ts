@@ -78,4 +78,21 @@ describe('soccer feet', () => {
     expect(m.gloves).toBe('#f2f2ee');
     expect(m.sleeves).toBe('long');
   }, 120000);
+
+  it('keeps personal glove colours on keepers and outfielders in both kit views', async () => {
+    const { lines } = await loadCards('soccer');
+    for (const [pid, season] of [['105470', 2018], ['60444', 2013]] as const) {
+      const line = lines.find((l) => l.pid === pid && l.season === season && l.kind === 'season')!;
+      const card = cardLook(line);
+      const pos = line.pos[0];
+      const match = matchLook('soccer', { pid, season }, { ...card, gloves: '#f2f2ee' }, {
+        pos, num: line.num, ht: line.ht, gk: pos === 'GK', cosmetic: { shoes: '#e8b83a' },
+      });
+      expect(card.app.gloves).toBe('black');
+      expect(card.gloves).toBe('#1b1b1f');
+      expect(match.gloves).toBe(card.gloves);
+      expect(match.shoes).toBe('#e8b83a');
+      expect(match.sleeves).toBe(card.sleeves);
+    }
+  });
 });

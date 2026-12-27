@@ -7,6 +7,36 @@ Implemented by Codex (OpenAI) in the Perfect Season web app. These are static or
 | ![Full kit](jordan.png) | ![Helmet and face guard](helmet.png) | ![Turned shooting pose](soccer.png) |
 | ![Back number](nameplate.png) | ![Without helmet](bare.png) | ![Card comparison](compare.png) |
 
+## Kit detail pass
+
+Codex (OpenAI) · 27 December 2026 · audited against `9bfca62`.
+
+![Six synthetic kit studies with high and low court shoes, two football cleats, soccer boots, glove cuffs and clear and dark visors](kit-details.png)
+
+These six static examples use the shipped Rust renderer and synthetic athletes from `pixel/__fixtures__/looks.ts`. The first row shows the whole kit. The next two rows show the shoe from the side and front. The bottom row shows how the equipment fits around the face.
+
+- In `pixel/court3d/athlete.ts`, the calf and sock now meet at the cuff. Previously the calf hid the sock, sometimes leaving a floating stripe. Low soccer socks, high basketball socks, football socks and tights now cover the intended length. The existing heavy and stocky build hints affect shoulder and upper-arm width without moving the skeleton.
+- Court shoes use a high or low collar at the same 1993 cut as the shorts. Football shoes follow the existing line or skill pads. Soccer boots use a narrower forefoot. These five original, unbranded shapes are art direction. Colours still come from the player's look or an equipped cosmetic. Heel piping, crossed laces, glove straps and sport-specific studs are reserved for the close inspection model.
+- The fitting room shows a clear shield with reflected edges so the eyes remain visible. High-detail models now show the recorded mouthguard. Long sleeves follow the recorded accent. In `pixel/looks.ts` personal gloves now reach both card and match views, including soccer outfielders.
+
+### Coverage and limits
+
+Count the unique player IDs in the three `src/data/cards-*.json` files and join their season rows to the matching `src/data/appearance/*.json` files. A curated entry can specify just a few fields. Unspecified features retain the existing deterministic defaults. A blank shirt number stays blank.
+
+| Sport | Players with a curated entry | Season rows with an entry | Legends with an entry | Promos with an entry |
+| --- | ---: | ---: | ---: | ---: |
+| Basketball | 445 / 3,587 | 5,348 / 21,304 | 120 / 120 | 518 / 518 |
+| Football | 748 / 7,343 | 6,320 / 30,855 | 130 / 130 | 1,106 / 1,106 |
+| Soccer | 413 / 9,008 | 2,589 / 29,943 | 132 / 132 | 230 / 277 |
+
+All 43 first-run players and 40 GOAT editions had entries. Of 382 legends, 136 had an explicit face contour. Of 132 soccer legends, 122 lacked a source jersey number. The kit pass preserves every source and player ID. Across 82,102 season rows, matching card and match kits agreed on gloves, shoe colour, sleeves and sock cut. The audit included 39 black-glove soccer rows (14 keepers, 25 outfielders) and 2,272 low-sock rows.
+
+### Regression checks
+
+`court3d/fitting.test.ts` reads the Wasm pixels to catch occluded fabric at 35 and 324 pixels from three angles. It also checks the five shoe shapes, visor edges, mouthguard, and sleeve colour. `appearance-soccer.test.ts` covers a keeper, an outfielder and earned shoes. The shipped renderer and its memory contract are unchanged. The standard 1.8× match fixtures in `scripts/qa/model-performance.mjs` still emitted 456, 990 and 960 parts respectively for basketball, football and soccer.
+
+In isolated Chromium, open **Club → Collection → Owned → an edition → Player**. Check the front, turn right once, choose Pose, toggle the football helmet, zoom and return to Back. These checks passed at 320 × 568 for soccer, 393 × 852 for football and 430 × 932 for basketball at 2× pixel density. Owned cards were unchanged. These were browser simulations. Physical iPhone performance remains unmeasured.
+
 ## Connections for future changes
 
 - `src/ut/PlayerStudio.tsx` takes the rated card already selected in `CardDetail.tsx`. It reads the same `cardLook`, `compose`, `withProp` and 22-joint skeleton as the existing art pipeline. There is one visible canvas. A pointer drag coalesces into one redraw per browser frame. Nothing loops while still. Disposal releases the surfaces.

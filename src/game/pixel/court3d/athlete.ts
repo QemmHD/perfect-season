@@ -41,6 +41,15 @@ function offset(o: V3, b: Basis, f = 0, h = 0, r = 0): V3 {
 }
 const dark: RGB = [21, 25, 37],
   light: RGB = [245, 247, 248];
+
+// The cut follows the sport and the same era split as the uniforms. These
+// are unbranded silhouettes. The player's actual colour (including earned
+// cosmetics) is applied after choosing the shape.
+const COURT_HIGH = { length: 0.067, width: 0.038, height: 0.032, collar: 0.039 };
+const COURT_LOW = { length: 0.069, width: 0.037, height: 0.029, collar: 0.023 };
+const GRID_LINE = { length: 0.068, width: 0.039, height: 0.032, collar: 0.036 };
+const GRID_SKILL = { length: 0.069, width: 0.035, height: 0.029, collar: 0.022 };
+const PITCH = { length: 0.071, width: 0.033, height: 0.026, collar: 0.017 };
 const palette = new WeakMap<Look, ReturnType<typeof colours>>();
 function colours(l: Look) {
   const a = l.app;
@@ -52,6 +61,11 @@ function colours(l: Look) {
   const fill = l.portrait ? Math.max(0, (206 - luma(base)) / 165) : 0;
   const skin: RGB = [base[0] + 39 * fill, base[1] + 18 * fill, base[2] + 9 * fill];
   const ink = Math.abs(luma(shirt) - luma(trim)) > 89 ? trim : luma(shirt) > 135 ? dark : light;
+  const shoes = rgb(l.shoes);
+  const glove = l.gloves ? rgb(l.gloves) : skin;
+  const outsole = luma(shoes) > 135 ? dark : light;
+  const cut = l.sport === 'nba' ? ((l.season ?? 2001) < 1993 ? COURT_HIGH : COURT_LOW)
+    : l.sport === 'nfl' ? ((l.pads ?? 1) > 1 ? GRID_LINE : GRID_SKILL) : PITCH;
   return {
     skin,
     shirt,
@@ -60,9 +74,13 @@ function colours(l: Look) {
     shade: mix(skin, [70, 25, 24], 0.38),
     hair: rgb(l.hairColor),
     shorts: rgb(l.pants ?? l.shorts),
-    shoes: rgb(l.shoes),
+    shoes,
+    cut,
+    outsole,
+    piping: Math.abs(luma(trim) - luma(shoes)) > 64 ? trim : mix(outsole, shirt, 0.35),
     socks: rgb(l.socks),
-    glove: l.gloves ? rgb(l.gloves) : skin,
+    glove,
+    grip: mix(glove, luma(glove) > 135 ? dark : light, 0.42),
     arm: rgb(accentHex(a?.armC ?? 'white', l)),
     leg: rgb(accentHex(a?.legC ?? 'black', l)),
     band: rgb(accentHex(a?.headC ?? 'white', l)),
@@ -196,7 +214,8 @@ export class Athletes {
     const lateral = diff(j.shR, j.shL);
     const upper = basis(diff(j.chest, j.pelvis), lateral);
     const pelvis = basis(diff(j.chest, j.pelvis), diff(j.hipR, j.hipL));
-    const strength = a?.build === 'muscular' ? 1.045 : a?.build === 'lean' ? 0.965 : 1;
+    const strength = a?.build === 'muscular' ? 1.045 : a?.build === 'lean' ? 0.965
+      : a?.build === 'heavy' ? 1.062 : a?.build === 'stocky' ? 1.036 : 1;
     const width = 0.13 * (0.86 + 0.14 * s.bulk) * strength;
     const shoulder = width * (nfl ? 1.24 : 1);
     const chest = s.rTorso * (nfl ? 1.23 : 1.06);
@@ -249,7 +268,13 @@ export class Athletes {
     if (a?.neckRoll && nfl) part(offset(collar, upper, -0.033, 0.008), upper, 0.067, 0.035, 0.092, dark);
     const fine = detail || size >= 58;
     const hairDetail = detail || size >= 32;
-    const shoeColor = luma(shoes) > 135 ? dark : light;
+    const { cut: boot, outsole, piping, grip } = c;
+    const highSocks = nfl || a?.socks === 'high' || a?.socks === 'over-knee' || (!a && l.sport === 'soccer');
+    const sockLine = a?.socks === 'over-knee' ? 0 : highSocks ? 0.17 : a?.socks === 'low' ? 0.83 : 0.64;
+    const rShin = s.rShin * 0.93;
+    const cuffWidth = 1.13 - sockLine * 0.35;
+    const above = (1.13 + cuffWidth) / 2;
+    const below = (0.78 + cuffWidth) / 2;
     for (const dir of [-1, 1]) {
       const right = dir > 0;
       const h = right ? j.hipR : j.hipL,
@@ -263,73 +288,78 @@ export class Athletes {
       const sleeve = right ? a?.armR : a?.armL,
         brace = right ? a?.legR : a?.legL;
       const thigh = s.rThigh * (nfl ? 0.95 : 0.89);
-      const long = nfl || brace === 'tights';
-      const legBase = brace === 'tights' ? leg : nfl ? shorts : skin;
+      const legBase = brace === 'tights' ? leg : nfl ? shorts : sockLine ? skin : socks;
       const shortCut = basketball && (l.season ?? 2001) < 1993;
       const hem = lerp(h, k, nfl ? 0.95 : basketball ? (shortCut ? 0.51 : 0.7) : 0.56);
       tube(h, k, thigh, legBase, -0.17, S.skin, 1.04, 0.38);
       tube(h, hem, thigh * (nfl ? 1.12 : 1.24), shorts, studio && !nfl ? 0.022 : -0.05, S.shorts, 1, 0.35, trim, pelvis[2]);
       // Calf, knee pad, compression layer and sock each have their own silhouette.
       const knee = brace === 'kneepad' || brace === 'brace' || brace === 'kneesleeve';
-      const highSocks = nfl || l.sport === 'soccer' || a?.socks === 'over-knee' || a?.socks === 'high';
-      const rShin = s.rShin * 0.93;
-      tube(k, f, rShin, long ? legBase : skin, -0.2, S.skin, 1.07, 0.28);
-      part(k, basis(diff(k, h)), thigh * 0.86, rShin * 1.29, rShin * 1.11, knee ? leg : legBase);
+      // Two adjoining, tapered sections. A second tube wrapped around a
+      // full calf used to disappear below its surface, leaving only a stripe.
+      const cuff = lerp(k, f, sockLine);
+      if (sockLine > 0)
+        tube(k, cuff, rShin * above, legBase, 1 - 1.13 / above, S.band, 1.07, 0.1);
+      tube(cuff, f, rShin * below, socks, 0.78 / below - 1, S.band, 1.07, 0.14);
+      part(k, basis(diff(k, h)), thigh * 0.87, rShin * 1.36, rShin * 1.12, knee ? leg : legBase);
       if (studio) {
         const shin = basis(diff(k, f), pelvis[2]);
-        const colour = highSocks ? socks : long ? legBase : skin;
+        const colour = highSocks ? socks : legBase;
         part(
-          offset(lerp(k, f, 0.39), shin, -0.007),
+          offset(lerp(k, f, 0.41), shin, -0.009),
           shin,
           rShin * 1.078,
-          0.077,
+          0.069,
           rShin * 1.044,
           colour,
           S.skin,
           0.042,
           0.278
         );
-        if (highSocks) {
-          tube(lerp(k, f, 0.193), lerp(k, f, 0.233), rShin * 1.149, trim, -0.029, S.band, 1.024, 0.071);
-        }
+        const seam = Math.max(sockLine, 0.17);
+        tube(lerp(k, f, seam), lerp(k, f, seam + 0.041), rShin * (1.18 - seam * 0.35), trim, -0.01, S.band, 1.072, 0.022);
+        if (nfl) tube(lerp(k, f, 0.64), f, rShin * 0.871, light, -0.076, S.band, 1.07, 0.15);
       }
       if (knee || brace === 'calf')
         tube(lerp(h, k, knee ? 0.79 : 1), lerp(k, f, knee ? 0.34 : 0.72), rShin * 1.16, leg, -0.13, S.band, 1, 0.15);
-      tube(
-        lerp(k, f, highSocks ? 0.17 : a?.socks === 'low' ? 0.86 : 0.64),
-        f,
-        rShin * 0.92,
-        socks,
-        -0.18,
-        S.band,
-        1.08,
-        0.38
-      );
       // Shoes are built heel-to-toe, with an outsole, upper and lace panel.
       const foot = unit(diff(toe, f), F);
       const sole = unit(cross(R, foot), U);
       const shoe: Basis = [foot, sole, unit(cross(foot, sole), R)];
       const sh = lerp(f, toe, 0.4);
-      part(offset(sh, shoe, 0, -0.017), shoe, 0.066, 0.032, 0.038, shoes, S.boot, 0.13, 0, shoeColor, 0.08);
-      if (fine) part(offset(sh, shoe, 0.008, 0.003), shoe, 0.025, 0.018, 0.022, shoeColor, S.shoe, 0.16);
+      // The two match primitives stay on budget. Only the fitting room gets
+      // stitched overlays, crossed laces and individually shaped studs.
+      part(offset(sh, shoe, 0, -0.015), shoe, boot.length, boot.height, boot.width, shoes, S.boot, 0.18, -0.04, outsole, 0.08);
+      if (fine) part(offset(sh, shoe, -0.019, 0.005), shoe, 0.041, boot.collar, boot.width * 0.94, shoes, S.shoe, 0.24, 0, piping, 0.08);
       if (studio) {
-        part(offset(sh, shoe, 0, -0.033), shoe, 0.064, 0.009, 0.039, shoeColor, S.band, 0.46);
-        for (let i = -1; i <= 2; i++) {
-          const x = 0.01 + i * 0.0081;
-          tube(offset(sh, shoe, x - 0.003, 0.02, -0.014), offset(sh, shoe, x + 0.003, 0.02, 0.014), 0.0024, shoes);
+        const depth = basketball ? 0.009 : 0.006;
+        const plate = -0.015 - boot.height + depth;
+        part(offset(sh, shoe, 0, plate), shoe, boot.length, depth, boot.width, outsole, S.band, 0.43);
+        part(offset(sh, shoe, -0.034, 0.005), shoe, 0.034, boot.collar, boot.width, shoes, S.shoe, 0.46);
+        // Heel counter, edge piping, and a lace bed pitched down towards the toe.
+        part(offset(sh, shoe, -0.038, 0.001), shoe, 0.032, 0.005, boot.width * 1.036, piping, S.band, 0.53);
+        const lace = (x: number, z = 0, lift = 0) =>
+          offset(sh, shoe, x, boot.height - 0.021 + lift + (0.04 - x) * boot.collar * 17, z);
+        tube(lace(-0.006), lace(0.04), 0.016, piping, -0.06, S.shoe, 0.5, 0.14, piping, shoe[2]);
+        for (let i = 0; i < 4; i++) {
+          const x = 0.006 + i * 0.009;
+          for (const sign of [-1, 1]) {
+            const p = lace(x - 0.004, -sign * 0.014, 0.0085);
+            const q = lace(x + 0.004, sign * 0.014, 0.0085);
+            tube(p, q, 0.0021, shoes);
+          }
         }
         if (!basketball)
-          for (const x of [-0.032, 0, 0.041])
+          for (const x of nfl ? [-0.039, 0, 0.041] : [-0.04, 0.017, 0.046])
             for (const z of [-0.017, 0.017])
-              part(offset(sh, shoe, x, -0.043, z), shoe, 0.006, 0.009, 0.006, shoeColor, S.boot, 0.75);
-        part(offset(sh, shoe, -0.028, 0.004), shoe, 0.031, 0.027, 0.035, shoes, S.shoe, 0.186);
+              part(offset(sh, shoe, x, plate - 0.008, z), shoe, nfl ? 0.009 : 0.005, 0.008, 0.005, piping, S.shoe, 0.6, 0.13);
       }
       const rUp = s.rUpper * strength * (studio ? 0.952 : 1.035),
         rLow = s.rFore;
       const wear = sleeve === 'long' || sleeve === 'shooter' || sleeve === 'sleeve' || l.sleeves === 'long';
       const whole = sleeve === 'long' || l.sleeves === 'long';
-      const upperTint = whole ? shirt : wear ? arm : skin;
-      const foreTint = whole ? shirt : wear ? arm : skin;
+      const upperTint = whole && !a?.armC ? shirt : wear ? arm : skin;
+      const foreTint = upperTint;
       if (studio) {
         const biceps = basis(diff(e, shoulderAt), upper[2]);
         // Long heads of the biceps and triceps overlap the shoulder and elbow
@@ -399,6 +429,11 @@ export class Athletes {
         const hand = basis(diff(palm, w), upper[2]);
         const r = rLow * (l.gloves ? 1.138 : 1);
         part(lerp(w, palm, 0.5), hand, r * 0.91, r * 1.19, r * 0.703, glove, S.palm, 0.27, 0.113);
+        if (l.gloves) {
+          tube(lerp(e, w, 0.83), w, r * 0.92, glove, -0.055, S.band, 1, 0.06);
+          tube(lerp(e, w, 0.83), lerp(e, w, 0.875), r * 0.97, grip, -0.03, S.band, 1, 0.035);
+          part(offset(lerp(w, palm, 0.51), hand, 0, 0, dir * r * 0.63), hand, r * 0.61, r * 0.49, r * 0.1, grip, S.pad, 0.48);
+        }
         for (let i = 0; i < 4; i++) {
           const u = (i - 1.5) * r * 0.395;
           const root = offset(palm, hand, u, -r * 0.127, 0),
@@ -510,13 +545,23 @@ export class Athletes {
           0.16,
           studio ? 0.367 : 0.33,
           0.82,
-          a?.eyes === 'visor-dark' ? dark : a?.eyes === 'visor-tint' ? [32, 84, 114] : shade,
+          a?.eyes === 'visor-dark' ? dark : a?.eyes === 'visor-tint' ? [32, 84, 114] : a?.eyes === 'visor-clear' ? [142, 186, 204] : shade,
           S.eye,
           0.38,
           0,
           mask,
           0.4
         );
+      if (studio && a?.eyes === 'visor-clear') {
+        // A clear shield catches the light at the rim and temples. Keep the
+        // centre open so opaque mesh materials never hide the eyes.
+        const gleam: RGB = [179, 220, 233];
+        for (const side of [-1, 1]) {
+          tube(bits(1.115, -0.197, 0), bits(1.038, -0.176, side * 0.545), sizeR * 0.018, gleam);
+          tube(bits(1.038, -0.176, side * 0.545), bits(0.786, -0.124, side * 0.775), sizeR * 0.022, gleam);
+          tube(bits(0.863, -0.132, side * 0.709), bits(0.998, 0.221, side * 0.556), sizeR * 0.025, gleam);
+        }
+      }
       for (const v of [0.31, 0.66]) tube(bits(1.235, -v, -0.77), bits(1.235, -v, 0.77), sizeR * 0.069, mask);
       if (fine) tube(bits(1.235, -0.32, 0), bits(1.235, -0.65, 0), sizeR * 0.06, mask);
       piece(0.77, -0.92, 0, 0.265, 0.157, 0.405, light);
@@ -866,6 +911,9 @@ export class Athletes {
           );
         }
       }
+    }
+    if (fine && a?.mouthguard) {
+      piece(0.965, -0.527, 0, 0.068, 0.05, 0.212, light, S.plain, 0.28, 0, trim, 0.21);
     }
     if (l.prop && detail) {
       const { prop, arm, ballOffset = -5 } = l.prop;
