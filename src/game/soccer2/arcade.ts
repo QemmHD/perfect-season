@@ -18,6 +18,7 @@ import { aiAttacksOf, ATTACKS, STOPPAGE } from './match';
 import { GK_KEYS, OUT_KEYS, rateSoccerLine, squadFrom, squadOvr } from './ratings';
 import { simShootout, type Side } from './shootout';
 import type { SoccerPlayer, SoccerPos, Squad } from './types';
+import { selectedSquad } from './shape';
 
 export { Soccer2 } from './Soccer2';
 export type { ShootoutResult } from './Soccer2';
@@ -122,6 +123,9 @@ export function draftSquad(lineup: Lineup, info: { name: string; abbr: string; c
 
 /** One Ultimate Team card as it plays (its own face stats, in OUT or GK key order). */
 export interface CardForPitch {
+  /** Temporary data reconstructed from a legal full squad's existing wire slots. */
+  slot?: string;
+  formation?: NonNullable<Squad['shape']>['formation'];
   pid: string;
   name: string;
   /** every position on the card, main first */
@@ -145,12 +149,13 @@ export function cardPlayer(c: CardForPitch): SoccerPlayer {
 }
 
 /**
- * An Ultimate Team eleven: the squad's cards into the engine's back four, midfield three and front
- * three, by position (squadFrom: a 4-4-2's second striker plays as a forward, a 3-5-2's wing-back at
- * full-back). Cards given in a fixed order so both phones build the same eleven.
+ * Play the selected XI in its own shape. Untagged exhibitions, short sides and
+ * drafts still use the original selection and depth-player rules.
  */
 export function cardSquad(cards: CardForPitch[], info: { name: string; abbr: string; c1: string; c2: string }): Squad {
   const players = cards.map(cardPlayer);
+  const selected = selectedSquad(cards, players, info);
+  if (selected) return selected;
   const mean = players.length ? players.reduce((a, p) => a + p.ovr, 0) / players.length : 65;
   const fill = players.length >= 11 ? [] : squadPlayers(info.abbr + ':' + players.length, Math.round(clamp(mean - 8, 50, 70)));
   return squadFrom([...players, ...fill], info);

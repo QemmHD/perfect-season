@@ -2,6 +2,8 @@
 // 2026-11-01. Pitch metres: x across (0 to 68, the touchlines), y up the pitch from your own goal
 // line (0) to the goal you attack (105). h is height off the grass. Your side always attacks up.
 
+import type { Formation } from '../../ut/squad';
+
 /** A player rated from his card's face: PAC SHO PAS DRI DEF PHY, or a keeper's DIV HAN KIC REF SPD POS. */
 export interface SoccerPlayer {
   id: string;
@@ -11,7 +13,7 @@ export interface SoccerPlayer {
   num: number | null;
   /** centimetres */
   ht: number;
-  /** GK CB FB DM CM AM W ST (the first listed on his card) */
+  /** GK CB FB DM CM AM W ST. Selected role if available, else first listed. */
   pos: SoccerPos;
   /** every position on his card */
   pos2: SoccerPos[];
@@ -23,13 +25,14 @@ export interface SoccerPlayer {
 
 export type SoccerPos = 'GK' | 'CB' | 'FB' | 'DM' | 'CM' | 'AM' | 'W' | 'ST';
 
-/** A starting eleven in a 4-3-3: the keeper, the back four (LB LCB RCB RB), three in midfield
- * (LCM, the holder, RCM) and three up front (LW ST RW). */
+/** All modes expose the same eleven for overalls, shootouts and set pieces.
+ * A complete Ultimate Team XI additionally carries the chosen tactical slots. */
 export interface Squad {
   name: string;
   abbr: string;
   c1: string;
   c2: string;
+  shape?: { formation: Formation; slots: Record<string, SoccerPlayer> };
   gk: SoccerPlayer;
   def: [SoccerPlayer, SoccerPlayer, SoccerPlayer, SoccerPlayer];
   mid: [SoccerPlayer, SoccerPlayer, SoccerPlayer];
@@ -68,7 +71,7 @@ export interface Body {
   side: 'A' | 'D';
   role: Role;
   p: SoccerPlayer;
-  /** formation slot (LW ST RW LCM CM RCM LB LCB RCB RB GK) */
+  /** Tactical slot in open play, duty at a set piece. */
   slot: string;
   x: number;
   y: number;

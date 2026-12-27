@@ -11,6 +11,7 @@
 // its seed and its inputs.
 import { hashString, rng } from '../../engine/rng';
 import { aimedNearKeeper, finalShot } from './finishing';
+import { breakAway, buildUp, defensiveLine, recover, wingAttack } from './shape';
 import {
   accelOf,
   agility,
@@ -319,44 +320,55 @@ export function setupAttack(scenario: Scenario, att: Squad, def: Squad, seed: st
   const shape = rng(hashString('shape:' + seed));
   switch (scenario) {
     case 'counter': {
-      // the quickest of the front three breaks with it
-      const order = [lw, st, rw].sort((p, q) => rt(q.a.PAC) - rt(p.a.PAC));
-      const runner = order[0];
-      const others = [lw, st, rw].filter((p) => p !== runner);
       const channel = shape() < 0.32;
       const start = 48 + shape() * 8;
       const lane = channel ? 19 + shape() * 4 : 26 + shape() * 4;
-      const slot = (p: SoccerPlayer) => p === lw ? 'LW' : p === st ? 'ST' : 'RW';
-      carrier = A(runner, slot(runner), lane, start);
-      A(others[0], slot(others[0]), channel ? 33 : 12 + shape() * 4, start + 2 + shape() * 4);
-      A(others[1], slot(others[1]), 46 + shape() * 4, start + 1 + shape() * 5);
-      A(rcm, 'RCM', 40, start - 11);
-      // Catch a pair split by a wide run, or a narrow pair shielding the middle.
-      D(dRCB, 'RCB', channel ? 27 + shape() * 3 : 25 + shape() * 5, start + 14 + shape() * 6);
-      D(dLCB, 'LCB', 38 + shape() * 5, start + 14 + shape() * 6);
-      D(dDM, 'DM', lane + 1 + shape() * 5, start - 4 - shape() * 5);
-      D(dLCM, 'LCM', 44, start - 6 - shape() * 4);
+      if (att.shape) carrier = breakAway(att.shape, side, A, lane, start, shape);
+      else {
+        // The quickest of the front three breaks with it.
+        const runner = [lw, st, rw].sort((p, q) => rt(q.a.PAC) - rt(p.a.PAC))[0];
+        const others = [lw, st, rw].filter((p) => p !== runner);
+        const slot = (p: SoccerPlayer) => p === lw ? 'LW' : p === st ? 'ST' : 'RW';
+        carrier = A(runner, slot(runner), lane, start);
+        A(others[0], slot(others[0]), channel ? 33 : 12 + shape() * 4, start + 2 + shape() * 4);
+        A(others[1], slot(others[1]), 46 + shape() * 4, start + 1 + shape() * 5);
+        A(rcm, 'RCM', 40, start - 11);
+      }
+      if (def.shape) recover(def.shape, side, D, start, lane, channel, shape);
+      else {
+        // Catch a pair split by a wide run, or a narrow pair shielding the middle.
+        D(dRCB, 'RCB', channel ? 27 + shape() * 3 : 25 + shape() * 5, start + 14 + shape() * 6);
+        D(dLCB, 'LCB', 38 + shape() * 5, start + 14 + shape() * 6);
+        D(dDM, 'DM', lane + 1 + shape() * 5, start - 4 - shape() * 5);
+        D(dLCM, 'LCM', 44, start - 6 - shape() * 4);
+      }
       for (const b of bodies) if (b.side === 'A') b.vy = 6.2;
       for (const b of bodies) if (b.role === 'def') b.vy = b.y < start ? 5.5 : -1.5;
       break;
     }
     case 'wide': {
       const overlap = shape() < 0.46;
-      const wide = side === 1 ? lw : rw;
-      const far = side === 1 ? rw : lw;
-      carrier = A(wide, 'LW', overlap ? 13 : 9, 71);
-      const fullback = A(side === 1 ? lb : att.def[3], 'LB', 5, overlap ? 69 : 62);
-      if (overlap) fullback.vy = 5.4;
-      A(lcm, 'LCM', 22, 67 + shape() * 5);
-      A(st, 'ST', 28 + shape() * 8, 80 + shape() * 4);
-      A(far, 'RW', 50 + shape() * 5, 78 + shape() * 5);
-      A(hold, 'CM', 34, 60);
-      D(side === 1 ? dRB : dLB, 'RB', overlap ? 14 : 11, 77 + shape() * 3);
-      D(dRCB, 'RCB', 24 + shape() * 5, 85 + shape() * 3);
-      D(dLCB, 'LCB', 37 + shape() * 6, 85 + shape() * 3);
-      D(side === 1 ? dLB : dRB, 'LB', 53, 85);
-      D(dRCM, 'RCM', 18 + shape() * 3, 69 + shape() * 6);
-      D(dDM, 'DM', 32, 76);
+      if (att.shape) carrier = wingAttack(att.shape, side, A, overlap, shape);
+      else {
+        const wide = side === 1 ? lw : rw;
+        const far = side === 1 ? rw : lw;
+        carrier = A(wide, 'LW', overlap ? 13 : 9, 71);
+        const fullback = A(side === 1 ? lb : att.def[3], 'LB', 5, overlap ? 69 : 62);
+        if (overlap) fullback.vy = 5.4;
+        A(lcm, 'LCM', 22, 67 + shape() * 5);
+        A(st, 'ST', 28 + shape() * 8, 80 + shape() * 4);
+        A(far, 'RW', 50 + shape() * 5, 78 + shape() * 5);
+        A(hold, 'CM', 34, 60);
+      }
+      if (def.shape) defensiveLine(def.shape, side, D, 'wide', overlap, shape);
+      else {
+        D(side === 1 ? dRB : dLB, 'RB', overlap ? 14 : 11, 77 + shape() * 3);
+        D(dRCB, 'RCB', 24 + shape() * 5, 85 + shape() * 3);
+        D(dLCB, 'LCB', 37 + shape() * 6, 85 + shape() * 3);
+        D(side === 1 ? dLB : dRB, 'LB', 53, 85);
+        D(dRCM, 'RCM', 18 + shape() * 3, 69 + shape() * 6);
+        D(dDM, 'DM', 32, 76);
+      }
       break;
     }
     case 'corner': {
@@ -412,19 +424,25 @@ export function setupAttack(scenario: Scenario, att: Squad, def: Squad, seed: st
       break;
     }
     default: {
-      // build-up: from the left centre-mid, just inside their half
-      carrier = A(lcm, 'LCM', 27, 51);
-      A(hold, 'CM', 36, 44);
-      A(rcm, 'RCM', 45, 55);
-      A(lw, 'LW', 8, 65);
-      A(st, 'ST', 33, 69);
-      A(rw, 'RW', 60, 65);
-      D(dRB, 'RB', 11, 73);
-      D(dRCB, 'RCB', 27, 75);
-      D(dLCB, 'LCB', 41, 75);
-      D(dLB, 'LB', 57, 73);
-      D(dRCM, 'RCM', 22 + shape() * 6, 60 + shape() * 4);
-      D(dDM, 'DM', 32 + shape() * 6, 62 + shape() * 4);
+      if (att.shape) carrier = buildUp(att.shape, side, A);
+      else {
+        // build-up: from the left centre-mid, just inside their half
+        carrier = A(lcm, 'LCM', 27, 51);
+        A(hold, 'CM', 36, 44);
+        A(rcm, 'RCM', 45, 55);
+        A(lw, 'LW', 8, 65);
+        A(st, 'ST', 33, 69);
+        A(rw, 'RW', 60, 65);
+      }
+      if (def.shape) defensiveLine(def.shape, side, D, 'build', false, shape);
+      else {
+        D(dRB, 'RB', 11, 73);
+        D(dRCB, 'RCB', 27, 75);
+        D(dLCB, 'LCB', 41, 75);
+        D(dLB, 'LB', 57, 73);
+        D(dRCM, 'RCM', 22 + shape() * 6, 60 + shape() * 4);
+        D(dDM, 'DM', 32 + shape() * 6, 62 + shape() * 4);
+      }
       break;
     }
   }
@@ -2200,10 +2218,10 @@ function scanForRun(a: Attack, c: Body) {
   for (const q of a.bodies) {
     if (q.side !== 'A' || q === c || q.stunUntil > a.t) continue;
     if (q.run && (q.runUntil ?? 0) > a.t) return;
-    const back = q.slot === 'RB' || q.slot === 'LB';
-    const front = q.slot === 'ST' || q.slot === 'RW' || q.slot === 'LW';
+    const back = q.slot === 'RB' || q.slot === 'LB' || q.slot === 'RWB' || q.slot === 'LWB';
+    const front = /^(LST|RST|ST|LW|RW)$/.test(q.slot);
     const gap = dist(c, q);
-    if (!front && !back && q.slot !== 'LCM' && q.slot !== 'RCM') continue;
+    if (!front && !back && !/^(LCM|RCM|CAM|LM|RM)$/.test(q.slot)) continue;
     if (q.y > line - 0.5 || q.y > c.y + 25 || q.y < c.y - (back ? 13 : 4) || gap > 32 || gap < 4) continue;
     const dy = Math.min(PL - 6, q.y + 12 + 3 * rt(q.p.a.PAC));
     const side = Math.sign(q.x - GX) || 1;
@@ -2316,7 +2334,32 @@ function attackOffBall(a: Attack, b: Body, dt: number, sprint: boolean) {
   const lane = b.home.x;
   let tx: number;
   let ty: number;
-  if (by > PL - 26 && isFwd) {
+  if (slot === 'LST' || slot === 'RST') {
+    // Two forwards split the centre-backs, then attack different posts.
+    // The near striker checks out for a low ball, the far one goes deep.
+    const flank = slot === 'LST' ? -1 : 1;
+    const near = flank * (bx - GX) > 0;
+    const box = by > PL - 28;
+    tx = GX + flank * (box ? 5 : 7.8) + (bx - GX) * (box ? 0.08 : 0.17);
+    ty = box ? PL - (near ? 11.6 : 7.5) : by + (near ? 13.5 : 17);
+  } else if (slot === 'LWB' || slot === 'RWB' || slot === 'LM' || slot === 'RM') {
+    // Stay available for a switch instead of becoming a third striker.
+    const flank = slot.startsWith('L') ? -1 : 1;
+    const wingBack = slot.endsWith('WB');
+    const near = flank * (bx - GX) > 0;
+    tx = GX + flank * (wingBack ? 27 : near ? 24 : 21);
+    ty = Math.min(line - 2, PL - (wingBack ? 15 : 11), by + (near ? 7 : 4));
+  } else if (slot === 'CAM') {
+    // Find a pocket between the lines and trail the striker for a cutback.
+    tx = GX + clamp((bx - GX) * 0.37, -9, 9);
+    ty = Math.min(line - 4, by + 8, PL - 16);
+  } else if (slot === 'LDM' || slot === 'RDM') {
+    // Stagger the double pivot, leaving a safe short outlet and a switch.
+    const flank = slot === 'LDM' ? -1 : 1;
+    const near = flank * (bx - GX) > 0;
+    tx = GX + flank * 8.5 + clamp((bx - GX) * 0.38, -9, 9);
+    ty = Math.min(line - 7, by - (near ? 6 : 9.5), PL - 22);
+  } else if (by > PL - 26 && isFwd) {
     // the ball's near the box: attack the near post, the far post, the spot
     const near = bx < GX ? -1 : 1;
     const role = slot === 'ST' ? 0 : (lane < GX ? -1 : 1) * near;
@@ -2337,7 +2380,7 @@ function attackOffBall(a: Attack, b: Body, dt: number, sprint: boolean) {
     // into the half-space and trails the winger for a cutback at the box.
     const side = lane < GX ? -1 : 1;
     const ballSide = bx < GX ? -1 : 1;
-    if (slot === 'CM') {
+    if (slot === 'CM' || slot === 'CDM') {
       tx = clamp(GX + (bx - GX) * 0.56, 8, PW - 8);
       ty = Math.min(line - 6, by - 8);
     } else if (side === ballSide && Math.abs(GX - bx) > 10) {
@@ -2806,9 +2849,11 @@ function defend(a: Attack, d: Body, dt: number) {
     return;
   }
   // zonal: his slot across the line, shifted toward the ball; mark the man in his zone, goal-side
-  const isBack = /^(LB|LCB|RCB|RB|Z[0-3])$/.test(d.slot);
+  const isBack = /^(LB|LCB|CB|RCB|RB|Z[0-3])$/.test(d.slot);
+  const wingBack = d.slot === 'LWB' || d.slot === 'RWB';
   const zx = clamp(d.home.x + (bx - GX) * 0.45, 4, PW - 4);
-  const zy = isBack ? lineY : Math.min(lineY - 9, by + 6);
+  // Wing-backs drop into the back line once the opposition breaks wide.
+  const zy = isBack ? lineY : wingBack ? lineY - (by > 73 ? 1.8 : 5.4) : Math.min(lineY - 9, by + 6);
   let tx = zx;
   let ty = zy;
   const m = nearestAttacker(a, { x: zx, y: zy }, isBack ? 11 : 9);
