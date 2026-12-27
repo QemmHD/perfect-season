@@ -305,31 +305,33 @@ const apron = '#0d162a';
 export function hardwood(theme: CourtTheme) {
   const { c1, c2 } = theme;
   const k = 16,
-    x0 = -38,
+    x0 = -32,
     y0 = 56;
-  const c = stage(x0, y0, 76, 84, k);
+  // The side banks take over outside the apron. Put the saved texture
+  // budget behind the halfway stripe for full-width, deep corner pans.
+  const c = stage(x0, y0, 64, 88, k);
   const base = tint(c1, apron, 0.32);
   const trim = tint(c2, white, 0.12);
   for (const side of [-1, 1]) {
     c.save();
-    c.translate(29.9 * side, 47);
+    c.translate(29.7 * side, 56);
     c.rotate((-side * Math.PI) / 2);
-    terrace(c, side < 0 ? -75 : 0, 0, 75, 9, c1, c2, 1.54);
+    terrace(c, side < 0 ? -88 : 0, 0, 88, 3, c1, c2, 1.54);
     c.restore();
   }
-  rect(c, grad(c, -30, 47, 30, 47, ink, base, ink), -29.9, -28, 59.8, 83.55);
-  rect(c, base, -28, -28, 56, 81);
-  rect(c, trim, -28, -28, 0.17, 81);
-  rect(c, trim, 27.83, -28, 0.17, 81);
+  rect(c, grad(c, -30, 47, 30, 47, ink, base, ink), -29.9, -32, 59.8, 87.55);
+  rect(c, base, -28, -32, 56, 85);
+  rect(c, trim, -28, -32, 0.17, 85);
+  rect(c, trim, 27.83, -32, 0.17, 85);
   rect(c, trim, -28, 52.82, 56, 0.18);
-  rect(c, '#101420', -26.2, -28, 52.4, 76);
-  rect(c, '#dca874', -25, -28, 50, 75);
+  rect(c, '#101420', -26.2, -32, 52.4, 80);
+  rect(c, '#dca874', -25, -32, 50, 79);
   const rand = roller(1499);
   const shades = ['#dfaf7e', '#e4b481', '#dfae79', '#edbd89', '#dba775', '#e6b684', '#ecc18e', '#eaba85'];
   // Lengthwise, offset maple boards. A long grain and occasional seam.
   c.save();
   c.beginPath();
-  c.rect(-25, -28, 50, 75);
+  c.rect(-25, -32, 50, 79);
   c.clip();
   for (let i = 0; i < 140; i++) {
     const x = i * 0.36 - 25;
@@ -367,7 +369,7 @@ export function hardwood(theme: CourtTheme) {
   }
   // Directional varnish reflections: long soft banks, small ribbons and the
   // broad strip of warm light between the two banks of overhead fixtures.
-  rect(c, grad(c, -25, 0, 25, 0, '#3a170e24', '#ffefc500', '#ffefc50f', '#ffefc500', '#3a170e24'), -25, -28, 50, 75);
+  rect(c, grad(c, -25, 0, 25, 0, '#3a170e24', '#ffefc500', '#ffefc50f', '#ffefc500', '#3a170e24'), -25, -32, 50, 79);
   for (const side of [-1, 1]) {
     spot(c, side * 14, 27, 8, 26, '#fff1c842');
     spot(c, side * 12, 8, 3, 22, '#fffff532');
@@ -376,13 +378,13 @@ export function hardwood(theme: CourtTheme) {
       rect(c, grad(c, 0, 11, 0, 34, '#ffffff00', '#fff9e72d', '#ffffff00'), side * (13.8 + j * 0.63), 11, 0.29, 23);
   }
   rect(c, grad(c, 0, 43, 0, 47, '#18202c00', '#4115062d'), -25, 43, 50, 4);
-  grain(c, k, -25, -28, 50, 75, true);
+  grain(c, k, -25, -32, 50, 79, true);
   c.restore();
   // Stanchion shadow; never cast this directly into a player's feet.
   spot(c, 0, 49, 5.4, 1.6, '#060918ad');
   type(c, 'PERFECT', -13.1, 50.25, 2.6, 17.7, contrast(base), { lean: true, stretch: true });
   type(c, 'SEASON', 13.1, 50.25, 2.6, 17.7, contrast(base), { lean: true, stretch: true });
-  terrace(c, -38, 53.65, 76, 2.35, c1, c2, 1.44);
+  terrace(c, -32, 53.65, 64, 2.35, c1, c2, 1.44);
   return { canvas: c.canvas, k, x0, y0 };
 }
 

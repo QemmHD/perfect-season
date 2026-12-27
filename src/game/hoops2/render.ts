@@ -26,6 +26,7 @@ import { catchChance } from './autopilot';
 import { cameraMode } from '../hud/camera-mode';
 import { type Cam3, CAM, camOf, camStart, camStep, type CamState, depthOf, facingAngle, facingIndex, guardOf, pitchAt, project, type SafeBox, screenToCourt, screenToCourtAt, subjectOf, yawFor } from './camera';
 import { drawCourtFloor } from './floor';
+import { sideStands } from './sideline';
 import { ArenaTrial } from '../pixel/arena-wasm';
 import { COURT_FONT, drawChip, foldName, type LabelReq, layoutLabels } from './labels';
 import { drawWings, wings, wingAt, type Wing } from './outlets';
@@ -144,7 +145,7 @@ export class HoopsRenderer {
     const W = Math.max(1, Math.round(cssW));
     const H = Math.max(1, Math.round(cssH));
     const boxed = box ?? { safeTop: Math.round(H * 0.14), safeBottom: Math.round(H * 0.67), land: W > H };
-    const sameBox = boxed.safeTop === this.box.safeTop && boxed.safeBottom === this.box.safeBottom && boxed.land === this.box.land;
+    const sameBox = boxed.safeTop === this.box.safeTop && boxed.safeBottom === this.box.safeBottom && boxed.land === this.box.land && boxed.hudBottom === this.box.hudBottom;
     if (W === this.W && H === this.H && sameBox) return;
     this.box = boxed;
     if (W !== this.W || H !== this.H) {
@@ -302,6 +303,7 @@ export class HoopsRenderer {
     const moved = !was || Math.abs(c.a - was.a) * s0 > 0.5 || Math.abs(c.b - was.b) * s0 > 0.5 || Math.abs(c.yaw - was.yaw) * this.c3.f > 0.5 || Math.abs(c.zoom - was.zoom) * this.W > 0.5 || Math.abs(c.tilt - was.tilt) * this.H > 0.5;
     if (moved) {
       this.arena.cast(this.c3, this.tex, fl.px, q, drawCourtFloor);
+      sideStands(this.c3, this.tex, fl.px, q);
       fl.canvas.getContext('2d')!.putImageData(fl.img, 0, 0);
       fl.at = { a: c.a, b: c.b, yaw: c.yaw, zoom: c.zoom, tilt: c.tilt };
       this.floorStats.cast++;
