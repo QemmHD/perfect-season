@@ -109,6 +109,28 @@ export function spaceReceivers(xs: number[], ys: number[], half: number[], left:
   return xs.map((_, i) => Math.round((forward[i] - backward[i]) * 0.5));
 }
 
+/** Resolve an event delayed by the main thread against the labels shown
+ * at pointer-down. Two routes can exchange slots within a single frame.
+ * Never target a hidden player, a previous possession or a stale frame. */
+export function paintedReceiver(
+  frames: readonly { at: number; centres: Map<number, Pt> }[],
+  current: Map<number, Pt>, half: Map<number, number>, point: Pt, touchAt: number, now: number
+): number | null {
+  const last = frames.length - 1;
+  if (last < 1 || touchAt + 0.5 >= frames[last].at || now - touchAt > 150 || touchAt > now) return null;
+  for (let i = last - 1; i >= 0; i--) {
+    const frame = frames[i];
+    if (frame.at > touchAt + 0.5) continue;
+    if (now - frame.at > 150 || touchAt - frame.at > 84) return null;
+    for (const [id, c] of frame.centres) {
+      if (!current.has(id)) continue;
+      if (Math.abs(point.x - c.x) <= (half.get(id) ?? ICON_HIT / 2) && Math.abs(point.y - c.y) <= ICON_HIT / 2) return id;
+    }
+    return null;
+  }
+  return null;
+}
+
 export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: boolean; onThrow: (id: number) => void }>(function ReceiverIcons({ receivers, show, onThrow }, ref) {
   const chips = useRef(new Map<number, HTMLButtonElement>());
   const reticle = useRef<HTMLDivElement>(null);
@@ -118,8 +140,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
   const cap = useRef(0);
   /** each placed chip's half touch width: a long surname is wider than 44 px and all of it throws */
   const halves = useRef(new Map<number, number>());
-  // Only a tap that missed the current hit areas can use a just-painted
-  // receiver. This covers event-queue delay and fast cuts under a moving camera.
+  // A short history for delayed input only. Never delay the actual throw.
   const painted = useRef<{ at: number; centres: Map<number, Pt> }[]>([]);
   const fanUntil = useRef(0);
   useImperativeHandle(ref, () => ({
@@ -135,6 +156,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
       const limit = Math.max(ICON_HIT, Math.floor((right - left - 8 - 4 * (receivers.length - 1)) / Math.max(1, receivers.length)));
       if (limit !== cap.current) {
         cap.current = limit;
+        painted.current.length = 0;
         widths.current.clear();
         for (const el of chips.current.values()) el.style.setProperty('--chip-limit', limit + 'px');
       }
@@ -194,6 +216,11 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
       }
     },
     hits(x, y, touchAt) {
+      const now = performance.now();
+      if (touchAt !== undefined) {
+        const id = paintedReceiver(painted.current, centres.current, halves.current, { x, y }, touchAt, now);
+        if (id !== null) return [id];
+      }
       // the 44×44 cores first: two of them under the touch is a real overlap (fan out); a long
       // surname's wider label only counts where no core does, and then the nearest chip takes it
       // (labels alone never fan: fanning spaces the cores, so it couldn't separate them)
@@ -211,7 +238,6 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
       }
       if (core.length || wide !== null) return core.length ? core : [wide!];
       if (touchAt === undefined) return [];
-      const now = performance.now();
       // No enlarged targets in the running thumb zone. Grant up to one
       // additional drawn frame of tolerance around a moving label's centre.
       for (let i = painted.current.length - 2; i >= 0; i--) {

@@ -54,7 +54,7 @@ import { type FbKit, FootballRenderer } from './render';
 import { defenseOf, offenseOf } from './squad';
 import type { Body, Defense, Offense, PassType, Play, Pt, RunInput } from './types';
 import './rushing-controls.css';
-import { audibleTo, CarryGate, callAllowed, screenRunInput } from './controls';
+import { audibleTo, CarryGate, callAllowed, runnerInput, screenRunInput } from './controls';
 import { GameClock } from './clock';
 import { burstAtTouch, burstHeld, type Gesture, gestureAt, type GestureState, Gestures, nextPassType, stickZone } from './gestures';
 import { PauseMenu } from './PauseMenu';
@@ -871,8 +871,7 @@ export function Football2({
    * Both screen axes reach the simulation. A touched stick is direct control (centred or let go, it
    * stops the runner); a new carrier the player hasn't touched the stick for runs on his momentum.
    */
-  const heldField = (): Pt | null => {
-    const vec = stickRef.current?.read().vec ?? null;
+  const heldField = (vec: Vec | null): Pt | null => {
     const keys = runKeys.current;
     let field: Pt | null = null;
     if (vec) field = fieldOf(vec, renderer.mode);
@@ -885,7 +884,13 @@ export function Football2({
   };
   const steerNow = (p: Play): RunInput => {
     const carrier = p.phase === 'run' ? p.carrier : null;
-    return gate.current.input(carrier ? carrier.id : null, p.call === 'run' && !!carrier, heldField(), p.phase === 'air');
+    const vec = stickRef.current?.read().vec ?? null;
+    // Compare the actual thumb at possession changes first. A changing
+    // lens in flight must never count as a new steering command.
+    const input = gate.current.input(carrier ? carrier.id : null, p.call === 'run' && !!carrier, heldField(vec), p.phase === 'air');
+    if (!vec || !input) return input;
+    const runner = carrier ?? (p.phase === 'drop' && p.call === 'run' ? (p.option?.keep ? p.qb : p.rb) : null);
+    return runner ? runnerInput(input, runner, renderer.mode, renderer) : input;
   };
 
   // the loop: fixed steps for the play, a draw every frame
@@ -942,9 +947,9 @@ export function Football2({
           const trayH = Math.round(Math.max(112, Math.min(124, 112 + ((n('--bug-w') - 200) / 32) * 12)));
           frameRef.current.safe = w > h ? null : { top: n('--safe-top'), bottom: h - n('--safe-bottom') };
           // the receivers' chips stay between the Heat bar and the toast line
-          // (sideways the toast sits under the Heat bar and the cluster owns the lower right: the chips keep above D)
+          // In the pocket D is hidden. Use the actual upper edge of C.
           const below = n('--bug-top') + n('--bug-h') + n('--heat-h');
-          const band = w > h ? { top: below + 10 + 28 + 6, bottom: h - n('--ctl-d-bottom') - n('--ctl-d-d') / 2 - 6 } : { top: below + 8, bottom: h - n('--toast-bottom') - 28 - 6 };
+          const band = w > h ? { top: below + 10 + 28 + 6, bottom: h - n('--ctl-c-bottom') - n('--ctl-c-d') / 2 - 6 } : { top: below + 8, bottom: h - n('--toast-bottom') - 28 - 6 };
           frameRef.current.chips = { ...band, left: ins.left, right: ins.right };
           // Commit the HUD with the new camera on this very frame. A deferred
           // state update can leave tappable controls at the old offsets.
@@ -1097,9 +1102,7 @@ export function Football2({
     const f = fieldOf(v, renderer.mode);
     return Math.abs(f.x) >= 0.25 ? (f.x < 0 ? -1 : 1) : 0;
   };
-  /** A sideways swipe as a side across the field (upright, the screen's across is the field's; held
-   * sideways the field runs across the screen, so a swipe there just cuts away from the nearest man). */
-  const screenSide = (dir: -1 | 1): -1 | 0 | 1 => (renderer.mode === 'end' ? dir : 0);
+
   const cycleType = () => {
     const next = nextPassType(passTypeRef.current);
     passTypeRef.current = next;
@@ -1147,7 +1150,7 @@ export function Football2({
       else if (g.kind === 'cycle') cycleType();
       else if (g.kind === 'cover') {
         if (p) coverBall(p, g.on);
-      } else if (g.kind === 'swipe') juke(screenSide(g.dir));
+      } else if (g.kind === 'swipe') juke(g.dir);
       else if (g.kind === 'a-tap') juke(0);
       else if (g.kind === 'look') {
         // drag the field to look around before the snap: the tray gets out of the way
@@ -1251,7 +1254,7 @@ export function Football2({
   };
   const doEvade = () => {
     const play = playRef.current;
-    if (play && evadePressure(play, heldField())) {
+    if (play && evadePressure(play, heldField(stickRef.current?.read().vec ?? null))) {
       setEvadeCue((live.current.evade = null));
       tapHaptic(14);
     }
@@ -1595,11 +1598,11 @@ export function Football2({
                 } else if (side && !touchSkills) juke(side);
                 else {
                   (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
-                  applyGestures(gestures.current.down({ id: e.pointerId, x: e.clientX, y: e.clientY, t: gestureAt(e.timeStamp, performance.now()), ctl: 'A' }, ctxNow(), { pendingA: true }));
+                  applyGestures(gestures.current.down({ id: e.pointerId, x: e.clientX, y: e.clientY, t: gestureAt(e.timeStamp, performance.now()), ctl: 'A' }, ctxNow(), { pendingA: true, view: renderer.mode }));
                 }
               },
               {
-                aria: touchSkills ? 'Skill move. Tap to spin, swipe across the field to cut or upfield for power' : 'Juke toward the stick, or swipe left or right off this button',
+                aria: touchSkills ? 'Skill move. Tap to spin, swipe across the field to cut or upfield for power' : 'Juke toward the stick, or swipe across the field off this button',
                 icon: touchSkills ? ICONS.skill : ICONS.juke,
                 extra: {
                   onPointerMove: (e) => applyGestures(gestures.current.move(e.pointerId, e.clientX, e.clientY, gestureAt(e.timeStamp, performance.now()))),

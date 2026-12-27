@@ -219,6 +219,19 @@ describe('tap or drag', () => {
 });
 
 describe('swipe off A', () => {
+  it('cuts toward the selected sideline in landscape, once, without activating on a slow drag', () => {
+    const g = new Gestures();
+    const options = { pendingA: true, view: 'side' as const };
+    g.down(at(1, 501, 262, { ctl: 'A' }), ctx('carrier'), options);
+    expect(g.move(1, 505, 220, t + 92)).toEqual([{ kind: 'swipe', dir: 1 }]);
+    expect(g.up(1, 505, 210, t + 132)).toEqual([]);
+    g.down(at(2, 501, 262, { ctl: 'A' }), ctx('carrier'), options);
+    expect(g.up(2, 506, 301, t + 98)).toEqual([{ kind: 'swipe', dir: -1 }]);
+    g.down(at(3, 501, 262, { ctl: 'A' }), ctx('carrier'), options);
+    expect(g.up(3, 503, 216, t + SWIPE_MS + 1)).toEqual([{ kind: 'a-tap' }]);
+    g.down(at(4, 501, 262, { ctl: 'A' }), ctx('carrier'), options);
+    expect(g.up(4, 454, 260, t + 76)).toEqual([{ kind: 'a-tap' }]);
+  });
   it('reads left and right at 36 px within 250 ms, and nothing slower, shorter or vertical', () => {
     expect(swipeDir(-SWIPE_PX, 4, 100)).toBe(-1);
     expect(swipeDir(SWIPE_PX + 5, -10, SWIPE_MS)).toBe(1);

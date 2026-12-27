@@ -1,6 +1,31 @@
 // Codex: screen-relative, full two-axis movement. Field y increases toward the far end zone.
 import type { Pt } from './types';
 
+type FieldProjection = { screenOf(x: number, y: number): Pt | null };
+
+/**
+ * Codex (OpenAI) · Astra. A screen diagonal should follow the turf under
+ * the runner. In the side view a yard across has less than half the pixels
+ * of a yard upfield. Portrait scale also changes with depth and lens.
+ * Input has already turned with the screen. Undo the two local scales,
+ * keeping exact field axes and the thumb's radial throttle.
+ */
+export function runnerInput(v: Pt, at: Pt, view: 'end' | 'side', field: FieldProjection): Pt {
+  if (!v.x || !v.y) return v;
+  const origin = field.screenOf(at.x, at.y);
+  const across = field.screenOf(at.x + 1, at.y);
+  const up = field.screenOf(at.x, at.y + 0.1);
+  if (!origin || !across || !up) return v;
+  // Ignore horizontal perspective drift on upfield runs. Straight ahead
+  // must still hold the sideline even when the camera pans across.
+  const lateral = Math.abs(view === 'side' ? across.y - origin.y : across.x - origin.x);
+  const forward = 10 * Math.abs(view === 'side' ? up.x - origin.x : up.y - origin.y);
+  if (!Number.isFinite(lateral + forward) || lateral < 0.01 || forward < 0.01) return v;
+  const x = v.x * forward, y = v.y * lateral;
+  const scale = Math.hypot(v.x, v.y) / Math.hypot(x, y);
+  return { x: x * scale, y: y * scale };
+}
+
 /** Radial dead zone removes thumb jitter; full deflection retains the full speed budget. */
 export function screenRunInput(x: number, y: number, view: 'end' | 'side'): Pt {
   const length = Math.hypot(x, y);
