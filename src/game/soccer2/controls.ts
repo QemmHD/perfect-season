@@ -34,6 +34,18 @@ export function fieldGesture(dx: number, dy: number, ms: number, mate: boolean):
   return null;
 }
 
+/** SHOOT, including the final sample on pointerup. A stationary thumb
+ * leaves stick aim untouched (undefined). Returning from an actual drag
+ * re-enables assist (null). The goal is a vertical plane in either view. */
+export function aimOffset(dx: number, dy: number, wasAiming: boolean) {
+  const distance = Math.hypot(dx, dy);
+  if (!Number.isFinite(distance)) return;
+  const radius = 46;
+  if (distance < 0.28 * radius) return wasAiming ? null : undefined;
+  const scale = Math.max(radius, distance);
+  return { x: dx / scale, y: -dy / scale };
+}
+
 /** The upward swipe loads the power meter. Keep AUTO through ordinary thumb
  * drift, including when the player slides back to center after aiming.
  * The deliberate slide still controls placement across and up the goal. */
@@ -103,7 +115,7 @@ export const targetsOf = (slots: Slots): SlotId[] => (['A', 'B', 'C', 'D'] as co
 
 /* ---------- tap a teammate ---------- */
 
-/** A tap on the pitch reaches a teammate within this many px of his feet (V2 C3: at least 22). */
+/** Radius around the middle of a player (V2 C3 requires at least 22 px). */
 export const TAP_PLAYER_PX = 30;
 
 /** The nearest of `pts` to (x, y) within `r` px, or null. */
@@ -118,6 +130,30 @@ export function nearestWithin<T extends { x: number; y: number }>(pts: readonly 
     }
   }
   return best;
+}
+
+/** Points in the last frame, before its screen shake. A tall model on a
+ * close lens can be more than two tap radii high. Extend the vertical hit
+ * region from his chest toward his boots, keeping a gap between neighbours. */
+export interface PlayerHit {
+  id: number;
+  x: number;
+  top: number;
+  y: number;
+}
+
+export function playerHit(players: readonly PlayerHit[], x: number, y: number, r = TAP_PLAYER_PX): number | null {
+  let id: number | null = null;
+  let best = r;
+  for (const p of players) {
+    const mid = (p.y + p.top) * 0.5;
+    const extend = Math.max(0, (p.y - p.top) * 0.5 - r * 0.75);
+    const d = Math.hypot(x - p.x, Math.max(0, Math.abs(y - mid) - extend));
+    if (!Number.isFinite(d) || d > best) continue;
+    best = d;
+    id = p.id;
+  }
+  return id;
 }
 
 /**
