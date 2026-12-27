@@ -275,7 +275,9 @@
 }
 /* Pulse the light only so KICK OFF never moves away from a tap. */
 .sc2-ctl.go {
-  font-size: 15px;
+  /* Keep the kickoff label inside its circle on 320px phones. */
+  font-stretch: 82%;
+  font-size: clamp(12px,3.75vw,15px);
   animation: sc2-breathe 1.4s ease-in-out infinite;
 }
 @keyframes sc2-breathe {

@@ -1,3 +1,4 @@
+import { receiveMark } from '../pixel/receive-mark';
 import { floorGlass, pitchLines } from '../pixel/markings';
 import { ModelAtlas } from '../pixel/court3d/atlas';
 // Soccer v2 drawn as pixel art: implemented by Claude (Anthropic), 2026-11-01, in the style of the
@@ -895,6 +896,11 @@ export class SoccerRenderer {
       const guest = o.guestId && a.bodies.find(b=>b.p.id===o.guestId);
       if (guest && guest!==c) this.ring(ctx,guest,'#ffffff',0.7);
       this.ring(ctx, c, ours ? RING.gold : RING.rival, 0.62);
+      const turn=a.touchCut;
+      if(ours && !this.replay && turn?.by===c.id && turn.expires>=a.t && turn.flightAt===a.ball.flight?.at) {
+        const f=this.lens(c.x,c.y);
+        receiveMark(ctx,f,this.lens(c.x+turn.side,c.y),f.s*this.artK*.645);
+      }
       if (ours && o.target !== null && a.bodies[o.target]) this.ring(ctx, a.bodies[o.target], RING.teal, 0.55);
       const carrier = a.ball.owner !== null ? a.bodies[a.ball.owner] : null;
       if (ours && carrier && carrier.side === 'A') {

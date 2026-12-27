@@ -109,10 +109,14 @@ export function PlayTray({
     <button type="button" key={keyOf(o.choice) + extra} className={'fb2-card ' + o.choice.call + (on ? ' on' : '')} data-call={o.choice.call} role="radio" aria-checked={on} onClick={act} aria-label={nameOf(o.choice) + ', ' + kindOf(o.choice).toLowerCase()}>
       <PlayArt play={o.play} />
       <small>{kindOf(o.choice)}</small>
-      <b>{nameOf(o.choice)}</b>
+      <b data-long={nameOf(o.choice).length>9||undefined}>{nameOf(o.choice)}</b>
     </button>
   );
   const goPlay = four ? suggested[Math.max(0, suggested.findIndex((o) => keyOf(o.choice) === picked))] ?? suggested[0] : null;
+  // Codex (OpenAI) · A full first page works for two-choice drills, a
+  // three-play drive and every fourth-down combination. A swipe reaches
+  // extra calls. FLIP and BOOK stay whole on the initial page.
+  const initial = four ? 1 + Number(!four.kickOnly && !!goPlay) + Number(four.punt && !four.kickOnly) : suggested.length;
   return (
     <div className={'fb2-tray' + (four ? ' fourth' : '')} data-sheet-noswipe onPointerDown={stop}>
       <header className="fb2-tray-head">
@@ -143,7 +147,7 @@ export function PlayTray({
           <p>{last.next}</p>
         </section>
       )}
-      <div className="fb2-tray-strip" ref={strip} role="radiogroup" aria-label={four ? 'Fourth down: go for it, kick or punt' : 'Pick a play (swipe for the playbook)'}>
+      <div className="fb2-tray-strip" data-count={initial} data-kick={four?.kickOnly||undefined} ref={strip} role="radiogroup" aria-label={four ? 'Fourth down: go for it, kick or punt' : 'Pick a play (swipe for the playbook)'}>
         {four ? (
           <>
             {!four.kickOnly && goPlay && card(goPlay, four.pick === 'go', () => onFourth('go'), ':go')}
@@ -152,8 +156,8 @@ export function PlayTray({
                 <path d="M34 50V22M66 50V22M34 34h32M50 34v24" fill="none" stroke="#f6c531" strokeWidth="4" strokeLinecap="round" />
                 <path d="M50 58c6-10 10-18 10-28" fill="none" stroke="rgba(255,255,255,.55)" strokeWidth="2" strokeDasharray="2 4" />
               </svg>
-              <small>{four.fg.ok ? four.fg.yards + ' YARDS' : 'OUT OF RANGE'}</small>
-              <b>Field Goal</b>
+              <small>{four.fg.ok ? four.fg.yards + ' YARDS' : 'TOO FAR'}</small>
+              <b data-long>Field Goal</b>
             </button>
             {four.punt && !four.kickOnly && (
               <button type="button" className={'fb2-card special punt' + (four.pick === 'punt' ? ' on' : '')} role="radio" aria-checked={four.pick === 'punt'} onClick={() => onFourth('punt')} aria-label="Punt: give them the ball deep">
@@ -184,7 +188,7 @@ export function PlayTray({
                 <path d="M4 5h6a3 3 0 0 1 3 3v11a2 2 0 0 0-2-2H4zM20 5h-6a3 3 0 0 0-3 3v11a2 2 0 0 1 2-2h7z" />
               </svg>
               <b>BOOK</b>
-              <small>ALL PLAYS</small>
+              <small>PLAYS</small>
             </button>
             {book.map((o) => card(o, keyOf(o.choice) === picked, () => onBook(o.choice), ':book'))}
           </>

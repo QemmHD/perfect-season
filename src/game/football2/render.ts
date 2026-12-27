@@ -22,6 +22,8 @@ import { airBall, Bounce, football, groundRing, laneArrow, LineFlash, pressureAr
 import { heaviness, leanForward, sprintLean, widen } from '../pixel/style';
 import type { Juice } from '../juice';
 import type { Body, Play, Pt } from './types';
+import { receiveMark } from '../pixel/receive-mark';
+import { routeLabel, type RouteBox } from './route-label';
 
 export interface FbKit {
   jersey: string;
@@ -566,7 +568,16 @@ export class FootballRenderer {
       : p.phase === 'air' && p.ball && !p.ball.away
         ? p.ball.target === undefined ? this.receiverFor(p, p.ball.to) : { b: p.bodies[p.ball.target], at: p.ball.to }
         : null;
-    if (goingTo) groundRing(ctx, L, goingTo.b, 0.55 * art, RING.target);
+    if (goingTo) {
+      groundRing(ctx, L, goingTo.b, 0.55 * art, RING.target);
+      const move=p.ball?.firstStep;
+      if(move && p.phase==='air' && !p.ball?.secure && !this.replay && !p.end){
+        const r=goingTo.b;
+        const pt=L.at(r.x,r.y);
+        const dir=move.kind==='juke'?move.dir:1;
+        receiveMark(ctx,pt,L.at(r.x+dir,r.y),.65*pt.s*art,move.kind==='spin');
+      }
+    }
     if (!this.replay) pressureArc(ctx, L, p);
     // a tackler gathering to dive: a ring that tightens and reddens as he's about to go
     if (p.phase === 'run') {
@@ -697,9 +708,10 @@ export class FootballRenderer {
     o.juice?.draw(ctx);
     // (ability pops live in the screen's toast line now: one a play, nfl-3 / V-4)
     // names: the receivers before the snap, the man with the ball after
+    const boxes:RouteBox[]=[];
     const tag = (b: Body, color: string, text = b.p.tag, up = 14) => {
       const h = heads[b.id];
-      if (h) label(ctx, text, h.x, h.y - up, color, this.W);
+      if (h) label(ctx, text, h.x, h.y - up, color, this.W, boxes);
     };
     if (guest && p.phase==='pre' && guest.side==='D' && !isLine(guest)) tag(guest,'#ffffff');
     if (o.routes) for (const b of p.bodies) if (b.side === 'O' && !isLine(b) && b !== p.qb) tag(b, ROUTE_COLOR[b.slot] ?? '#ffffff');
@@ -731,14 +743,16 @@ const ROUTE_COLOR: Record<string, string> = { X: '#ffd23a', SL: '#ff7aa8', Z: '#
 
 // Astra. Keep the route hint and carrier name readable over turf, hash marks and
 // bodies. The small underside pointer stays on the head near either sideline.
-function label(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, W: number) {
+function label(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, W: number, boxes:RouteBox[]=[]) {
   const up = s.toUpperCase().slice(0, 12);
   if (!up || x < -5 || x > W + 5) return;
   const danger = s === '!';
   ctx.font = 'italic 900 11px Archivo, sans-serif';
   const w = Math.min(90, Math.ceil(ctx.measureText(up).width) + 12);
-  const x0 = Math.max(3, Math.min(W - w - 3, Math.round(x - w / 2)));
-  const base = Math.round(y + 8);
+  const box=routeLabel(x,y,w,W,boxes);
+  const x0=box.x;
+  const base=box.y+16;
+  boxes.push(box);
   ctx.fillStyle = danger ? '#fa7042' : 'rgba(3,22,32,.91)';
   ctx.beginPath();
   ctx.moveTo(x0 + 3, base - 16);

@@ -10,8 +10,9 @@ import * as nfl from './select-nfl';
 describe.skipIf(SPORT !== 'nba')('select-nba: Astra player selection', () => {
   it('hashes every body, every other frame of 3 seeded games to the Astra digest', async () => {
     const r = await goldenNba(nba);
-    expect(r.samples).toBe(90880);
-    expect(r.digest).toBe('d6e30099');
+    // Astra moving crossover and closeout (9298ac9). Same seeds, more live steps.
+    expect(r.samples).toBe(95770);
+    expect(r.digest).toBe('2e3e0f2f');
   }, 120000);
 });
 
