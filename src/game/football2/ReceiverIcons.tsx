@@ -50,6 +50,8 @@ export function nameFit(full: number, short: number, limit: number) {
 export interface IconPlace {
   /** the receiver's head on screen (css px), keyed by body id */
   heads: Record<number, { x: number; y: number }>;
+  /** In the sideline view a back can run directly in front of the QB. */
+  passer?: Pt;
   /** the receiver the reticle is for (highlighted), or null */
   pick: number | null;
   /** The best available catch window still looks contested. */
@@ -100,8 +102,19 @@ export function fanOut(xs: number[], ys: number[], width: number): number[] {
 /** Fit the five eligible receivers, including surname widths. Two opposing passes
  * reserve enough room at both screen edges before centring a stack over its players.
  * Vertically separate labels stay at their players' x coordinates. */
-export function spaceReceivers(xs: number[], ys: number[], half: number[], left: number, right: number): number[] {
-  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+export function spaceReceivers(xs: number[], ys: number[], half: number[], left: number, right: number, previous?: (Pt | undefined)[]): number[] {
+  // Keep rows in their painted order when two routes cross. Still aim
+  // at the current heads so a moving target tracks its player immediately.
+  const rank = previous ? xs.map((x, i) => 0.7 * (previous[i]?.x ?? x) + 0.3 * x) : xs;
+  const order = rank.map((_, i) => i).sort((a, b) => rank[a] - rank[b]);
+  // In landscape a one-pixel change in head height can flip whether two
+  // labels share a row. Ease into full separation *before* the cores touch.
+  const margin = previous ? 14 : 0;
+  const gap = (i: number, j: number) => {
+    const dy = Math.abs(ys[i] - ys[j]) - (ICON_HIT + 1);
+    if (dy >= margin) return 0;
+    return (half[i] + half[j] + 4) * (dy <= 0 ? 1 : 1 - dy / margin);
+  };
   const pack = (direction: number) => {
     const ids = direction > 0 ? order : [...order].reverse();
     const cap = xs.map((_, i) => (direction > 0 ? right : -left) - half[i] - 4);
@@ -110,8 +123,8 @@ export function spaceReceivers(xs: number[], ys: number[], half: number[], left:
       const i = ids[k];
       for (let q = k + 1; q < ids.length; q++) {
         const j = ids[q];
-        if (Math.abs(ys[i] - ys[j]) < ICON_HIT + 1)
-          cap[i] = Math.min(cap[i], cap[j] - half[i] - half[j] - 4);
+        const space = gap(i, j);
+        if (space) cap[i] = Math.min(cap[i], cap[j] - space);
       }
     }
     for (let k = 0; k < ids.length; k++) {
@@ -119,8 +132,8 @@ export function spaceReceivers(xs: number[], ys: number[], half: number[], left:
       let floor = (direction > 0 ? left : -right) + half[i] + 4;
       for (let q = 0; q < k; q++) {
         const j = ids[q];
-        if (Math.abs(ys[i] - ys[j]) < ICON_HIT + 1)
-          floor = Math.max(floor, positions[j] + half[i] + half[j] + 4);
+        const space = gap(i, j);
+        if (space) floor = Math.max(floor, positions[j] + space);
       }
       positions[i] = Math.max(floor, Math.min(cap[i], xs[i] * direction));
     }
@@ -128,6 +141,33 @@ export function spaceReceivers(xs: number[], ys: number[], half: number[], left:
   };
   const forward = pack(1), backward = pack(-1);
   return xs.map((_, i) => Math.round((forward[i] - backward[i]) * 0.5));
+}
+
+/**
+ * Leave the passer's helmet and hands visible in the pocket. Repack after
+ * lifting a chip because that row may already contain targets. Limit the
+ * return speed, never the initial avoidance or the hit area. Five chips max.
+ */
+export function pocketTargets(xs: number[], ys: number[], half: number[], left: number, right: number, lo: number, passer: Pt, previous: (Pt | undefined)[]) {
+  const above = Math.max(lo, Math.floor(passer.y - 6));
+  const y = ys.map((v, i) => Math.min(v, Math.max(lo, (previous[i]?.y ?? v) + 6)));
+  let x = spaceReceivers(xs, y, half, left, right, previous);
+  for (let n = 0; n < xs.length; n++) {
+    let changed = false;
+    for (let i = 0; i < x.length; i++) {
+      if (y[i] <= above || y[i] - ICON_HIT > passer.y + 36) continue;
+      const gap = Math.abs(x[i] - passer.x) - half[i] - 15;
+      // Feather the next 24 px so labels don't pop back onto the player.
+      if (gap >= 24) continue;
+      const lift = above + Math.floor(Math.max(0, gap / 24) * (ys[i] - above));
+      if (y[i] <= lift) continue;
+      y[i] = lift;
+      changed = true;
+    }
+    if (!changed) break;
+    x = spaceReceivers(xs, y, half, left, right, previous);
+  }
+  return { x, y };
 }
 
 /** Resolve an event delayed by the main thread against the labels shown
@@ -157,7 +197,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
   const reticle = useRef<HTMLDivElement>(null);
   const centres = useRef(new Map<number, Pt>());
   const widths = useRef(new Map<number, number>());
-  const guides = useRef(new Map<number, SVGLineElement>());
+  const guides = useRef(new Map<number, SVGPathElement>());
   const cap = useRef(0);
   /** each placed chip's half touch width: a long surname is wider than 44 px and all of it throws */
   const halves = useRef(new Map<number, number>());
@@ -165,18 +205,19 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
   const painted = useRef<{ at: number; centres: Map<number, Pt> }[]>([]);
   const fanUntil = useRef(0);
   useImperativeHandle(ref, () => ({
-    place({ heads, pick, reticle: rt, tight = false, now, bounds }) {
+    place({ heads, passer, pick, reticle: rt, tight = false, now, bounds }) {
       const ids = receivers.map((b) => b.id).filter((id) => heads[id] && chips.current.get(id));
       const xs = ids.map((id) => heads[id].x);
       // each chip's pointer tip sits 4 px over his head; its 44×44 touch area rises from there
       const lo = bounds ? bounds.top + ICON_HIT : -Infinity;
       const hi = bounds ? bounds.bottom : Infinity;
-      const ys = ids.map((id) => Math.round(Math.max(lo, Math.min(hi, heads[id].y - 4))));
+      const anchors = ids.map((id) => Math.round(Math.max(lo, Math.min(hi, heads[id].y - 4))));
       const fanned = now < fanUntil.current;
       const left = bounds?.left ?? 0, right = window.innerWidth - (bounds?.right ?? 0);
       const limit = Math.max(ICON_HIT, Math.floor((right - left - 8 - 4 * (receivers.length - 1)) / Math.max(1, receivers.length)));
       if (limit !== cap.current) {
         cap.current = limit;
+        centres.current.clear();
         painted.current.length = 0;
         widths.current.clear();
         // Read natural ink widths in one batch at the first snap or rotation.
@@ -198,7 +239,12 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
         }
       }
       const half = ids.map(id => Math.max(ICON_HIT, widths.current.get(id) ?? ICON_HIT) / 2);
-      const fx = spaceReceivers(xs, ys, half, left, right);
+      const { x: fx, y: ys } = passer
+        ? pocketTargets(xs, anchors, half, left, right, lo, passer, ids.map(id => {
+            const pos = centres.current.get(id);
+            return pos ? { x: pos.x, y: pos.y + ICON_HIT / 2 } : undefined;
+          }))
+        : { x: spaceReceivers(xs, anchors, half, left, right), y: anchors };
       centres.current.clear();
       halves.current.clear();
       for (const b of receivers) {
@@ -210,10 +256,12 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
         if (line) {
           line.style.visibility = shifted ? '' : 'hidden';
           if (shifted) {
-            line.setAttribute('x1', String(fx[i]));
-            line.setAttribute('y1', String(ys[i] - 2));
-            line.setAttribute('x2', String(Math.round(xs[i])));
-            line.setAttribute('y2', String(Math.round(heads[b.id].y - 2)));
+            const toY = Math.round(heads[b.id].y - 2);
+            // Bend around the QB when the back crosses directly below him.
+            const around = passer && toY > passer.y + 8 && ys[i] < passer.y &&
+              Math.max(Math.abs(fx[i] - passer.x), Math.abs(xs[i] - passer.x)) < 24;
+            const path = around ? 'Q' + (passer.x - 42) + ' ' + (passer.y + 12) : 'L';
+            line.setAttribute('d', 'M' + fx[i] + ' ' + (ys[i] - 2) + path + ' ' + Math.round(xs[i]) + ' ' + toY);
           }
         }
         if (i < 0) {
@@ -297,7 +345,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
       <div ref={reticle} className="fb2-reticle" aria-hidden="true" />
       <svg className="fb2-chip-guides" aria-hidden="true">
         {receivers.map((b) => (
-          <line key={b.id} stroke={SLOT_COLOR[b.slot]} style={{ visibility: 'hidden' }}
+          <path key={b.id} fill="none" stroke={SLOT_COLOR[b.slot]} style={{ visibility: 'hidden' }}
             ref={(line) => {
               if (line) guides.current.set(b.id, line);
               else guides.current.delete(b.id);

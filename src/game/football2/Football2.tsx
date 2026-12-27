@@ -1314,7 +1314,11 @@ export function Football2({
         if (q) reticle = { x: q.x, y: q.y, rx: Math.max(12, q.s * 1.1), ry: Math.max(6, q.s * 0.5) };
       }
     }
-    iconsRef.current?.place({ heads: pocket ? renderer.heads : {}, pick, reticle, tight, now: clock.now(), bounds: frameRef.current.chips });
+    iconsRef.current?.place({
+      heads: pocket ? renderer.heads : {},
+      passer: pocket && renderer.mode === 'side' ? renderer.heads[p.qb.id] : undefined,
+      pick, reticle, tight, now: clock.now(), bounds: frameRef.current.chips,
+    });
     const away = pocket && outsideBox(p);
     let dm: 'dive' | 'slide' | null = null;
     const c = p.carrier;
