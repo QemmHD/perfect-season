@@ -1,6 +1,7 @@
 // Squads: the slots each sport fills, where they sit on the court or field, the links between
 // neighbours that make chemistry, the team overall, and auto-build. See docs/ULTIMATE-TEAM.md.
 import { pickFor } from '../engine/sport';
+import { assign } from './assignment';
 import type { RatedCard, UtSport } from './types';
 
 export interface SlotDef {
@@ -140,37 +141,29 @@ export function soccerFormationNow(): Formation {
 }
 
 /**
- * A squad moved into another formation: a card stays in a slot id the new formation also has (when
- * he can play it), the rest go to the open slots they can play (the most constrained first), and
- * anyone left over stays in the club.
+ * Keep as much of the selected XI as possible on a formation change. First
+ * fill legal roles, then prefer existing starters, then their previous slots.
+ * A flexible starter can move when that is the only way to field eleven.
  */
 export function refitSquad(squad: Record<string, string>, to: Formation, posOf: (uid: string) => string[] | undefined, club: Candidate[] = []): Record<string, string> {
+  const old = new Set(Object.values(squad));
   const slots = SOCCER_FORMATIONS[to];
+  const byUid = new Map(club.map(c => [c.uid, c.rc]));
+  const cards = Array.from(new Set([...old, ...byUid.keys()]), uid => {
+    const rc = byUid.get(uid);
+    return { uid, pid: rc?.line.pid ?? uid, roles: posOf(uid) ?? rc?.line.pos ?? [], ovr: rc?.ovr ?? 0 };
+  });
+  // One retained starter outweighs 11 exact locations, and one retained
+  // location outweighs the entire team's collectible ratings.
+  const picks = assign(slots.map(sl => cards
+    .filter(c => c.roles.includes(sl.pos!))
+    .map(c => ({
+      value: c.uid, pid: c.pid,
+      score: (old.has(c.uid) ? 24000 : 0) + (squad[sl.id] === c.uid ? 2000 : 0) + c.ovr,
+    }))
+    .sort((a, b) => b.score - a.score)));
   const out: Record<string, string> = {};
-  const left: string[] = [];
-  for (const [slot, uid] of Object.entries(squad)) {
-    const def = slots.find((x) => x.id === slot);
-    if (def && (posOf(uid) ?? []).includes(def.pos!)) out[slot] = uid;
-    else left.push(uid);
-  }
-  for (const uid of left) {
-    const pos = posOf(uid) ?? [];
-    const open = slots.find((x) => !out[x.id] && pos.includes(x.pos!));
-    if (open) out[open.id] = uid;
-  }
-  // a spot the old shape had no one for (a 4-4-2 has no holding midfielder): the club's best who can
-  // play it, never a second copy of a player already in the eleven
-  const used = new Set(Object.values(out));
-  const pids = new Set(club.filter((c) => used.has(c.uid)).map((c) => c.rc.line.pid));
-  const ranked = club.slice().sort((a, b) => b.rc.ovr - a.rc.ovr);
-  for (const sl of slots) {
-    if (out[sl.id]) continue;
-    const c = ranked.find((x) => !used.has(x.uid) && !pids.has(x.rc.line.pid) && canPlay(sl, x.rc));
-    if (!c) continue;
-    out[sl.id] = c.uid;
-    used.add(c.uid);
-    pids.add(c.rc.line.pid);
-  }
+  picks.forEach((uid, i) => { if (uid) out[slots[i].id] = uid; });
   return out;
 }
 
@@ -296,63 +289,108 @@ export interface Candidate {
   rc: RatedCard;
 }
 
+export type SlotGrade = (card: RatedCard, position: string | null) => number;
+const collectible: SlotGrade = c => c.ovr;
+
+/** Average of starters at their actual spots. The advisory fit is computed
+ * separately and never replaces the UT grade used for matchmaking or SBCs. */
+export function starterGrade(sport: UtSport, lineup: Lineup, grade: SlotGrade, formation?: Formation): number {
+  let n = 0, total = 0;
+  for (const sl of slotsFor(sport, formation)) {
+    const rc = lineup[sl.id];
+    if (!rc || !sl.weight) continue;
+    n += sl.weight;
+    total += grade(rc, sl.pos) * sl.weight;
+  }
+  return n ? total / n : 0;
+}
+
 /**
- * The best squad from a club: each slot gets the best card that can play it (the slots with the
- * fewest choices first), then swaps that raise the team overall with chemistry are taken until none
- * does. One player once: two cards of the same man never play together.
+ * Codex (OpenAI). Maximise legal coverage and weighted starter grades first.
+ * Then improve chemistry with single replacements and two-player exchanges.
+ * Caller chooses the goal. Default UT OVR keeps the starter pack path light.
  */
-export function autoBuild(sport: UtSport, club: Candidate[]): Record<string, string> {
-  const slots = slotsFor(sport);
-  const ranked = club.slice().sort((a, b) => b.rc.ovr - a.rc.ovr);
-  const options = new Map(slots.map((sl) => [sl.id, ranked.filter((c) => canPlay(sl, c.rc))]));
-  const order = slots.filter((sl) => sl.weight > 0).sort((a, b) => options.get(a.id)!.length - options.get(b.id)!.length || b.weight - a.weight);
-  const pick: Record<string, Candidate> = {};
-  const usedPid = new Set<string>();
-  const usedUid = new Set<string>();
-  for (const sl of order) {
-    const c = options.get(sl.id)!.find((x) => !usedPid.has(x.rc.line.pid) && !usedUid.has(x.uid));
-    if (!c) continue;
-    pick[sl.id] = c;
-    usedPid.add(c.rc.line.pid);
-    usedUid.add(c.uid);
-  }
-  const lineupOf = () => Object.fromEntries(Object.entries(pick).map(([k, v]) => [k, v.rc])) as Lineup;
-  let best = rateSquad(sport, lineupOf()).raw;
-  // improve: try each slot's top few alternatives (chemistry can be worth more than a point of overall)
-  for (let pass = 0; pass < 4; pass++) {
-    let better = false;
-    for (const sl of slots) {
-      if (sl.weight === 0) continue;
-      const cur = pick[sl.id];
-      for (const c of options.get(sl.id)!.slice(0, 14)) {
-        if (c === cur || usedUid.has(c.uid) || (usedPid.has(c.rc.line.pid) && cur?.rc.line.pid !== c.rc.line.pid)) continue;
-        pick[sl.id] = c;
-        const r = rateSquad(sport, lineupOf()).raw;
-        if (r > best + 1e-9) {
-          best = r;
-          if (cur) {
-            usedPid.delete(cur.rc.line.pid);
-            usedUid.delete(cur.uid);
-          }
-          usedPid.add(c.rc.line.pid);
-          usedUid.add(c.uid);
-          better = true;
-          break;
-        }
-        if (cur) pick[sl.id] = cur;
-        else delete pick[sl.id];
-      }
+export function autoBuild(sport: UtSport, club: Candidate[], grade: SlotGrade = collectible, formation?: Formation): Record<string, string> {
+  const slots = slotsFor(sport, formation);
+  const starts = slots.filter(sl => sl.weight > 0);
+  const cards = [...new Map(club.map(c => [c.uid, c])).values()];
+  // Compute once per eligible card and distinct role, not per slot/iteration.
+  const cache = new Map<string | null, Map<Candidate, number>>();
+  const value = (c: Candidate, pos: string | null) => {
+    let map = cache.get(pos);
+    if (!map) { map = new Map(); cache.set(pos, map); }
+    const saved = map.get(c);
+    if (saved != null) return saved;
+    const score = grade(c.rc, pos);
+    map.set(c, score);
+    return score;
+  };
+  const options = starts.map(sl => cards.filter(c => canPlay(sl, c.rc))
+    .map(c => ({ value: c, pid: c.rc.line.pid, score: sl.weight * value(c, sl.pos) }))
+    .sort((a,b) => b.score - a.score || b.value.rc.ovr - a.value.rc.ovr));
+  const picked = assign(options);
+  const owner = new Map<string, number>();
+  const lineup: Lineup = {};
+  picked.forEach((c, i) => {
+    if (!c) return;
+    owner.set(c.rc.line.pid, i);
+    lineup[starts[i].id] = c.rc;
+  });
+  const weight = starts.reduce((n, s) => n + s.weight, 0);
+  const quality = () => {
+    let total = 0;
+    for (let i = 0; i < starts.length; i++) {
+      const sl = starts[i], c = picked[i];
+      if (c) total += value(c, sl.pos) * sl.weight;
     }
-    if (!better) break;
+    return total / weight + CHEM_BONUS * chemistry(sport, lineup, formation).chem / 100;
+  };
+  const put = (i: number, c: Candidate | undefined) => {
+    picked[i] = c;
+    lineup[starts[i].id] = c?.rc;
+  };
+  let best = quality();
+  for (let pass = 0; pass < 4; pass++) {
+    let changed = false;
+    for (let i = 0; i < starts.length; i++) {
+      const current = picked[i];
+      if (!current) continue;
+      let choice: Candidate | undefined, swap: number | undefined;
+      // Limit chemistry probes on a phone. Coverage above uses all eligible
+      // players, including specialists well below this shortlist.
+      for (const option of options[i].slice(0, 24)) {
+        const c = option.value;
+        if (c === current) continue;
+        const j = owner.get(option.pid);
+        const other = j !== i && j != null ? j : undefined;
+        if (other != null && !canPlay(starts[other], current.rc)) continue;
+        const back = other == null ? undefined : picked[other];
+        if (other != null) put(other, current);
+        put(i, c);
+        const result = quality();
+        if (result > best + 1e-9) { best = result; choice = c; swap = other; }
+        if (other != null) put(other, back);
+      }
+      put(i, choice ?? current);
+      if (!choice) continue;
+      owner.delete(current.rc.line.pid);
+      if (swap != null) { put(swap, current); owner.set(current.rc.line.pid, swap); }
+      owner.set(choice.rc.line.pid, i);
+      changed = true;
+    }
+    if (!changed) break;
   }
-  // basketball's bench: the best left, any position
-  for (const sl of slots.filter((x) => x.weight === 0)) {
-    delete pick[sl.id];
-    const c = ranked.find((x) => !usedPid.has(x.rc.line.pid) && !usedUid.has(x.uid) && canPlay(sl, x.rc));
-    if (!c) continue;
-    pick[sl.id] = c;
-    usedPid.add(c.rc.line.pid);
-    usedUid.add(c.uid);
+  const out: Record<string, string> = {};
+  picked.forEach((c, i) => { if (c) out[starts[i].id] = c.uid; });
+  const bench = slots.filter(sl => !sl.weight);
+  if (bench.length) {
+    cards.sort((a,b) => value(b, null) - value(a, null) || b.rc.ovr - a.rc.ovr);
+    for (const sl of bench) {
+      const c = cards.find(x => !owner.has(x.rc.line.pid) && canPlay(sl, x.rc));
+      if (!c) break;
+      out[sl.id] = c.uid;
+      owner.set(c.rc.line.pid, -1);
+    }
   }
-  return Object.fromEntries(Object.entries(pick).map(([k, v]) => [k, v.uid]));
+  return out;
 }

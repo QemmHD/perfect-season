@@ -252,9 +252,14 @@ function balanced(line: CardLine, pos: string, ovr: number): number {
 
 /**
  * A card, rated: overall, tier, its attributes (0-99 by card code), the six it shows, abilities.
- * `pos` rates it at another of its positions (basketball's overall doesn't move; football's may).
+ * A listed basketball position changes the assignment, never the player.
+ * Resolve the full natural card first, including any edition, evolution and XP.
+ * matchGrade then evaluates this same profile against the assigned role.
  */
 export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
+  if (line.sport === 'nba' && pos && pos !== line.pos[0] && line.pos.includes(pos)) {
+    return { ...rateCard(line, level), pos };
+  }
   // Claude: Weekly Standout / Landmark Season editions rate their season card, then add their boost (editions.ts).
   if (line.variantOf) return rateVariant(line, level, pos);
   if (line.kind === 'standout' || line.kind === 'landmark') return rateEdition(line, level, pos);
@@ -420,8 +425,10 @@ function rateSoccerCard(line: CardLine, level: number, pos?: string): RatedCard 
 
 /** A rated basketball card as the arcade game's player (for the match step). */
 export function toHooper(rc: RatedCard): Hooper {
-  const h = hooper(nbaLineOf(rc.line), rc.pos, rc.line.num);
-  const out = { ...h, ovr: matchGrade(rc), abil: rc.abil.slice() } as Hooper;
+  // Even missing height estimates must follow the player across positions.
+  const natural = rc.line.pos.includes(rc.pos) ? rc.line.pos[0] : rc.pos;
+  const h = hooper(nbaLineOf(rc.line), natural, rc.line.num);
+  const out = { ...h, pos: rc.pos, ovr: matchGrade(rc), abil: rc.abil.slice() } as Hooper;
   for (const [c, f] of NBA_ATTRS) if (typeof rc.attrs[c] === 'number') (out as unknown as Record<string, number>)[f as string] = rc.attrs[c];
   return out;
 }
