@@ -13,7 +13,7 @@
 //   while the field keeps its real proportions, so the wideouts fit;
 // - dynamic zoom: it pulls back (down to 0.75) when the throw's landing spot would leave the
 //   action-safe box, and pushes in (to 1.15) on a carrier in traffic or on contact; Clutch staging
-//   adds 6%; under reduced motion the zoom stays at 1 and the camera only follows;
+//   adds 6%; under reduced motion the selected lens is fixed and the camera only follows;
 // - the controlled player and his target (the slingshot's reticle, the ball's landing spot, the man
 //   with the ball) are kept inside the C15 action-safe box.
 //
@@ -114,7 +114,8 @@ export function wantOf(c: CamInput): Want {
   if (c.replay) return { fx: clamp(c.replay.x, 12, FIELD_W - 12), fy: Math.min(c.replay.y + 2, 104), row: FRAME.liveRow, zoom: 1.3 };
   const wide = mode === 'wide';
   const close = mode === 'close';
-  const reading = reduced ? 1 : wide ? 0.79 : close ? 0.935 : 0.88;
+  const staticZoom = wide ? 0.84 : close ? 1.04 : 1;
+  const reading = reduced ? staticZoom : wide ? 0.79 : close ? 0.935 : 0.88;
   if (p.phase === 'pre') {
     const lx = c.look?.x ?? 0;
     const ly = c.look?.y ?? 0;
@@ -140,14 +141,14 @@ export function wantOf(c: CamInput): Want {
       fx: clamp(now.x + (b.to.x - now.x) * k, 8, FIELD_W - 8),
       fy: Math.min(now.y + (b.to.y - now.y) * k + 1, 104),
       row: FRAME.liveRow,
-      zoom: reduced ? 1 : wide ? 0.82 : 0.94,
+      zoom: reduced ? staticZoom : wide ? 0.82 : 0.94,
     };
   }
   const runner = p.carrier ?? p.qb;
   const leadX = reduced ? 0 : clamp(runner.vx * 0.24, -2.1, 2.1);
   const leadY = reduced ? 0 : clamp((runner.vy - 2) * 0.16, -0.7, 1.35);
   const edge = wide ? 11 : close ? 8 : 9.5;
-  let zoom = 1;
+  let zoom = staticZoom;
   if (!reduced) {
     const traffic = inTraffic(p);
     const speed = clamp(Math.hypot(runner.vx, runner.vy) / 9, 0, 1);
@@ -267,7 +268,7 @@ export class FootballCamera {
     // each new play lines up at once (the camera doesn't sweep back across the field after a whistle)
     if (!this.seen || (pre && !this.wasPre && !c.look)) {
       this.seen = true;
-      Object.assign(this, { fx: w.fx, fy: w.fy, row: w.row, zoom: c.reduced ? 1 : w.zoom });
+      Object.assign(this, { fx: w.fx, fy: w.fy, row: w.row, zoom: w.zoom });
     } else {
       const k = (rate: number) => 1 - Math.exp(-rate * Math.max(0, Math.min(0.1, dt)));
       const look = pre && c.look ? 18 : 0;
@@ -275,7 +276,7 @@ export class FootballCamera {
       this.fx += (w.fx - this.fx) * k(look || (flying ? 9.5 : 5.8));
       this.fy += (w.fy - this.fy) * k(look || (flying ? 8.2 : 6.8));
       this.row += (w.row - this.row) * k(3);
-      if (c.reduced) this.zoom = c.replay ? 1.3 : 1;
+      if (c.reduced) this.zoom = w.zoom;
       else this.zoom += (w.zoom - this.zoom) * k(w.zoom < this.zoom ? 7 : 2.5);
       // settle exactly once close: a still camera lets the renderer reuse its last floor
       if (Math.abs(w.fx - this.fx) < 0.004) this.fx = w.fx;

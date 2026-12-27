@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { project } from '../pixel/persp';
 import { artOf, ballR, baseScale, CAM, camStep, newCamState, spriteVisible, zoomWanted } from './camera';
-import { controlRects, kickOffRow, midAttack, PRESETS, SCENARIOS, viewOf } from './camera.test-util';
+import { controlRects, goalOnScreen, kickOffRow, midAttack, PRESETS, SCENARIOS, viewOf } from './camera.test-util';
 import { setupAttack } from './engine';
 import { arrowFor, placeArrows } from './render';
 import { squadFor } from './squads.test-util';
@@ -158,4 +158,16 @@ describe('no cut when the ball changes hands', () => {
     expect(jumps[Math.floor(jumps.length * 0.9)]).toBeLessThanOrEqual(50);
     expect(jumps[jumps.length - 1]).toBeLessThanOrEqual(80);
   });
+});
+
+
+it('keeps a visible crossbar clear of the scoreboard on a tall phone, even on Close', () => {
+  for (const p of PRESETS.slice(0, 4)) {
+    for (const mode of ['close', 'wide', 'live'] as const) {
+      const view = { ...viewOf(p), mode };
+      const a = setupAttack('counter', US, THEM, 'counter-cam-test');
+      const cam = camStep(newCamState(), a, view, 0, 0);
+      expect(goalOnScreen(cam).pts[2].y, p.name + mode).toBeGreaterThanOrEqual(view.safe.y - 0.01);
+    }
+  }
 });

@@ -44,7 +44,7 @@ export const CAM = {
   /** half the lens's angle over the safe box's height */
   fov: 0.5,
   /** the rim's centre, as a share of the safe box down from its top (22% of the height at the two V2 sizes) */
-  rimRow: 0.16,
+  rimRow: 0.172,
   /** the fixed zoom: feet of floor (at the focus) the safe box's height spans */
   span: 39,
   /** the camera's axis, as a share of the safe box down from its top */

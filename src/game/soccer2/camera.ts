@@ -3,7 +3,7 @@
 // measures it and camera.test.ts holds it to the V1-V3 targets.
 //
 // Portrait is a high, steep, long-lens broadcast view:
-//  - about 34 m across at the carrier's row (32 m on a 320 px phone), looking down at 0.9 rad;
+//  - about 34 m across at the carrier's row (32 m on a 320 px phone), looking down at 0.826 rad;
 //  - the man on the ball is the camera's anchor: he sits on the lens axis, so moving the framing up or
 //    down the screen is a rigid shift (a shift lens) and every constraint below is a simple interval;
 //  - the frame follows 85% of the ball's x and looks ahead (velocity × 0.6 s, at most 6 m, plus 3 m
@@ -41,7 +41,7 @@ export const CAM = {
   across: 34,
   acrossSmall: 32,
   /** the look-down angle at the carrier (radians) */
-  pitch: 0.9,
+  pitch: 0.826,
   /** the lens's half-angle across the screen (radians): a long broadcast lens */
   fov: 0.2,
   /** the share of the ball's x the frame follows (85-100%) */
@@ -71,7 +71,7 @@ export const CAM = {
 } as const;
 
 /** The far stand's base (pitch metres along): the texture's wall in render.ts stands here. */
-export const WALL_Y = 111.5;
+export const WALL_Y = 130;
 /** The controlled man's height on screen at 393 px and at 320 px (V2 C.1.2; V3 asks 34 ± 2 and ≥ 30). */
 export const CTRL_PX = { wide: 34, small: 35 } as const;
 /** The sprites' own look-down angle: they read as today's (C.1), not as the steep ground. */
@@ -354,6 +354,19 @@ export function frameFor(a: Attack, view: CamView, s: number): { ax: number; ay:
     if (ok(gx)) xs = gx;
     if (ok(gy)) ys = gy;
   }
+  // Astra: the crossbar can dip behind the scoreboard on the tighter lens
+  // long before the last 30 m. Prefer a small vertical reframe even at midfield.
+  // Never pull the dribbler under the controls or drag a winger to centre.
+  const bar = spansFor(W, H, c, s, { x: GX, y: PL, h: GH * hk, box });
+  const frameBar = meet(ys, bar.y);
+  if (ok(frameBar)) ys = frameBar;
+  else if (bar.y[0] > ys[1]) {
+    // A short screen cannot contain both the centre circle and goal on Close.
+    // Ease into the bound before the bar becomes reachable, avoiding a snap.
+    const t = Math.max(0, 1 - (bar.y[0] - ys[1]) / (H * 0.16));
+    const lo = clampTo(ay, ys);
+    ay = lo + (ys[1] - lo) * t * t * (3 - 2 * t);
+  }
   const hard = { x: xs, y: ys };
   // A ball in flight comes before speculative outlets. Refrain from imposing
   // another hard clamp here: a long cross is allowed to pan through the frame.
@@ -371,7 +384,9 @@ export function frameFor(a: Attack, view: CamView, s: number): { ax: number; ay:
     if (b.side === c.side && b.role !== 'gk' && b !== c && b !== tt && !opts.includes(b) && b.y > c.y - 12) wants.push({ b, both: false });
   wants.sort((p, q) => Number(q.both) - Number(p.both) || Math.hypot(p.b.x - c.x, p.b.y - c.y) - Math.hypot(q.b.x - c.x, q.b.y - c.y));
   for (const { b, both } of wants) {
-    const q = spansFor(W, H, c, s, { x: b.x, y: b.y, box });
+    // A corner taker needs an actual passing lane, not a target clipped at the edge.
+    const lane = sp?.kind === 'corner' ? { ...box, x: box.x + 8, w: box.w - 16 } : box;
+    const q = spansFor(W, H, c, s, { x: b.x, y: b.y, box: lane });
     const nx = meet(xs, q.x);
     // another teammate is worth a small pan only: the frame keeps following the ball
     if (ok(nx) && (both || Math.abs(clampTo(ax, nx) - ax) <= W * CAM.panFor)) xs = nx;
