@@ -1,5 +1,13 @@
 # Studio overhaul, team soccer: team doc
 
+## Astra handoff · 27 December 2026
+
+Codex (OpenAI) extended Claude's original soccer engine in `59da5c4` (lead passes, tap targets and first-touch returns), `842f430` (movement, contests, support runs, finishing, AI, golden rebase and seeded audit) and `b4584de` (touch controls and pause help). See [Astra soccer](../astra/SOCCER.md) for the controls, file map, public reference notes, measurements and verification. The earlier studio record below describes the prior implementation.
+
+**Protocol bump needed.** The new seeded shapes, ball path, receiver and defender decisions change attack and match outcomes. Soccer Draft and Ultimate Team advance from 3 to 4 in [match.ts](../../src/net/match.ts) and [Match.tsx](../../src/ut/Match.tsx). The [golden fixtures](../../src/game/soccer2/golden.test.ts) now expect `0e45a01b6a4f83` for attacks and `12924dee2dc022` for matches. The agreed shootout hash remains `13ebc2208d1307`. Account and leaderboard storage stay on their existing namespaces.
+
+---
+
 Team soccer's running record for the studio overhaul (branch `claude/studio-soccer`, worktree `/home/user/ps-s-soccer`): what changed and why, before/after numbers, the tests, the protocol lines, the hunks outside our lane and what only the owner's phone can confirm. The plan is [`soccer-plan.md`](soccer-plan.md); the shared contracts we publish and adopt are in §Contracts below.
 
 `O` = `/tmp/claude-0/-home-user/8d80c188-0981-544b-8b2d-c9de04f0705c/scratchpad/overhaul` (the overhaul's scratch folder: briefs, audit, `heavy.sh`).
