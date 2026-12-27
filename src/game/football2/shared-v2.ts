@@ -11,6 +11,9 @@
 // merge step listed in nfl.md); football code does not change. Nothing here reads a clock or a
 // random number, so engine code may call the maths.
 import React, { forwardRef, useImperativeHandle, useRef } from 'react';
+export { CameraSwitch } from '../hud/CameraSwitch';
+export { cameraMode } from '../hud/camera-mode';
+export type { CameraMode } from '../hud/prefs';
 import { sfx, vibrate } from '../../lib/sound';
 
 /** A point or vector in screen or field units. */

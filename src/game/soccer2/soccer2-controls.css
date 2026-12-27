@@ -273,14 +273,14 @@
     opacity: 0;
   }
 }
-/* before the whistle A is KICK OFF: it breathes */
+/* Pulse the light only so KICK OFF never moves away from a tap. */
 .sc2-ctl.go {
   font-size: 15px;
   animation: sc2-breathe 1.4s ease-in-out infinite;
 }
 @keyframes sc2-breathe {
   50% {
-    transform: scale(1.06);
+    filter: brightness(1.115) saturate(1.08);
   }
 }
 .sc2-ctl:focus-visible,

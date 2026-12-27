@@ -716,7 +716,7 @@ export class SoccerRenderer {
       this.tag(w, cx, cy - R - th - 16, col, 3);
       return;
     }
-    this.tag(m!.first ? 'FIRST TIME' : a.setPiece?.kind === 'penalty' ? 'PENALTY' : a.setPiece ? 'FREE KICK' : 'POWER', cx, cy - R - th - 16, TAG.word, 3);
+    this.tag(m!.driven ? 'POWER' : m!.first ? 'FIRST TIME' : a.setPiece?.kind === 'penalty' ? 'PENALTY' : a.setPiece ? 'FREE KICK' : 'SHOOT', cx, cy - R - th - 16, TAG.word, 3);
     this.miniGoal(ctx, a, cx, cy - R - th - 30);
   }
 

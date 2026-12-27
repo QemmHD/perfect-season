@@ -14,7 +14,7 @@ import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import type { Look } from '../pixel/body';
 import { animOf, ballArm, lookFor, type Memo } from '../pixel/select-nfl';
 import { ballNow, dist, FIELD_W, flightTime, isLine, maxThrow, peakOf, projectRoute, sight, speedOf, throwErrorRadius, windupOf } from './engine';
-import { cameraMode } from '../hud/camera-mode';
+import { cameraMode } from './shared-v2';
 import { ART, FootballCamera, FRAME, lensFor, type SafeBox } from './camera';
 import { airBall, Bounce, football, groundRing, laneArrow, LineFlash, pressureArc, RING } from './overlay';
 import { heaviness, leanForward, sprintLean, widen } from '../pixel/style';

@@ -19,7 +19,7 @@
 //
 // Sideways (landscape) keeps the classic side-on camera (field.ts fieldCam), the audit's
 // readability reference; only the follow lives here.
-import type { CameraMode } from '../hud/prefs';
+import type { CameraMode } from './shared-v2';
 import { type PCam, pcam, project } from '../pixel/persp';
 import type { Body, Play, Pt } from './types';
 

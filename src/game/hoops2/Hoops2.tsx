@@ -1149,7 +1149,7 @@ export function Hoops2({
           />
           <ul className="ps-hud-help">
             <li>
-              <b>LEFT THUMB</b> move low on the screen · push past the ring to sprint
+              <b>LEFT THUMB</b> push past the ring to sprint · jab sideways then cut across for a quick first step
             </li>
             <li>
               <b>SHOOT</b> hold and release at the top · tap to fake · swipe sideways to cross or euro-step, up to spin, down to step back
