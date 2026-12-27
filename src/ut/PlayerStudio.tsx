@@ -1,6 +1,6 @@
 // Codex (OpenAI) · Astra. Read-only kit and matchup views. Draw a full figure at
 // the chosen angle from the shared 3-D joint model, then release the scratch surface.
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { kitNumber } from '../game/pixel/uniforms';
 import { pickFor } from '../engine/sport';
 import { drawBody, freeCanvas } from '../game/pixel/body';
@@ -9,7 +9,9 @@ import { hashString } from '../engine/rng';
 import { compose, withProp } from '../game/pixel/portrait';
 import { STAND } from '../game/pixel/rig';
 import { attrName, rateCard, TIER_NAMES } from './rate';
-import { seasonText } from './pool';
+import { getPool, seasonText, type Pool } from './pool';
+import { positionRanks } from './position-ranks';
+import '../ui/position-ranks.css';
 import { scoutReport } from './scout-report';
 import { matchGrade } from './scouting';
 import type { ClubCard } from './UltimateTeam';
@@ -117,6 +119,47 @@ export function UniformView({ rc }: { rc: RatedCard }) {
   );
 }
 
+function PositionRanks({ rc }: { rc: RatedCard }) {
+  const [pool, setPool] = useState<Pool>();
+  useEffect(() => {
+    // The studio opens inside UT, which has already loaded this page's pool.
+    let mounted = true;
+    getPool().then(p => { if (mounted) setPool(p); }, () => {});
+    return () => { mounted = false; };
+  }, []);
+  const report = useMemo(() => pool && positionRanks(pool, rc), [pool, rc]);
+  if (!report) return null;
+  const { position, size, skills } = report;
+  const sport = pickFor(rc.line.sport, { nba: 'NBA', nfl: 'NFL', soccer: 'soccer' });
+  const row = ({ code, value, top }: typeof skills[number]) => (
+    <span className="position-skill" key={code}>
+      <strong>{attrName(code, rc.line.sport)}</strong>
+      <b className="num">{value}</b>
+      <em className={'num' + (top <= 5 ? ' elite' : '')}>{top <= 50 ? 'Top ' + top + '%' : 'Above ' + (100 - top) + '%'}</em>
+    </span>
+  );
+  return (
+    <details className="position-ranks" key={rc.line.id} onToggle={e => {
+      if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' });
+    }}>
+      <summary>
+        <span className="position-title">
+          <svg width="14" height="12" viewBox="0 0 14 12" fill="currentColor" aria-hidden="true">
+            <path d="M0 8h3v4H0zM5 4h3v8H5zM10 0h3v12h-3z" />
+          </svg>
+          {position} ranks · {size.toLocaleString('en-US')} base cards
+        </span>
+        {row(skills[0])}
+        <svg className="position-expand" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M3 6l5 5 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </summary>
+      {skills.slice(1).map(row)}
+      <small>This card at its current level vs level 1 {sport} base cards listing {position} first. All seasons and ties count.</small>
+    </details>
+  );
+}
+
 export function ScoutNote({ rc, short = false }: { rc: RatedCard; short?: boolean }) {
   const note = scoutReport(rc);
   return (
@@ -125,6 +168,7 @@ export function ScoutNote({ rc, short = false }: { rc: RatedCard; short?: boolea
         <span>{note.codes.map(k => <i key={k}>{k} <b className="num">{rc.attrs[k]}</b></i>)}</span>
       </div>
       <p>{note.tip}</p>
+      {short && <PositionRanks rc={rc} />}
     </section>
   );
 }

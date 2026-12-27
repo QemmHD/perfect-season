@@ -1,0 +1,60 @@
+/* Codex (OpenAI) · Astra. One expandable row inside the existing scouting note. */
+.scout-note .position-ranks {
+  margin: 10px 0 -5px;
+  min-width: 0;
+  border-top: 1px solid #42c9b633;
+  scroll-margin-block: 12px calc(86px + var(--sab, 0px));
+}
+.position-ranks summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 10px 0 2px;
+  list-style: none;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.position-ranks summary::-webkit-details-marker { display: none; }
+.position-ranks summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.position-ranks .position-title {
+  align-items: center;
+  gap: 6px;
+  color: #a3cfcd;
+  font: 800 10px/1.2 var(--body);
+  text-transform: uppercase;
+  letter-spacing: .7px;
+  overflow-wrap: anywhere;
+}
+.position-title svg { color: var(--teal); flex: none; }
+.position-expand { grid-column: 2; grid-row: 1 / 3; color: #b5dbde; }
+.position-ranks[open] .position-expand { transform: rotate(180deg); }
+.position-ranks .position-skill {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2.25em 5.65em;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+  font-size: 13px;
+  line-height: 1.22;
+}
+.position-ranks > .position-skill { margin: 4px 22px 0 0; }
+.position-skill strong { font-weight: 700; color: #e3f6f6; overflow-wrap: anywhere; }
+.position-skill b { text-align: right; color: #fff; font-size: 15px; font-weight: 900; }
+.position-skill em {
+  font: 800 12px/1.2 var(--body);
+  color: #75efdb;
+  background: #29e9cf16;
+  text-align: center;
+  padding: 4px 0;
+  border-radius: 6px;
+}
+.position-skill em.elite { color: #ffcf65; background: #f9bc381f; }
+.position-ranks small {
+  display: block;
+  margin: 8px 0 5px;
+  color: #abc8ce;
+  font: 500 12px/1.35 var(--body);
+}
