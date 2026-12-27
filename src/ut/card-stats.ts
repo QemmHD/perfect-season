@@ -1,4 +1,5 @@
 import { pickFor } from '../engine/sport';
+import { nflParticipation } from './nfl-participation';
 // Implemented by Codex. Display original season totals separately from normalized playable ratings.
 import type { CardLine } from './types';
 
@@ -37,11 +38,11 @@ const STAT_LABEL: Record<string, string> = {
 const PCT = new Set(['fg2', 'fg3', 'ft', 'cmpp']);
 const NBA_STATS = ['g', 'mpg', 'pts', 'reb', 'ast', 'stl', 'blk', 'fg2', 'fg3', 'ft'];
 const NFL_STATS: Record<string, string[]> = {
-  QB: ['g', 'cmpp', 'yds', 'td', 'int', 'ry', 'rtd'],
-  RB: ['g', 'ry', 'rtd', 'rec', 'recy', 'rectd'],
-  WR: ['g', 'rec', 'recy', 'rectd', 'ry'],
-  TE: ['g', 'rec', 'recy', 'rectd'],
-  K: ['g', 'fgm', 'fga', 'lng', 'xpm'],
+  QB: ['cmpp', 'yds', 'td', 'int', 'ry', 'rtd'],
+  RB: ['ry', 'rtd', 'rec', 'recy', 'rectd'],
+  WR: ['rec', 'recy', 'rectd', 'ry'],
+  TE: ['rec', 'recy', 'rectd'],
+  K: ['fgm', 'fga', 'lng', 'xpm'],
 };
 
 /** Soccer's season line (Claude 2026-11-01): league games, starts, minutes, goals, assists, penalties, Champions League. */
@@ -60,12 +61,20 @@ export function cardStatLine(l: CardLine): [string, string][] {
       });
   const values: Record<string, number | null> = { ...l.stats, g: l.games };
   if (l.sport === 'nfl' && l.pos[0] === 'QB') values.cmpp = typeof l.stats.cmp === 'number' && (l.stats.att ?? 0) > 0 ? l.stats.cmp / l.stats.att! : null;
-  const keys = pickFor(l.sport, { nba: () => NBA_STATS, soccer: () => NBA_STATS, nfl: () => NFL_STATS[l.pos[0]] ?? Object.keys(values).filter((k) => STAT_LABEL[k]) })();
-  return keys
-    .filter((k) => k in values)
-    .map((k) => {
-      const v = values[k];
-      const txt = v === null || v === undefined ? '—' : PCT.has(k) && v <= 1 ? (v * 100).toFixed(1) : Number.isInteger(v) ? v.toLocaleString('en-US') : v.toFixed(1);
-      return [STAT_LABEL[k] ?? k.toUpperCase(), txt];
-    });
+  const keys = pickFor(l.sport, { nba: () => NBA_STATS, soccer: () => NBA_STATS, nfl: () => NFL_STATS[l.pos[0]] ?? ['tkl', 'sk', 'int', 'pd', 'ff', 'td'] })();
+  const out: [string, string][] = [];
+  if (l.sport === 'nfl') {
+    const { games, starts, estimatedGames } = nflParticipation(l);
+    if (estimatedGames !== null) out.push(['EST G', String(estimatedGames)]);
+    else out.push(['G', games === null ? '—' : String(games)]);
+    if (starts !== null) out.push(['GS', String(starts)]);
+  }
+  for (const k of keys) {
+    if (!(k in values)) continue;
+    const v = values[k];
+    const txt = v === null || v === undefined ? '—' : PCT.has(k) && v <= 1 ? (v * 100).toFixed(1) : Number.isInteger(v) ? v.toLocaleString('en-US') : v.toFixed(1);
+    const label = k === 'td' && l.pos[0] !== 'QB' ? 'DEF TD' : STAT_LABEL[k] ?? k.toUpperCase();
+    out.push([label, txt]);
+  }
+  return out;
 }

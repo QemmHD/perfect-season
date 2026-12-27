@@ -18,6 +18,22 @@ The default still throws on contact with a receiver's name. Pause the game and g
 
 The phone tests used Chromium and WebKit with touch events in 393 × 852, 320 × 568 and 844 × 390 viewports with simulated safe areas. They checked switching the setting, persistence through a fresh match, actual throws to a named receiver, SECURE, spin and directional cuts. These checks exercised the controls against the existing renderer before the separate model integration. A physical iPhone is still useful for judging timing, reach and sustained frame rate.
 
+## Season appearance evidence
+
+Codex (OpenAI) added a display-only correction on 27 December 2026. Open an NFL card and scroll to its season totals. **G** means season games, **GS** means confirmed starts and **EST G** marks an estimate from active weeks, stat logs or depth listings. A dash represents an unknown count. A defender's touchdowns now read **DEF TD**, consistent with the defensive touchdown column in [the archive builder](../../scripts/build_cards.py).
+
+The archive contains 2,938 base seasons with more recorded starts than games. [The position data builder](../../scripts/nfl_more_sources.py) counts first-string listings from 2001 onward, including weeks a listed player sat out. It separately counts active or stat weeks and sometimes falls back to depth listings. The compact export drops the distinction. For example, the 2004 Denver line for [Trevor Pryce](https://www.nfl.com/players/trevor-pryce/stats/) has 16 first-string weeks, two appearances and one start. The 2024 Detroit line for [Frank Ragnow](https://www.nfl.com/players/frank-ragnow/stats/logs/2024/) has 17 first-string weeks, 16 appearances and 16 starts.
+
+| Evidence for the affected seasons | Count | Decision in card details |
+| --- | ---: | --- |
+| NFL.com player summaries and regular-season logs | 85 | Use G and GS from the same named player, franchise and year. Four of these rows reduce G by one. |
+| [Pro Football Archives team rosters](https://www.profootballarchives.com/2024nfldet.html) | 267 | Use GS only when the roster confirms the game's G. Require a unique normalized name in both team-season rosters, compatible position, matching jersey when known and height within one inch where comparable. |
+| No unambiguous corroboration | 2,586 | Show EST G and suppress GS. Never raise appearances to match depth listings. |
+
+The [source ledger](nfl-participation.tsv) links all 352 accepted rows to their exact pages. League evidence takes priority. [The offline lookup](../../src/ut/nfl-participation-evidence.ts) uses player ID, season and franchise so all editions of the season share evidence without transferring it across a trade. No runtime requests are required. [The resolver](../../src/ut/nfl-participation.ts) and [stat formatter](../../src/ut/card-stats.ts) also mark unverified games for defense, OL and K from 1999 and for QB, RB, WR and TE after 2021, when [the offense importer](../../scripts/nfl_sources.py) runs out of Pro Football Reference season rows. Older G values retain the archive's conventions, including possible approximations on split stints. Missing starts stay hidden.
+
+This presentation change leaves archive games and starts available to ratings, calendars and roster filters. The [regression tests](../../src/ut/nfl-participation.test.ts) check all NFL editions, exact sources, true zero starts and missing counts.
+
 ## What connects to what
 
 | Files under [src/game/football2](../../src/game/football2/) | Responsibility |
