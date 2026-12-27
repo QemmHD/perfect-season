@@ -20,7 +20,8 @@ import { ModelAtlas } from '../pixel/court3d/atlas';
 // What each player looks like and which clip or pose he shows is chosen in pixel/select-soccer.ts.
 import { drawBody, freeCanvas, type Look, SpriteCache, CanvasOut } from '../pixel/body';
 import { rgb } from '../pixel/color';
-import { frameAt, mocapJoints, mocapJointsAt, mocapKey } from '../pixel/mocap';
+import { mocapJoints, mocapKey } from '../pixel/mocap';
+import { motionFor, SpriteBudget } from '../pixel/motion';
 import { drawGate } from '../pixel/ready';
 import { drawFloor, type FieldTex, levels, type PCam, pitchAt, project, skyRamp } from '../pixel/persp';
 import { type PitchTheme } from '../pixel/pitch';
@@ -112,7 +113,7 @@ export class SoccerRenderer {
   private looks = new Map<string, Look>();
   private memos = new Map<string, Memo>();
   private last = new Map<string, ArtSprite>();
-  private budget = 0;
+  private budget = new SpriteBudget();
   private bits: { x: number; y: number; h: number; vx: number; vy: number; vh: number; life: number; color: string; size: number }[] = [];
   private acts = new Map<string, string>();
   private lastNow = 0;
@@ -238,27 +239,28 @@ export class SoccerRenderer {
       this.looks.set(who, look);
     }
     const an = animOf(b, t, look, memo);
+    const stride = motionFor(memo, t, an);
     if (this.models.active) {
       const view = { facing, pitch: this.tiltAt(b.y) };
       const size = Math.max(8, drawnM(b) * s);
       const mirror = look.app?.foot === 'L' && (an.clip === 'kick' || (!an.clip && b.act === 'kick'));
-      const motion = an.clip ? mocapJointsAt(an.clip, an.ct ?? 0, look, { ground: 'clip' }) : { ...an.pose, lift: 0 };
+      const motion = an.clip ? stride.joints(look) : { ...an.pose, lift: 0 };
       this.stats.sprites++;
       return this.models.add(look, motion, view, size, mirror);
     }
     const step = an.clip ? (px < 22 ? Math.max(3, an.step ?? 2) : (an.step ?? 2)) : 1;
-    const frame = an.clip ? frameAt(an.clip, an.ct ?? 0, step) : 0;
+    const frame = an.clip ? stride.frame(step, b.act === 'dribble') : 0;
     const key = an.clip ? mocapKey(an.clip, frame, 'clip') : an.key;
     const k = who + '|' + key + '|' + fb + '/' + dirs + '|' + px + '|' + pitch + this.art.keySuffix;
     let spr = this.sprites.get(k);
+    if (spr) this.budget.cached(who);
     this.stats.sprites++;
     if (!spr) {
       const last = this.last.get(who);
-      if (this.budget <= 0 && last) {
+      if (!this.budget.take(who, !last, b.act === 'dribble') && last) {
         this.stats.stale++;
         return last;
       }
-      this.budget--;
       const view = { facing: (fb / dirs) * Math.PI * 2, pitch };
       const mirror = look.app?.foot === 'L' && (an.clip === 'kick' || (!an.clip && b.act === 'kick'));
       const make = () => (an.clip ? drawBody(look!, mocapJoints(an.clip, frame, look!, { ground: 'clip' }), view, px, mirror) : drawBody(look!, { ...an.pose, lift: 0 }, view, px, mirror));
@@ -771,7 +773,7 @@ export class SoccerRenderer {
     const dt = this.lastDraw ? Math.min(0.1, (now - this.lastDraw) / 1000) : 1 / 60;
     this.lastDraw = now;
     // new sprites this frame: five, or three when the last frame ran long (a slow phone catching up)
-    this.budget = dt > 0.025 ? 3 : 5;
+    this.budget.begin(dt > 0.025 ? 3 : 5);
     this.cam = camStep(this.camSt, a, { W: this.W, H: this.H, mode: cameraMode('soccer'), safe: this.safe(), clutch: this.frameInfo.clutch, reduced: reducedMotion(), replay: this.replay }, dt, a.t);
   }
 

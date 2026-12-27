@@ -606,3 +606,10 @@
   .league-page .league-tabs button { font-size:10px; padding-inline:1px; }
   .league-banner h2.disp { font-size:29px }
 }
+
+.league-page .league-start {
+  background:linear-gradient(0deg,#03141c 77%,rgba(3,20,28,0));
+  padding-block:12px 8px;
+}
+.league-page .league-honors + .btn { margin-top:14px }
+.league-page .league-how p { line-height:1.44 }

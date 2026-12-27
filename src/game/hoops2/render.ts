@@ -8,7 +8,8 @@ import { ModelAtlas } from '../pixel/court3d/atlas';
 // What each player looks like and which clip or pose he shows is chosen in pixel/select-nba.ts.
 import { drawBody, type Look, SpriteCache, CanvasOut, freeCanvas } from '../pixel/body';
 import { type CourtTheme, text } from '../pixel/court';
-import { frameAt, mocapJoints, mocapJointsAt, mocapKey } from '../pixel/mocap';
+import { mocapJoints, mocapKey } from '../pixel/mocap';
+import { dribbleStance, motionFor, SpriteBudget } from '../pixel/motion';
 import { drawGate } from '../pixel/ready';
 import { type ArtScale, ART_C, type ArtSprite, blitSprite, quantPx, toView } from '../pixel/art-scale';
 import { drawGroundMark } from '../pixel/ground';
@@ -124,7 +125,7 @@ export class HoopsRenderer {
     this.wingMarks = [];
     this.memos.clear();
   }
-  private budget = 0;
+  private budget = new SpriteBudget();
   private looks = new Map<string, Look>();
   private memos = new Map<string, Memo>();
   private lastLift = new Map<string, boolean>();
@@ -224,8 +225,10 @@ export class HoopsRenderer {
       this.memos.set(who, memo);
     }
     const shotAt = ball && ball.kind === 'shot' && ball.who === b.idx && !AT_RIM.includes(ball.shot ?? '') ? ball.t0 : null;
-    const an: Anim = over ? { key: over.key, pose: over.pose } : animOf(b, t, carrying, look, memo, shotAt);
-    const frame = an.clip ? frameAt(an.clip, an.ct ?? 0, an.step ?? 2) : 0;
+    const picked: Anim = over ? { key: over.key, pose: over.pose } : animOf(b, t, carrying, look, memo, shotAt);
+    const an = dribbleStance(picked, t, b.idx, b.bounce ?? 0, carrying && b.act === 'dribble' && b.h <= 0.05 && !over);
+    const stride = motionFor(memo, t, an);
+    const frame = an.clip ? stride.frame(an.step ?? 2, carrying) : 0;
     // body type on the run: a heavy man's wider base, a fast man's sprint lean
     const striding = !!an.clip && (an.clip === 'jog' || an.clip === 'run' || an.clip === 'sprint');
     const heavy = striding ? Math.round(heaviness(b.p.wt, b.p.ht) * 4) / 4 : 0;
@@ -240,19 +243,19 @@ export class HoopsRenderer {
       const view = { facing: facingAngle(this.c3, b.face + turn), pitch: Math.min(0.9, pitchAt(this.c3, b.cx, b.cz)) };
       const size = Math.max(10, (drawnHeight('nba', b.p.ht) / 12) * s);
       if (!an.clip) return { spr: this.models.add(look, { ...an.pose, lift: 0 }, view, size, mirror), ownLift };
-      let j = mocapJointsAt(an.clip, an.ct ?? 0, look, { ground: an.ground });
-      if (an.dribble !== undefined) j = dribbleArm(j, an.dribble);
+      let j = stride.joints(look);
+      if (an.dribble !== undefined) j = dribbleArm(j, P.bounceHeight(b.bounce ?? 0));
       if (heavy) j = widen(j, heavy * 0.45, heavy * 0.008);
       if (lean) j = leanForward(j, lean);
       return { spr: this.models.add(look, j, view, size, mirror), ownLift };
     }
     const k = who + (mirror ? '|left:' : '|') + key + '|' + fb + '/' + dirs + '|' + px + '|' + pitch + this.art.keySuffix;
     let spr = this.sprites.get(k);
+    if (spr) this.budget.cached(who);
     if (!spr) {
       // a few new drawings a frame (the man with the ball always gets his): the rest keep last frame's
       const last = this.last.get(who);
-      if (this.budget <= 0 && last && !carrying) return { spr: last, ownLift: this.lastLift.get(who) ?? false };
-      this.budget--;
+      if (!this.budget.take(who, !last || carrying) && last) return { spr: last, ownLift: this.lastLift.get(who) ?? false };
       const view = { facing: (fb / dirs) * Math.PI * 2, pitch };
       const make = () => {
         if (!an.clip) return drawBody(look, { ...an.pose, lift: 0 }, view, px, mirror);
@@ -480,7 +483,7 @@ export class HoopsRenderer {
     // the first frame waits for the clips and looks (players-3, pixel/ready.ts)
     if (!drawGate('nba')) return;
     ctx.setTransform(this.art.backing, 0, 0, this.art.backing, 0, 0);
-    this.budget = 4;
+    this.budget.begin(4);
     this.chips = [];
     ctx.imageSmoothingEnabled = false;
     // the broadcast camera follows the play (camera.ts)

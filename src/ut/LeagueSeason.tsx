@@ -124,18 +124,16 @@ export function LeagueSeasonView({
           <span className="eyebrow">HOW IT WORKS</span>
           <p>
             {soccer
-              ? 'Play every rival home and away. Tied matches go to penalties. Finish in the top eight, then win three knockout matches to lift the trophy.'
+              ? 'Play home and away. Draws go to penalties. The top eight play three knockout rounds.'
               : hoops
                 ? 'Finish in the top eight, then win three best-of-seven series for the title.'
                 : 'Finish in the top eight, then win three single-elimination games for the title.'}
           </p>
           <p>
-            Every {contest} advances the whole league. Opponents gain or lose form from their results.
-            Your chosen level stays fixed while the challenge adapts between {unit}.
-            Your cards keep their ratings.
+            Your rivals play each other and adapt to results after each {contest}. Your cards keep their ratings.
           </p>
         </div>
-        <div className="ut-cta-bar">
+        <div className="ut-cta-bar league-start">
         <button
           className="btn primary"
           onClick={() => {
@@ -213,7 +211,7 @@ export function LeagueSeasonView({
             {team.l}
           </b>
           <span>
-            <b className="num">#{rank}</b> OF {s.teams.length}
+            <b className="num">{s.round ? '#' + rank : '—'}</b> OF {s.teams.length}
             <small>
               {done
                 ? 'FINAL STANDING'
@@ -237,7 +235,7 @@ export function LeagueSeasonView({
           {s.round} / {total} {unit} ·{' '}
           {done ? (s.champion === 0 ? 'League champions' : 'Season complete')
             : s.phase === 'playoffs' ? knockout[s.playoffRound]
-            : rank <= 8 ? 'In the playoff places' : 'Chasing the top eight'}
+            : !s.round ? 'Top eight qualify' : rank <= 8 ? 'In the playoff places' : 'Chasing the top eight'}
         </small>
       </div>
       <div
@@ -494,7 +492,7 @@ export function LeagueSeasonView({
                         }}
                         disabled={t.id === 0}
                       >
-                        <i className="num">{i + 1}</i>{' '}
+                        <i className="num">{s.round ? i + 1 : '–'}</i>{' '}
                         {t.id === 0 ? 'YOUR CLUB' : t.abbr}
                       </button>
                     </th>

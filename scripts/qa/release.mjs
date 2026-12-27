@@ -57,9 +57,10 @@ try {
   if (process.env.PS_QA_INLINE === '1' || (review && process.env.GITHUB_HEAD_REF === 'feature/astra')) {
     const { reviewImages } = await import('./report.mjs');
     await reviewImages(artifacts, [
-      ...['320x568','844x390'].flatMap(size =>
-        ['tray','pass','catch','keeper','pass-failure','keeper-failure'].map(k=>'astra-nfl-'+size+'-'+k)),
-      'season-nba-error','season-nfl-error','season-soccer-error'
+      ...['soccer','nfl','nba'].flatMap(sport =>
+        ['opponent','error'].map(name=>'season-'+sport+'-'+name)),
+      'season-soccer-setup','season-nfl-setup','season-soccer-champion','season-soccer-game',
+      'touch-nba-393-charge','touch-soccer-393','astra-nfl-844x390-keeper','astra-nfl-320x568-keeper'
     ]);
   }
 }

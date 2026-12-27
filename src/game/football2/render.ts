@@ -8,7 +8,8 @@ import { ModelAtlas } from '../pixel/court3d/atlas';
 import { drawBody, SpriteCache, CanvasOut, freeCanvas } from '../pixel/body';
 import { drawField, type FieldCam, fieldAt, fieldCam, fieldFacing, type FieldTheme } from '../pixel/field';
 import { makeSideline } from './sideline';
-import { frameAt, mocapJoints, mocapJointsAt, mocapKey } from '../pixel/mocap';
+import { mocapJoints, mocapKey } from '../pixel/mocap';
+import { carryStance, motionFor, SpriteBudget } from '../pixel/motion';
 import { drawGate } from '../pixel/ready';
 import { type ArtScale, ART_C, type ArtSprite, blitSprite, quantPx, toView } from '../pixel/art-scale';
 import { drawGroundMark } from '../pixel/ground';
@@ -106,7 +107,7 @@ export class FootballRenderer {
   private follow: Pt | null = null;
   /** each player's drawing last frame, and how many new drawings this frame may still make */
   private last = new Map<string, ArtSprite>();
-  private budget = 0;
+  private budget = new SpriteBudget();
   /** turf kicked up, confetti and the On Fire flames: field position and height, speed, life left, color, size */
   private bits: { x: number; y: number; h: number; vx: number; vy: number; vh: number; life: number; color: string; size: number; rise?: boolean }[] = [];
   /** what each player was doing last frame, to see a tackle or a move start */
@@ -265,10 +266,11 @@ export class FootballRenderer {
       look = lookFor(b, this.kits[b.side === 'O' ? 0 : 1]);
       this.looks.set(who, look);
     }
-    const an = animOf(b, t, p, look, memo, this.aiming);
+    const an = carryStance(animOf(b, t, p, look, memo, this.aiming), t, b.id, b === p.carrier && b.act === 'carry' && p.phase === 'run');
+    const stride = motionFor(memo, t, an);
     // far, small players step their clips more coarsely (fewer new drawings as the camera moves)
     const step = an.clip ? (px < 22 ? Math.max(3, an.step ?? 2) : (an.step ?? 2)) : 1;
-    const frame = an.clip ? frameAt(an.clip, an.ct ?? 0, step) : 0;
+    const frame = an.clip ? stride.frame(step, b === p.carrier) : 0;
     // body type on the run: a heavy man's wider base, a burner's sprint lean
     const striding = !!an.clip && (an.clip === 'jog' || an.clip === 'run' || an.clip === 'sprint');
     const heavy = striding ? Math.round(heaviness(b.p.wt, b.p.ht) * 4) / 4 : 0;
@@ -278,7 +280,7 @@ export class FootballRenderer {
       const size = Math.max(8, (drawnHeight('nfl', b.p.ht) / 36) * s);
       const mirror = look.app?.hand === 'L' && b.p.pos === 'QB';
       if (!an.clip) return this.models.add(look, { ...an.pose, lift: 0 }, view, size, mirror);
-      let j = mocapJointsAt(an.clip, an.ct ?? 0, look, { ground: an.ground });
+      let j = stride.joints(look);
       if (heavy) j = widen(j, heavy * 0.45, heavy * 0.008);
       if (lean) j = leanForward(j, lean);
       if (an.ball) j = ballArm(j, an.ball);
@@ -287,12 +289,12 @@ export class FootballRenderer {
     const key = (an.clip ? mocapKey(an.clip, frame, an.ground) + (an.ball ?? '') : an.key) + (heavy ? 'w' + heavy : '') + (lean ? 'l' + lean : '');
     const k = who + '|' + key + '|' + fb + '/' + dirs + '|' + px + '|' + pitch + this.art.keySuffix;
     let spr = this.sprites.get(k);
+    if (spr) this.budget.cached(who);
     if (!spr) {
       // a few new drawings a frame at most (the man with the ball always gets his): past that, he
       // keeps his last one a frame longer
       const last = this.last.get(who);
-      if (this.budget <= 0 && last && b !== p.carrier) return last;
-      this.budget--;
+      if (!this.budget.take(who, !last || b === p.carrier) && last) return last;
       const view = { facing: (fb / dirs) * Math.PI * 2, pitch };
       const mirror = look.app?.hand === 'L' && b.p.pos === 'QB';
       const make = () => {
@@ -486,7 +488,7 @@ export class FootballRenderer {
     // sprites, shadows and rings are ART times the projected size (camera.ts); sideways stays 1:1
     const art = this.side ? 1 : ART;
     const L = this.lens;
-    this.budget = 4;
+    this.budget.begin(4);
     const jv = o.juice?.view() ?? { x: 0, y: 0, scale: 1 };
     const shx = (o.shake ? Math.round((Math.random() - 0.5) * o.shake * 2) : 0) + jv.x;
     const shy = (o.shake ? Math.round((Math.random() - 0.5) * o.shake * 2) : 0) + jv.y;
