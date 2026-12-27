@@ -233,6 +233,13 @@
   color: #032027;
   background: radial-gradient(circle at 36% 26%, #c8fff7 0%, #4ff0da 32%, #10bfa8 70%, #07685c 100%);
 }
+.fb2 .fb2-ctl.a.secure {
+  font-size: 13px;
+}
+.fb2 .fb2-ctl.a.secure[aria-pressed='true'] {
+  color: #032027;
+  background: radial-gradient(circle at 36% 26%, #c8fff7 0%, #4ff0da 32%, #10bfa8 70%, #07685c 100%);
+}
 .fb2 .fb2-ctl.burst.held,
 .fb2 .fb2-ctl:active {
   transform: translateY(3px);
@@ -312,6 +319,9 @@
 .fb2 .fb2-icon.fanned span {
   outline: 2px dashed rgba(255, 255, 255, 0.85);
 }
+.fb2 .fb2-icon.pick.tight span {
+  outline: 2px dashed #ff985d;
+}
 .fb2 .fb2-reticle {
   position: absolute;
   left: 0;
@@ -322,6 +332,10 @@
     0 0 10px rgba(62, 240, 160, 0.45),
     inset 0 0 8px rgba(62, 240, 160, 0.3);
   pointer-events: none;
+}
+.fb2 .fb2-reticle.tight {
+  border-color: #ff985d;
+  box-shadow: 0 0 10px rgba(248, 120, 72, 0.55);
 }
 
 @media (prefers-reduced-motion: reduce) {

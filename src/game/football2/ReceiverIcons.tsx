@@ -35,6 +35,8 @@ export interface IconPlace {
   heads: Record<number, { x: number; y: number }>;
   /** the receiver the reticle is for (highlighted), or null */
   pick: number | null;
+  /** The best available catch window still looks contested. */
+  tight?: boolean;
   /** the reticle: a ground ellipse on screen (css px), or null when the slingshot draws its own */
   reticle: { x: number; y: number; rx: number; ry: number } | null;
   /** the clock now (ms), for the fan-out */
@@ -90,7 +92,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
   const painted = useRef<{ at: number; centres: Map<number, Pt> }[]>([]);
   const fanUntil = useRef(0);
   useImperativeHandle(ref, () => ({
-    place({ heads, pick, reticle: rt, now, bounds }) {
+    place({ heads, pick, reticle: rt, tight = false, now, bounds }) {
       const ids = receivers.map((b) => b.id).filter((id) => heads[id] && chips.current.get(id));
       const xs = ids.map((id) => heads[id].x);
       // each chip's pointer tip sits 4 px over his head; its 44×44 touch area rises from there
@@ -119,6 +121,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
         el.style.visibility = '';
         el.style.transform = 'translate(' + Math.round(fx[i]) + 'px,' + Math.round(ys[i]) + 'px)';
         el.classList.toggle('pick', pick === b.id);
+        el.classList.toggle('tight', tight && pick === b.id);
         el.classList.toggle('fanned', fanned && Math.abs(fx[i] - xs[i]) > 1);
         centres.current.set(b.id, { x: fx[i], y: ys[i] - ICON_HIT / 2 });
         halves.current.set(b.id, half[i] - 4);
@@ -133,6 +136,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
       if (r) {
         r.style.visibility = rt ? '' : 'hidden';
         if (rt) {
+          r.classList.toggle('tight', tight);
           r.style.transform = 'translate(' + Math.round(rt.x) + 'px,' + Math.round(rt.y) + 'px)';
           r.style.width = Math.round(rt.rx * 2) + 'px';
           r.style.height = Math.round(rt.ry * 2) + 'px';

@@ -113,6 +113,10 @@ export interface Ball {
   t1: number;
   peak: number;
   type?: PassType;
+  /** The route committed to this throw. A tap keeps its intent through crossing routes. */
+  target?: number;
+  /** The receiver commits to a possession catch and goes down at the spot if he holds it. */
+  secure?: boolean;
   /** Each defender gets one physical play on this pass, rather than a fresh lottery every frame. */
   tried?: number[];
   /** thrown away out of bounds (nfl-2): nobody plays it, and it's never intercepted */
@@ -175,6 +179,8 @@ export interface Play {
   /** Held by the player; transient, never saved to a profile. */
   bursting?: boolean;
   passType?: PassType;
+  /** One quick receiver tap may arrive before the snap reaches the passer. */
+  queuedReceiver?: number;
   /** the moves he's made this play (the same one again works less) */
   used: Partial<Record<Move, number>>;
   /** across the field, the hole a run is blocked for */

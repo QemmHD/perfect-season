@@ -45,7 +45,8 @@ import {
   startChoice,
   startPlay
 } from './drive';
-import { CONCEPTS, coverBall, dist, FIELD_W, flipPlay, giveUp, isLine, maxThrow, moveEdge, moveWithBall, outsideBox, receiverLead, scramble, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
+import { CONCEPTS, coverBall, dist, FIELD_W, flipPlay, giveUp, isLine, maxThrow, moveEdge, moveWithBall, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
+import { passRead } from './pass-read';
 import { type FbKit, FootballRenderer } from './render';
 import { defenseOf, offenseOf } from './squad';
 import type { Body, Defense, Offense, PassType, Play, Pt, RunInput } from './types';
@@ -114,7 +115,7 @@ function countGame() {
 
 /** The pocket's first-time tip, and the one that replaces it once the ball is in the air. */
 const PASS_TIP = 'Tap a name or drag back to throw';
-const AIR_TIP = 'Momentum carries · steer when ready';
+const AIR_TIP = 'SECURE to go down · or run after catch';
 
 /** The stick's vector (y up, after its dead zone) as a field direction: up the screen is up the field. */
 function fieldOf(v: Vec, view: 'end' | 'side'): Pt {
@@ -254,6 +255,8 @@ export function Football2({
   const startedAt = useRef(clock.now());
   // the receivers' name chips and the reticle (placed by ref each frame)
   const iconsRef = useRef<IconsHandle>(null);
+  const lastRead = useRef<number | null>(null);
+  const [secure, setSecure] = useState(false);
   // the Burst-button preference: hold D to burst instead of pushing past the stick's ring
   const [burstPref, setBurstPref] = useState(() => readPref(BURST_BUTTON));
   const burstPrefRef = useRef(burstPref);
@@ -454,6 +457,8 @@ export function Football2({
     // the throw type starts every snap at TOUCH (C cycles it)
     passTypeRef.current = 'touch';
     setPassType('touch');
+    lastRead.current = null;
+    setSecure(false);
     p.passType = 'touch';
     snap(p);
     setBook(null);
@@ -571,11 +576,15 @@ export function Football2({
       else if (e === 'throw' || e === 'throw-pressure' || e === 'scramble') {
         sfx.whoosh();
         // the ball's away: the pocket's tip goes with its moment (hud.ts), the air's takes over
-        if (e !== 'scramble') tip('air', AIR_TIP);
+        if (e !== 'scramble' && p.ball?.target !== undefined) tip('air', AIR_TIP);
       } else if (e === 'catch') {
         sfx.catch();
         crowd.swell(0.3);
         tip('runafter', 'JUKE · SPIN · POWER on the right');
+      } else if (e === 'catch-secure') {
+        sfx.catch();
+        crowd.swell(0.5);
+        tapHaptic(12);
       } else if (e === 'catch-contested') {
         sfx.catch();
         crowd.swell(0.7);
@@ -607,7 +616,7 @@ export function Football2({
         vibrate([40, 30, 60]);
         crowd.swell(1);
         fxRef.current.flash = 0.35;
-      } else if (e === 'tackle') sfx.tackle(0.5);
+      } else if (e === 'tackle' && p.end?.text !== 'SECURE CATCH') sfx.tackle(0.5);
       else if (e === 'sack') {
         sfx.tackle(1);
         shake(4);
@@ -699,7 +708,7 @@ export function Football2({
       sfx.groan(0.4);
       say(e.text, 'plain', 1100);
     } else if (e.kind === 'sack') say(e.text, 'bad', 1300, gain);
-    else say(gain, yds > 0 ? 'good' : 'plain', 1100, e.kind === 'out' ? 'OUT OF BOUNDS' : tackledBy(p, e).slice(3) || undefined);
+    else say(gain, yds > 0 ? 'good' : 'plain', 1100, e.kind === 'out' ? 'OUT OF BOUNDS' : e.text === 'SECURE CATCH' ? e.text : tackledBy(p, e).slice(3) || undefined);
     if (a.points && yds >= LONG_TD_REPLAY.yards && !highlight.current) {
       const c = p.carrier ?? p.catcher;
       if (c) highlight.current = { t: p.t, x: c.x, y: c.y - 6, before: LONG_TD_REPLAY.before };
@@ -1185,6 +1194,7 @@ export function Football2({
   /** Let go of every touch, key and hold (an interruption, a pause). */
   const letGo = () => {
     dragRef.current = null;
+    if (playRef.current) playRef.current.queuedReceiver = undefined;
     stickRef.current?.release();
     applyGestures(gestures.current.clear());
     runKeys.current.clear();
@@ -1230,26 +1240,19 @@ export function Football2({
     const st = gestureState(uiRef.current, p);
     const pocket = st === 'pocket';
     let pick: number | null = null;
+    let tight = false;
     let reticle: { x: number; y: number; rx: number; ry: number } | null = null;
     if (pocket) {
-      // the most open receiver: the reticle shows where a tap on him lands
-      let best = -1;
-      for (const b of p.bodies) {
-        if (b.side !== 'O' || b === p.qb || isLine(b)) continue;
-        let open = 99;
-        for (const d of p.bodies) if (d.side === 'D' && d.job !== 'rush') open = Math.min(open, dist(d, b));
-        if (open > best) {
-          best = open;
-          pick = b.id;
-        }
-      }
-      if (pick !== null && !dragRef.current) {
-        const at = receiverLead(p, p.bodies[pick], passTypeRef.current);
+      const read = passRead(p, passTypeRef.current, g0?.toGo ?? 10, lastRead.current);
+      pick = lastRead.current = read?.id ?? null;
+      tight = !!read?.tight;
+      if (read && !dragRef.current) {
+        const at = read.at;
         const q = renderer.screenOf(at.x, at.y);
         if (q) reticle = { x: q.x, y: q.y, rx: Math.max(12, q.s * 1.1), ry: Math.max(6, q.s * 0.5) };
       }
     }
-    iconsRef.current?.place({ heads: pocket ? renderer.heads : {}, pick, reticle, now: clock.now(), bounds: frameRef.current.chips });
+    iconsRef.current?.place({ heads: pocket ? renderer.heads : {}, pick, reticle, tight, now: clock.now(), bounds: frameRef.current.chips });
     const away = pocket && outsideBox(p);
     let dm: 'dive' | 'slide' | null = null;
     const c = p.carrier;
@@ -1502,6 +1505,18 @@ export function Football2({
               small: fourth.pick === 'go' ? 'FOR IT' : undefined
             })}
           {passing && (aAway ? ctl('a', 'AWAY', doThrowAway, { cls: 'away', aria: 'Throw it away out of bounds', icon: ICONS.away, small: 'THROW' }) : ctl('a', 'RUN IT', doScramble, { aria: 'Run it: the quarterback tucks it and runs', icon: ICONS.run }))}
+          {ui === 'live' && phase === 'air' && p?.ball?.target !== undefined &&
+            ctl('a', secure ? 'SET' : 'SECURE', () => {
+              if (secureCatch(p)) {
+                setSecure(true);
+                tapHaptic(10);
+              }
+            }, {
+              aria: 'Secure the catch and go down at the spot',
+              pressed: secure,
+              cls: 'secure',
+              icon: secure ? ICONS.check : ICONS.secure
+            })}
           {running &&
             ctl(
               'a',
@@ -1652,6 +1667,8 @@ const svg = (d: string, fill = false) => (
   </svg>
 );
 const ICONS: Record<string, React.ReactNode> = {
+  secure: svg('M12 3 4 6v6c0 4 3.5 7 8 9 4.5-2 8-5 8-9V6zM9 12l2 2 4-5'),
+  check: svg('M4 11l5 5L20 5'),
   snap: svg('M12 4c4.5 0 8 3.6 8 8s-3.5 8-8 8-8-3.6-8-8 3.5-8 8-8zM9 10l6 4M9 14l6-4'),
   audible: svg('M4 8h13l-3-3M20 16H7l3 3'),
   run: svg('M6 18 18 6M9 6h9v9'),

@@ -459,15 +459,48 @@ export function peakOf(len: number, type?: PassType) {
   return lerp(0.35 + len * 0.06, Math.min(11, 2 + len * 0.2), lift);
 }
 
-/** Lead along the actual remaining route, iterating flight time rather than aiming at old feet. */
+/**
+ * A receiver needs time to accelerate into a route or plant after a sharp break.
+ * Estimate the lost distance from the time it takes to turn his present velocity
+ * into the requested one. Keep the arc inside the field even beside a sideline.
+ * This is only the quarterback's lead. The actual receiver still has to get there.
+ */
+function catchPoint(b: Body, flight: number): Pt {
+  const at = projectRoute(b, flight);
+  const dx = (at.x - b.x) / flight - b.vx;
+  const dy = (at.y - b.y) / flight - b.vy;
+  const delta = Math.hypot(dx, dy);
+  const accel = steeringAccel(b, 20);
+  const delay = Math.min(flight * 0.44, delta / (2 * accel), 1.65 / Math.max(0.001, delta));
+  return { x: clamp(at.x - dx * delay, 0.5, FIELD_W - 0.5), y: Math.min(109.5, at.y - dy * delay) };
+}
+
+/** Lead along the route, including the chosen ball flight and the receiver's stride. */
 export function receiverLead(p: Play, receiver: Body, type = p.passType): Pt {
   let at: Pt = receiver;
-  for (let i = 0; i < 4; i++) at = projectRoute(receiver, flightTime(p, Math.min(maxThrow(p), dist(p.qb, at)), type));
-  return { x: clamp(at.x, 0.5, FIELD_W - 0.5), y: Math.min(109.5, at.y) };
+  for (let i = 0; i < 4; i++) at = catchPoint(receiver, flightTime(p, Math.min(maxThrow(p), dist(p.qb, at)), type));
+  return at;
 }
 export function throwToReceiver(p: Play, id: number): boolean {
   const receiver = p.bodies.find((b) => b.id === id && b.side === 'O' && b !== p.qb && !isLine(b));
-  return !!receiver && throwTo(p, receiverLead(p, receiver));
+  if (!receiver || p.phase !== 'drop' || p.call !== 'pass' || p.carrier !== p.qb) return false;
+  // A very early tap throws on the first legal tick using the receiver's
+  // position at release. A second tap before the snap arrives replaces it.
+  if (p.t < THROW_READY) {
+    p.queuedReceiver = id;
+    return true;
+  }
+  return throwTo(p, receiverLead(p, receiver), p.passType, id);
+}
+
+const THROW_READY = 0.3;
+
+/** Commit once while the pass is in flight. No timing lottery or extra roll. */
+export function secureCatch(p: Play): boolean {
+  const b = p.ball;
+  if (p.phase !== 'air' || !b || b.away || b.target === undefined || b.secure || p.t >= b.t1) return false;
+  b.secure = true;
+  return true;
 }
 
 /** The passer's accuracy (0-1) at this distance, his short, medium and deep accuracy blended. */
@@ -509,8 +542,8 @@ export function throwErrorRadius(p: Play, len: number): number {
   return on(p.qb, 'surgeon') && len <= 15 ? r * 0.7 : r;
 }
 
-export function throwTo(p: Play, to: Pt, type = p.passType): boolean {
-  if (p.phase !== 'drop' || p.call !== 'pass' || p.carrier !== p.qb || p.t < 0.3) return false;
+export function throwTo(p: Play, to: Pt, type = p.passType, intendedId?: number): boolean {
+  if (p.phase !== 'drop' || p.call !== 'pass' || p.carrier !== p.qb || p.t < THROW_READY) return false;
   const qb = p.qb;
   const r = p.rand;
   const ang = Math.atan2(to.y - qb.y, to.x - qb.x);
@@ -537,8 +570,10 @@ export function throwTo(p: Play, to: Pt, type = p.passType): boolean {
   if (on(qb, 'surgeon') && len <= 15) used(p, qb, 'surgeon');
   // who goes for it: of the receivers who can get there in time, the one whose route takes him closest
   const eligible = p.bodies.filter((b) => b.side === 'O' && b !== qb && !isLine(b) && dist(b, land) / speedOf(b.p) <= flight + 0.45);
-  const target = eligible.sort((x, y) => dist(projectRoute(x, flight), land) - dist(projectRoute(y, flight), land))[0];
+  const target = eligible.find((b) => b.id === intendedId)
+    ?? eligible.sort((x, y) => dist(projectRoute(x, flight), land) - dist(projectRoute(y, flight), land))[0];
   if (target) {
+    p.ball.target = target.id;
     target.job = 'track';
     target.route = [land];
   }
@@ -728,17 +763,19 @@ export function scramble(p: Play) {
   return true;
 }
 
+function steeringAccel(b: Body, accel: number) {
+  return accel * lerp(0.7, 1.15, rt(b.p.a.ACC, 40, 99)) * lerp(0.7, 1.1, rt(b.p.a.AGI, 40, 99));
+}
+
 function steerTo(b: Body, tx: number, ty: number, speed: number, dt: number, accel = 14) {
   const dx = tx - b.x;
   const dy = ty - b.y;
   const d = Math.hypot(dx, dy);
   const want = d < 0.05 ? { x: 0, y: 0 } : { x: (dx / d) * Math.min(speed, d * 6), y: (dy / d) * Math.min(speed, d * 6) };
-  const acceleration = accel * lerp(0.7, 1.15, rt(b.p.a.ACC, 40, 99));
-  const turn = lerp(0.7, 1.1, rt(b.p.a.AGI, 40, 99));
   const dvx = want.x - b.vx,
     dvy = want.y - b.vy;
   const delta = Math.hypot(dvx, dvy);
-  const scale = Math.min(1, (acceleration * turn * dt) / Math.max(0.001, delta));
+  const scale = Math.min(1, (steeringAccel(b, accel) * dt) / Math.max(0.001, delta));
   b.vx += dvx * scale;
   b.vy += dvy * scale;
 }
@@ -895,6 +932,12 @@ export function step(p: Play, dt: number, steer: RunInput) {
     for (const b of p.bodies) if (b.side === 'D' && b.job === 'rush') near = Math.min(near, dist(b, qb) + Math.max(0, b.winAt - t) * 2);
     p.pressure = clamp(1 - (near - 1.2) / 4, 0, 1);
   } else p.pressure = 0;
+
+  if (p.queuedReceiver !== undefined && t >= THROW_READY) {
+    const id = p.queuedReceiver;
+    p.queuedReceiver = undefined;
+    throwToReceiver(p, id);
+  }
 
   const carrier = p.carrier;
   const pull = pocketPull(p, steer);
@@ -1503,7 +1546,11 @@ function arrive(p: Play) {
     endPlay(p, 'incomplete', at, 'INCOMPLETE');
     return;
   }
-  const off = p.bodies.filter((b) => b.side === 'O' && b !== p.qb && !isLine(b)).sort((a, b) => dist(a, at) - dist(b, at))[0];
+  const eligible = p.bodies.filter((b) => b.side === 'O' && b !== p.qb && !isLine(b) && b.x >= 0 && b.x <= FIELD_W && b.y <= 110);
+  // A player crossing in front of the intended receiver should not steal a tap
+  // by being a few inches closer. A genuinely errant ball remains fair game.
+  const tracking = eligible.find((b) => b.id === ball.target);
+  const off = tracking && dist(tracking, at) <= 1.05 ? tracking : eligible.sort((a, b) => dist(a, at) - dist(b, at))[0];
   const def = p.bodies.filter((b) => b.side === 'D' && p.t >= b.stunUntil).sort((a, b) => dist(a, at) - dist(b, at))[0];
   const ro = off ? dist(off, at) : 99;
   const rd = def ? dist(def, at) : 99;
@@ -1513,6 +1560,7 @@ function arrive(p: Play) {
   const reach = 1.2 + 0.45 * hands + (off ? (off.p.ht - 72) * 0.03 : 0) + (off && high ? 0.35 * rt(off.p.a.SPC, 45, 99) : 0);
   const dReach = 0.95 + 0.25 * rt(def?.p.a.CTH ?? def?.p.a.MCV, 40, 99);
   if (off && ro <= reach) {
+    const secure = !!ball.secure && off === tracking;
     // reaching for it costs more the further it is from him
     let pc = 0.78 + 0.19 * hands - clamp((ro - 0.7) * 0.22, 0, 0.3);
     let pi = 0;
@@ -1534,6 +1582,9 @@ function arrive(p: Play) {
       const hawk = on(def, 'ballhawk') ? 0.15 : 0;
       pi = (rd < ro - 0.2 ? 0.05 + 0.15 * rt(def.p.a.CTH, 40, 99) : 0.01 + 0.03 * rt(def.p.a.CTH, 40, 99)) + hawk * (rd < ro ? 1 : 0.3);
     }
+    // Two hands and a low finish help secure a hit at the catch point. The
+    // defender still owns his chance at an interception. No extra reach.
+    if (secure) pc += contested ? 0.08 + 0.09 * rt(off.p.a.CIT) : 0.025 + 0.035 * hands;
     const roll = r();
     if (roll < pi) {
       if (def && on(def, 'ballhawk')) used(p, def, 'ballhawk');
@@ -1555,9 +1606,15 @@ function arrive(p: Play) {
       off.vx *= momentum;
       off.vy *= momentum;
       act(off, 'catch', p.t);
-      p.events.push(def && rd < 1.3 ? 'catch-contested' : 'catch');
+      p.events.push(secure ? 'catch-secure' : def && rd < 1.3 ? 'catch-contested' : 'catch');
       for (const b of p.bodies) if (b.side === 'D') b.job = 'pursue';
       if (off.y >= 100) endPlay(p, 'td', off, 'TOUCHDOWN');
+      else if (secure) {
+        off.vx *= 0.18;
+        off.vy *= 0.18;
+        act(off, 'down', p.t);
+        endPlay(p, 'tackle', off, 'SECURE CATCH');
+      }
       return;
     }
     // a defender all over him on a ball down the field: now and then the flag comes out
