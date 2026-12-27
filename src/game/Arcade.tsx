@@ -475,7 +475,7 @@ export const Arcade = forwardRef(function Arcade({
   }, [turn]);
   const defenseScreen = turn && teams ? (
     <DefenseTurn
-      key={defended.drive}
+      key={'defense-' + defended.drive}
       index={defended.drive}
       total={TOTAL}
       mine={turn.played.score}

@@ -20,7 +20,9 @@ try {
       { hasTouch:true, isMobile:true }, { insets, height, serialized:true, standalone:true, dsf:1 });
     page.setDefaultTimeout(18000);
     const label = 'defense-' + (webkit ? 'webkit-' : '') + sport;
-    page.on('console',m=>{ if (m.type()==='error' && m.text().includes('Solo defense')) console.error(m.text()); });
+    page.on('console', m => {
+      if (m.type() === 'error' && /Solo defense|two children with the same key/.test(m.text())) errors.push(m.text().slice(0,340));
+    });
     const league = page.locator('.league-page');
     const field = page.locator('.stop-turn');
     const active = page.locator('.stop-turn[data-stop=live]');
@@ -53,6 +55,20 @@ try {
       assert.equal(lineup.ut.league.active.round,0);
       await page.waitForTimeout(360);
       await screen('league');
+      // Observe the turn boundaries from mount, including very quick steals where
+      // Playwright may still be taking the previous screenshot. Never let a locator
+      // for the first possession silently rebind to the second one.
+      await page.evaluate(() => {
+        window.turns = [];
+        const ob = new MutationObserver(() => {
+          const root = document.querySelector('.stop-turn');
+          const phase = root?.dataset.stop ?? 'offense';
+          const period = root?.querySelector('.ps-bug-per')?.innerText.split('\n')[0] ?? '';
+          const stamp = (phase+' '+period).trim();
+          if (window.turns.at(-1) !== stamp) window.turns.push(stamp);
+        });
+        ob.observe(document.body, {subtree:true, childList:true, attributes:true, attributeFilter:['data-stop']});
+      });
       await league.locator('.league-next .btn.primary').tap();
       const action = page.locator({nba:'.hg2-nba .ps-ctl-a',nfl:'.fb2-ctl.a[aria-label=SNAP]',soccer:'.sc2-ctl-a'}[sport]);
       await action.waitFor({timeout:45000});
@@ -88,20 +104,31 @@ try {
       assert.ok(elements.top>=insets[0]-1);
       assert.ok(elements.b.length===3 && elements.b.every(e=>e.w>=43&&e.h>=43&&e.hit),JSON.stringify(elements));
       assert.ok(await page.locator('.arcade-full[data-defending][inert]').count()===1);
+      assert.match(elements.text, /DEF 1\//);
       await screen('live');
       await active.locator('.ps-ctl-c').tap();
       await active.locator('.ps-hud-pause').tap();
       await field.locator('.ps-hud-sheet').waitFor();
       await screen('pause');
       await field.locator('.ps-hud-sheet-btn.primary').tap();
-      await active.locator('.ps-ctl-a').tap();
+      // The challenge can be successful instantly. Take the shot of the end
+      // pose only if still visible. The observer above records the actual order.
+      if (await active.count()) {
+        const first = await active.locator('.ps-ctl-a').elementHandle({timeout:800}).catch(()=>null);
+        if (first) await first.tap({timeout:900}).catch(async e => {
+          if (await first.isVisible().catch(()=>false)) throw e;
+        });
+      }
       if (sport === 'nba') {
-        await page.locator('.stop-turn[data-stop=result]').waitFor({timeout:47000});
-        await screen('outcome');
+        await page.waitForFunction(() => window.turns.includes('result DEF 1/16'), null, {timeout:47000});
+        if (await page.locator('.stop-turn[data-stop=result]').count()) await screen('outcome');
         await field.waitFor({state:'detached'});
         assert.equal(await page.locator('.arcade-full[data-defending]').count(),0);
         await action.tap();
         await active.waitFor({timeout:46000});
+        const turns = await page.evaluate(() => window.turns);
+        assert.deepEqual(turns.filter(t=>t.startsWith('intro DEF')), ['intro DEF 1/16', 'intro DEF 2/16'], JSON.stringify(turns));
+        assert.deepEqual(turns.filter(t=>t.startsWith('live DEF')), ['live DEF 1/16', 'live DEF 2/16'], JSON.stringify(turns));
         assert.match(await active.locator('.ps-bug-per').innerText(),/2\/16/);
       }
       await active.locator('.ps-hud-pause').tap();
@@ -130,7 +157,7 @@ try {
       assert.deepEqual(errors,[]);
       console.log(label,'PASS',elements.text.slice(0,120).replaceAll('\n',' '));
     } catch(e) {
-      console.error(label, errors.slice(-3), (await page.locator('body').innerText().catch(()=>'' )).slice(-480));
+      console.error(label, await page.evaluate(()=>window.turns).catch(()=>[]), errors.slice(-3), (await page.locator('body').innerText().catch(()=>'' )).slice(-480));
       await screen('error').catch(()=>{});
       throw e;
     } finally { await context.close(); }

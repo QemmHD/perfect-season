@@ -2,6 +2,22 @@
 
 Captured by Codex (OpenAI) in the running app, using touch input in Chrome, synthetic clubs, and emulated phone sizes. The gallery and pack examples are test data. They do not expose a player's identity, change a balance or record a new pull. These images are cropped only by the app viewport.
 
+## Play both sides
+
+Choose **Two-way** under Play. Each solo Ultimate Team possession switches to defense. The gold ring follows the player you control. The pause screen lets the coach finish the defensive possessions if you want to focus on scoring. Online opponents still play their own attacks.
+
+<img src="defense-nba-play.jpg" alt="Play tab with the solo defense switch" width="250"> <img src="defense-nba-live.jpg" alt="Press the ball handler and time a steal" width="250"> <img src="defense-nba-outcome.jpg" alt="Defensive stop at the rim" width="250">
+
+In football, pick a role or tap the defender before the snap. On the pitch, cover the run at a corner and time a clearance. The match breakdown counts the stops you played. This recap comes from a full 29–28 test fixture with AI attacks on both sides and manual defense left idle.
+
+<img src="defense-nfl-live.jpg" alt="Pick a linebacker before the snap on a 320 pixel screen" width="250"> <img src="defense-soccer-live.jpg" alt="Track a runner at a corner" width="250"> <img src="two-way-nba-recap.png" alt="Match breakdown with six stops in sixteen possessions" width="250">
+
+## Uniform details
+
+The equipment study below uses the same Rust renderer as the match. These six illustrative kits show sock lengths, shoe colors, accessories and pads with synthetic players.
+
+![Examples of sport-specific footwear and equipment](kit-details.png)
+
 ## Basketball
 
 ![A drive through the arena in the landscape Close camera](basketball-wide.jpg)
