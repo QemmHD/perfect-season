@@ -48,7 +48,7 @@ import {
   startPlay
 } from './drive';
 import { followThrough, kickPath, setForKick } from './placekick';
-import { CONCEPTS, catchMove, coverBall, flipPlay, giveUp, isLine, maxThrow, moveEdge, moveWithBall, nearestTackler, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
+import { CONCEPTS, canEvade, catchMove, coverBall, evadePressure, flipPlay, giveUp, isLine, keepOption, maxThrow, moveEdge, moveWithBall, nearestTackler, optionRead, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
 import { passRead } from './pass-read';
 import { type FbKit, FootballRenderer } from './render';
 import { defenseOf, offenseOf } from './squad';
@@ -271,7 +271,9 @@ export function Football2({
   // what A and D say right now (RUN IT or THROW AWAY; DIVE, SLIDE or nothing), from the loop
   const [aAway, setAAway] = useState(false);
   const [dMode, setDMode] = useState<'dive' | 'slide' | null>(null);
-  const live = useRef({ aAway: false, dMode: null as 'dive' | 'slide' | null });
+  const [readCue, setReadCue] = useState<ReturnType<typeof optionRead>>(null);
+  const [evadeCue, setEvadeCue] = useState<'ready' | 'hot' | null>(null);
+  const live = useRef({ aAway: false, dMode: null as typeof dMode, read: null as typeof readCue, evade: null as typeof evadeCue });
   const probeRef = useRef<HTMLDivElement>(null);
   const runKeys = useRef(new Set<string>());
   const kickRef = useRef<{ t0: number; stopped: number | null; dist: number; win: number } | null>(null);
@@ -294,7 +296,7 @@ export function Football2({
   // fourth down: the tray's pick (go for it, kick, punt), A does it
   const [fourthPick, setFourthPick] = useState<Fourth['pick']>('go');
   // the camera's frame: the action-safe box (C15), reduced motion, and where the HUD leaves room for the chips
-  const frameRef = useRef<{ safe: { top: number; bottom: number } | null; reduced: boolean; chips: { top: number; bottom: number } | null }>({ safe: null, reduced: reducedMotion(), chips: null });
+  const frameRef = useRef<{ safe: { top: number; bottom: number } | null; reduced: boolean; chips: { top: number; bottom: number; left: number; right: number } | null }>({ safe: null, reduced: reducedMotion(), chips: null });
   // a wait after the whistle that a tap may cut short (a celebration, a replay's lead-in)
   const skippable = useRef<{ timer: ReturnType<typeof clock.after>; run: () => void } | null>(null);
   const drawn = useRef(false);
@@ -369,6 +371,7 @@ export function Football2({
     const all = choices(g);
     const allowed = all.filter((c) => callAllowed(practice?.drill, c.call));
     const cs = allowed.length ? allowed : all;
+    if (practice?.drill === 'run' && !autoplayHook) cs.push({ ...cs[0], run: 'option' });
     const lined = cs.map((choice) => ({ choice, play: startChoice(g, choice) }));
     setOpts(lined);
     setPicked(0);
@@ -398,6 +401,11 @@ export function Football2({
     return () => crowd.stop(0.6);
   }, [game]);
 
+  const optionHint = (play: Play, go = true) => {
+    const active = go && play.option;
+    moveOn(active ? 'pre:option' : 'pre');
+    if (active) post({ text: 'KEEP for QB · Wait for RB', tone: 'plain', prio: PRIO.hint, ms: 3300, key: 'hint', scope: 'phase' });
+  };
   /** Line up another of the three cards (before the snap). */
   const pick = (i: number) => {
     if (!game || (ui !== 'pre' && ui !== 'fourth') || !opts[i]) return;
@@ -406,10 +414,12 @@ export function Football2({
     if (ui === 'fourth') setFourthPick('go');
     playRef.current = startChoice(game, opts[i].choice);
     if (flipped) flipPlay(playRef.current);
+    optionHint(playRef.current);
   };
   /** Every call in the book (the drills keep to their own kind). */
   const bookCalls = (g: Game): PlayChoice[] =>
     [
+      { call: 'run' as const, concept: g.concept, run: 'option' as const },
       ...CONCEPTS.map((concept) => ({ call: 'pass' as const, concept, run: g.run })),
       ...(['inside', 'power', 'outside'] as const).map((run) => ({ call: 'run' as const, concept: g.concept, run }))
     ].filter((c) => callAllowed(practice?.drill, c.call));
@@ -436,6 +446,7 @@ export function Football2({
     );
     playRef.current = startChoice(game, choice);
     if (flipped) flipPlay(playRef.current);
+    optionHint(playRef.current);
     setPicked(0);
     setBook(null);
     if (ui === 'fourth') setFourthPick('go');
@@ -468,13 +479,16 @@ export function Football2({
     setSecure(false);
     p.passType = 'touch';
     snap(p);
+    setReadCue((live.current.read = optionRead(p)));
+    setEvadeCue((live.current.evade = null));
     setBook(null);
     lookRef.current = null;
     popShown.current = { done: false };
     setUi('live');
     setPhase(p.phase);
     moveOn('live:' + p.phase);
-    if (p.call === 'pass') tip('pass', touchRef.current ? 'Tap a name to lob · hold for bullet' : PASS_TIP);
+    if (p.option) post({ text: 'Edge in? Tap KEEP. Wide? Wait.', tone: 'plain', prio: PRIO.hint, ms: 800, key: 'hint', scope: 'phase' });
+    else if (p.call === 'pass') tip('pass', touchRef.current ? 'Tap a name to lob · hold for bullet' : PASS_TIP);
     else if (touchRef.current) tip('run', 'Tap SKILL to spin · swipe for moves');
     else tip('run', burstPrefRef.current ? 'Stick steers · hold D to burst' : 'Stick steers · past the ring to burst');
   };
@@ -580,6 +594,7 @@ export function Football2({
     for (const e of p.events) {
       if (e === 'snap') sfx.hit(0.15);
       else if (e === 'handoff') sfx.catch();
+      else if (e === 'keeper' || e === 'evade') sfx.whoosh();
       else if (e === 'pancake') sfx.hit(0.6);
       else if (e === 'throw' || e === 'throw-pressure' || e === 'scramble') {
         sfx.whoosh();
@@ -856,7 +871,7 @@ export function Football2({
    * Both screen axes reach the simulation. A touched stick is direct control (centred or let go, it
    * stops the runner); a new carrier the player hasn't touched the stick for runs on his momentum.
    */
-  const steerNow = (p: Play): RunInput => {
+  const heldField = (): Pt | null => {
     const vec = stickRef.current?.read().vec ?? null;
     const keys = runKeys.current;
     let field: Pt | null = null;
@@ -866,8 +881,11 @@ export function Football2({
       const y = Number(keys.has('arrowdown') || keys.has('s')) - Number(keys.has('arrowup') || keys.has('w'));
       field = screenRunInput(x, y, renderer.mode);
     }
+    return field;
+  };
+  const steerNow = (p: Play): RunInput => {
     const carrier = p.phase === 'run' ? p.carrier : null;
-    return gate.current.input(carrier ? carrier.id : null, p.call === 'run' && carrier === p.rb, field, p.phase === 'air');
+    return gate.current.input(carrier ? carrier.id : null, p.call === 'run' && !!carrier, heldField(), p.phase === 'air');
   };
 
   // the loop: fixed steps for the play, a draw every frame
@@ -926,7 +944,8 @@ export function Football2({
           // the receivers' chips stay between the Heat bar and the toast line
           // (sideways the toast sits under the Heat bar and the cluster owns the lower right: the chips keep above D)
           const below = n('--bug-top') + n('--bug-h') + n('--heat-h');
-          frameRef.current.chips = w > h ? { top: below + 10 + 28 + 6, bottom: h - n('--ctl-d-bottom') - n('--ctl-d-d') / 2 - 6 } : { top: below + 8, bottom: h - n('--toast-bottom') - 28 - 6 };
+          const band = w > h ? { top: below + 10 + 28 + 6, bottom: h - n('--ctl-d-bottom') - n('--ctl-d-d') / 2 - 6 } : { top: below + 8, bottom: h - n('--toast-bottom') - 28 - 6 };
+          frameRef.current.chips = { ...band, left: ins.left, right: ins.right };
           // Commit the HUD with the new camera on this very frame. A deferred
           // state update can leave tappable controls at the old offsets.
           Object.assign(gm, { '--tray-h': trayH + 'px', '--sat': ins.top + 'px', '--sar': ins.right + 'px', '--sab': ins.bottom + 'px', '--sal': ins.left + 'px' });
@@ -1223,6 +1242,20 @@ export function Football2({
     if (playRef.current) setBurst(playRef.current, false);
     setBursting(false);
   };
+  const doKeep = () => {
+    const play = playRef.current;
+    if (play && keepOption(play)) {
+      setReadCue((live.current.read = 'locked'));
+      tapHaptic(12);
+    }
+  };
+  const doEvade = () => {
+    const play = playRef.current;
+    if (play && evadePressure(play, heldField())) {
+      setEvadeCue((live.current.evade = null));
+      tapHaptic(14);
+    }
+  };
   const doScramble = (e: React.SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -1280,6 +1313,13 @@ export function Football2({
     }
     if (away !== live.current.aAway) setAAway((live.current.aAway = away));
     if (dm !== live.current.dMode) setDMode((live.current.dMode = dm));
+    const read = optionRead(p);
+    if (read !== live.current.read) setReadCue((live.current.read = read));
+    const evade = pocket && canEvade(p) ? (p.pressure >= 0.32 ? 'hot' : 'ready') : null;
+    if (evade !== live.current.evade) {
+      setEvadeCue((live.current.evade = evade));
+      if (evade === 'hot') tip('evade', 'Aim with stick · tap EVADE once');
+    }
   };
 
   // ---- pause: the button, the menu, and an automatic pause when the page is hidden ----
@@ -1469,6 +1509,7 @@ export function Football2({
             if (k === 'fg' && !fgOk) return;
             sfx.click();
             setFourthPick(k);
+            if (p?.option) optionHint(p, k === 'go');
           }}
           onFlip={flipFormation}
           onPlaybook={openBook}
@@ -1491,7 +1532,9 @@ export function Football2({
               ×
             </button>
           </header>
-          <p>Pick your concept. Flip the formation before the snap to attack either side.</p>
+          <p>{book.some((o) => o.play.option)
+            ? 'Read Option · Watch the marked end. Tap KEEP if he cuts inside. Wait for the handoff if he stays wide.'
+            : 'Pick your concept. Flip the formation before the snap to attack either side.'}</p>
           <div className="fb2-book-grid">
             {book.map((o) => (
               <button
@@ -1520,6 +1563,13 @@ export function Football2({
               small: fourth.pick === 'go' ? 'FOR IT' : undefined
             })}
           {passing && (aAway ? ctl('a', 'AWAY', doThrowAway, { cls: 'away', aria: 'Throw it away out of bounds', icon: ICONS.away, small: 'THROW' }) : ctl('a', 'RUN IT', doScramble, { aria: 'Run it: the quarterback tucks it and runs', icon: ICONS.run }))}
+          {rushing && !running && readCue && ctl('a', readCue === 'locked' ? 'KEPT' : 'KEEP', doKeep, {
+            cls: 'option ' + readCue,
+            aria: readCue === 'locked' ? 'Quarterback keeper selected' : 'Keep with the quarterback or wait to hand off',
+            pressed: readCue === 'locked',
+            icon: readCue === 'locked' ? ICONS.check : ICONS.run,
+            small: readCue === 'give' ? 'WAIT · RB' : readCue === 'keep' ? 'TAP · QB' : 'QB'
+          })}
           {ui === 'live' && phase === 'air' && p?.ball?.target !== undefined &&
             ctl('a', secure ? 'SET' : 'SECURE', () => {
               if (secureCatch(p)) {
@@ -1560,6 +1610,11 @@ export function Football2({
             )}
           {/* B */}
           {calling && canAudible && ctl('b', 'AUDIBLE', audible, { aria: 'Audible: switch the call between run and pass', icon: ICONS.audible })}
+          {passing && evadeCue && ctl('b', 'EVADE', doEvade, {
+            cls: 'evade ' + evadeCue,
+            aria: 'Evade pressure once and keep passing. Aim with the stick or tap to step away from the rush.',
+            icon: ICONS.evade
+          })}
           {running && !touchSkills && !(burstPref && dMode) && ctl('b', 'SPIN', () => p && move3(p, 'spin'), { aria: 'Spin: evade a tackle', icon: ICONS.spin })}
           {/* C */}
           {passing && ctl('c', passType.toUpperCase(), cycleType, {
@@ -1702,6 +1757,7 @@ const ICONS: Record<string, React.ReactNode> = {
   snap: svg('M12 4c4.5 0 8 3.6 8 8s-3.5 8-8 8-8-3.6-8-8 3.5-8 8-8zM9 10l6 4M9 14l6-4'),
   audible: svg('M4 8h13l-3-3M20 16H7l3 3'),
   run: svg('M6 18 18 6M9 6h9v9'),
+  evade: svg('M4 20v-3c0-5 4-5 8-5s7-1 7-6V4M15 8l4-4 4 4M5 5l3 3M8 5 5 8'),
   away: svg('M5 19 19 5M19 5h-7M19 5v7M4 9v10h10'),
   juke: svg('M6 20l5-6-4-4 6-6M15 4h4v4'),
   spin: svg('M20 12a8 8 0 1 1-3-6.2M20 4v5h-5'),

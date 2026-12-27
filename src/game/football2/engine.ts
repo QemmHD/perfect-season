@@ -56,12 +56,12 @@ export const CONCEPT_NAMES: Record<Concept, string> = {
   curls: 'Curl Flats',
   posts: 'Double Post'
 };
-export const RUN_NAMES: Record<RunPlay, string> = { inside: 'Inside Zone', outside: 'Outside Zone', power: 'Power' };
+export const RUN_NAMES: Record<RunPlay, string> = { inside: 'Inside Zone', outside: 'Outside Zone', power: 'Power', option: 'Read Option' };
 /** where each run's hole is, yards to the right of the ball (toward the tight end): the A gap, off
  * tackle outside the tight end's block, the edge */
-export const HOLE: Record<RunPlay, number> = { inside: 0.7, power: 3.4, outside: 6.5 };
+export const HOLE: Record<RunPlay, number> = { inside: 0.7, power: 3.4, outside: 6.5, option: 0.7 };
 /** where the back takes the handoff: deeper and wider the farther out the run goes */
-const MESH: Record<RunPlay, Pt> = { inside: { x: 0.4, y: -3.3 }, power: { x: 0.9, y: -3.4 }, outside: { x: 1.7, y: -3.7 } };
+const MESH: Record<RunPlay, Pt> = { inside: { x: 0.4, y: -3.3 }, power: { x: 0.9, y: -3.4 }, outside: { x: 1.7, y: -3.7 }, option: { x: 0.12, y: -3.45 } };
 
 /** Route shapes: waypoints from where the receiver lines up. `s` is his side (+1 right), `i` inward. */
 function routeOf(kind: string, s: number, i: number): { pts: Pt[]; sit?: boolean } {
@@ -367,6 +367,17 @@ export function lineUp(off: Offense, def: Defense, call: Call, concept: Concept,
     }
     // the secondary plays the pass until it sees the handoff for what it is
     for (const db of [cb1, cb2, fs, ss]) db.readUntil = (0.3 + lerp(0.6, 0.2, rt(db.p.a.PRC)) + rand() * 0.25) * (1 - 0.2 * defIQ);
+    if (run === 'option') {
+      // The backside tackle climbs to the weak linebacker. Read the free
+      // end instead of blocking him. Only this call consumes a new roll.
+      const end = dl[0];
+      play.option = { edge: end.id, crash: rand() < 0.5, keep: false };
+      end.mark = null;
+      end.blocker = undefined;
+      end.heldUntil = ol[0].heldUntil = 0;
+      // Outside receivers stalk their DBs so the QB can turn upfield.
+      for (const receiver of [X, SL]) receiver.job = 'block';
+    }
   } else {
     // A blown coverage (Claude 2026-11-01): now and then one man in coverage busts the call, the
     // classic miscommunication. In man he thinks it's zone and squats short, leaving his man free;
@@ -412,6 +423,27 @@ export function snap(p: Play) {
   if (p.phase !== 'pre') return;
   p.phase = 'drop';
   p.events.push('snap');
+}
+
+/** The back and QB share the mesh until the QB pulls it or lets him take it. */
+export const OPTION_EXCHANGE = 0.8;
+export function keeperLane(p: Play) {
+  return p.bx - (p.direction ?? 1) * 5.75;
+}
+
+/** A cue from a visible step by the end, never from the hidden call. */
+export function optionRead(p: Play): 'watch' | 'keep' | 'give' | 'locked' | null {
+  if (!p.option || p.phase !== 'drop' || p.end) return null;
+  if (p.option.keep) return 'locked';
+  const end = p.bodies[p.option.edge];
+  const step = (end.x - p.bx) * (p.direction ?? 1) + 3.9;
+  return step > 0.15 ? 'keep' : step < -0.09 ? 'give' : 'watch';
+}
+
+export function keepOption(p: Play): boolean {
+  if (!p.option || p.option.keep || p.end || p.phase !== 'drop' || p.t >= OPTION_EXCHANGE) return false;
+  p.option.keep = true;
+  return true;
 }
 
 export function byId(p: Play, id: number | null): Body | null {
@@ -590,6 +622,31 @@ export function throwToReceiver(p: Play, id: number): boolean {
 
 const THROW_READY = 0.3;
 
+/** One quick pocket step. The stick selects a gap, or tap alone to slip
+ * inside an edge rush. No guaranteed dodge, protection or new random roll. */
+export const EVADE_STEP = 0.28;
+export function canEvade(p: Play) {
+  return !p.end && !p.evade && p.phase === 'drop' && p.call === 'pass' && p.carrier === p.qb &&
+    p.t >= THROW_READY && p.queuedReceiver === undefined;
+}
+export function evadePressure(p: Play, stick: Pt | null): boolean {
+  if (!canEvade(p)) return false;
+  const qb = p.qb;
+  const threat = pocketThreat(p)?.defender;
+  let x = stick?.x ?? 0, y = stick?.y ?? 0;
+  if (!Number.isFinite(x + y) || Math.hypot(x, y) < 0.25) {
+    // A free edge leaves space upfield. A straight interior charge calls for
+    // a wider sidestep, towards midfield if the defender is right on axis.
+    const gap = threat ? qb.x - threat.x : 0;
+    x = threat ? (Math.sign(gap) || Math.sign(FIELD_W / 2 - qb.x) || 1) : 0;
+    y = threat && Math.abs(gap) < 1.5 ? 0.06 : 1;
+  }
+  const len = Math.hypot(x, y);
+  p.evade = { at: p.t, dir: { x: x / len, y: y / len } };
+  p.events.push('evade');
+  return true;
+}
+
 /** Commit once while the pass is in flight. No timing lottery or extra roll. */
 export function secureCatch(p: Play): boolean {
   const b = p.ball;
@@ -655,11 +712,13 @@ export function throwErrorRadius(p: Play, len: number): number {
   const accuracy = clamp(accAt(p.qb.p, len), 0, 1);
   const poise = rt(p.qb.p.a.TUP, 50, 99);
   const movement = clamp(Math.hypot(p.qb.vx, p.qb.vy) / 6, 0, 1);
+  // He can throw throughout, but a planted throw has the tighter window.
+  const reset = p.evade ? clamp(1 - (p.t - p.evade.at) / (EVADE_STEP + 0.23), 0, 1) * (0.84 - 0.42 * poise) : 0;
   const eliteTouch = Math.max(0, Math.min(11, (p.qb.p.a.SAC ?? 60) - 99)) * 0.002;
   // (the accuracy term was 0.65 + 0.035/yd: a 60 and a 90 passer threw almost the same ball)
   const r = Math.min(
     4.6,
-    0.12 - eliteTouch + Math.pow(1 - accuracy, 1.5) * (1.0 + len * 0.06) + p.pressure * (1 - poise * 0.75) * (0.6 + len * 0.025) + movement * (1 - accuracy * 0.6) * 0.6
+    0.12 - eliteTouch + Math.pow(1 - accuracy, 1.5) * (1.0 + len * 0.06) + p.pressure * (1 - poise * 0.75) * (0.6 + len * 0.025) + movement * (1 - accuracy * 0.6) * 0.6 + reset
   );
   return on(p.qb, 'surgeon') && len <= 15 ? r * 0.7 : r;
 }
@@ -1109,14 +1168,15 @@ export function step(p: Play, dt: number, steer: RunInput) {
   };
 
   // the handoff
-  if (p.call === 'run' && p.carrier === qb) {
+  if (p.call === 'run' && p.phase === 'drop' && p.carrier === qb) {
     const rb = p.rb;
     const mesh = MESH[p.run];
     const direction = p.direction ?? 1;
     steerTo(rb, p.bx + mesh.x * direction, p.los + mesh.y, speedOf(rb.p) * 0.65, dt);
     steerTo(qb, p.bx - 0.4 * direction, p.los - 3.7, 4, dt);
-    if (t > 0.42 && dist(rb, qb) < 1.8) {
-      p.carrier = rb;
+    if (p.option ? t >= OPTION_EXCHANGE : t > 0.42 && dist(rb, qb) < 1.8) {
+      const keep = !!p.option?.keep;
+      p.carrier = keep ? qb : rb;
       p.carrierAt = t;
       // Pass through the exchange in stride. Stopping at the old mesh landmark
       // made a manual run start from a near standstill against moving defenders.
@@ -1124,10 +1184,14 @@ export function step(p: Play, dt: number, steer: RunInput) {
       const stride = speedOf(rb.p) * (0.52 + 0.17 * rt(rb.p.a.ACC)) / Math.max(1,Math.hypot(sx,sy));
       rb.vx = lerp(rb.vx, sx * stride, 0.56);
       rb.vy = lerp(rb.vy, sy * stride, 0.56);
-      rb.job = 'carry';
-      qb.job = 'idle';
+      rb.job = keep ? 'route' : 'carry';
+      qb.job = keep ? 'carry' : 'idle';
+      if (keep) {
+        qb.vx = -speedOf(qb.p) * direction * 0.67;
+        qb.vy = 2.6;
+      }
       p.phase = 'run';
-      p.events.push('handoff');
+      p.events.push(keep ? 'keeper' : 'handoff');
       for (const b of p.bodies) if (b.side === 'D') b.job = b.job === 'rush' ? 'rush' : 'pursue';
     }
   }
@@ -1172,17 +1236,19 @@ export function step(p: Play, dt: number, steer: RunInput) {
       const scrambler = b === qb && on(b, 'scrambler');
       if (scrambler) used(p, b, 'scrambler');
       const sp = speedOf(b.p) * (t < p.slowUntil ? 0.65 : burst ? 1.09 : 0.94) * lerp(0.9, 1, p.stamina) * (scrambler ? 1.04 : 1) * (p.covered ? 0.96 : 1);
-      const followingRun = steer === null && p.call === 'run' && b === p.rb && b.y < p.los + 1;
+      const keeping = p.option?.keep && b === qb;
+      const followingRun = steer === null && p.call === 'run' && (b === p.rb || keeping) && b.y < p.los + 1;
       // An outside handoff stretches behind the line before turning upfield. A constant forward
       // velocity used to drag every run into the tackle box, even when its arrow pointed outside.
-      const stretching = followingRun && p.run === 'outside' && (p.direction ?? 1) * (p.hole - b.x) > 0.8;
-      const landmark = stretching ? { x: p.hole, y: p.los - 0.1 } : null;
-      const aim = typeof steer === 'number' ? steer : followingRun ? p.hole : null;
+      const lane = keeping ? keeperLane(p) : p.hole;
+      const stretching = followingRun && (keeping || p.run === 'outside') && (p.direction ?? 1) * (lane - b.x) * (keeping ? -1 : 1) > 0.8;
+      const landmark = stretching ? { x: lane, y: p.los - (keeping ? 0 : 0.1) } : null;
+      const aim = typeof steer === 'number' ? steer : followingRun ? lane : null;
       if (m?.kind === 'juke' || m?.kind === 'spin') {
         skillStep(p, b, m, steer, sp, dt);
       } else if (manual) {
         runStep(p, b, steer, strength, sp, dt);
-      } else if (steer === null && !(p.call === 'run' && b === p.rb)) {
+      } else if (steer === null && !(p.call === 'run' && (b === p.rb || keeping))) {
         // The momentum carry (nfl-1): a receiver or a scrambling quarterback nobody is steering yet
         // keeps his speed and bends his run upfield. For the first moment of the carry he turns at
         // CARRY_TURN of his rate (nobody snaps square the instant he has the ball); drifting back
@@ -1269,7 +1335,12 @@ function offense(p: Play, b: Body, dt: number, pull: Pt | null) {
   const t = p.t;
   const qb = p.qb;
   if (b === qb) {
-    if (p.call === 'pass' && p.carrier === qb && pull) {
+    if (p.call === 'pass' && p.carrier === qb && p.evade && t - p.evade.at < EVADE_STEP) {
+      const { x, y } = p.evade.dir;
+      steerTo(qb, qb.x + x * 2, qb.y + y * 2, lerp(5.9, 8.8, rt(qb.p.a.AGI, 40, 99)), dt, 48);
+      p.spot = { x: qb.x + qb.vx * dt, y: qb.y + qb.vy * dt };
+      act(qb, 'juke', t);
+    } else if (p.call === 'pass' && p.carrier === qb && pull) {
       // the stick moves him in the pocket (nfl-2): slide, step up, roll out, by his agility
       // live from the first step (a thumb already on the stick at the snap counts), but until he's
       // at his drop depth he keeps backpedalling: the stick can drift him, not bring him forward
@@ -1292,10 +1363,18 @@ function offense(p: Play, b: Body, dt: number, pull: Pt | null) {
     move(b, dt);
     return;
   }
+  if (b === p.rb && p.option?.keep && p.phase === 'run' && t - (p.carrierAt ?? 0) < 0.4) {
+    // Sell the give through the line before looking for a block.
+    steerTo(b, p.hole, p.los + 1, speedOf(b.p) * 0.82, dt);
+    act(b, 'run', t);
+    move(b, dt);
+    return;
+  }
   if (b.job === 'block' || (p.phase === 'run' && b !== p.carrier && b.job !== 'handoff')) {
     // linemen (and, once someone's running, everyone) block the nearest defender in front; on a run
     // the center climbs to the middle linebacker and the tight end takes the strong-side one
-    const climbTo = p.call === 'run' ? (b.slot === 'C' ? 'MLB' : b.slot === 'TE' ? 'SLB' : null) : null;
+    const perimeter = p.option && (b.slot === 'X' ? 'CB1' : b.slot === 'SL' ? 'SS' : b.slot === 'LT' ? 'WLB' : null);
+    const climbTo = p.call === 'run' ? (b.slot === 'C' ? 'MLB' : b.slot === 'TE' ? 'SLB' : perimeter) : null;
     const climb = climbTo ? p.bodies.find((d) => d.slot === climbTo && t >= d.stunUntil) : undefined;
     const line = isLine(b);
     const passPro = line && p.call === 'pass' && p.phase !== 'run';
@@ -1322,6 +1401,7 @@ function offense(p: Play, b: Body, dt: number, pull: Pt | null) {
       let best = Infinity;
       for (const d of p.bodies) {
         if (d.side !== 'D' || t < d.stunUntil || d.y <= b.y - 2.5) continue;
+        if (d.id === p.option?.edge && t < OPTION_EXCHANGE + 0.27) continue;
         const gap = (d.x - b.x) ** 2 + (d.y - b.y) ** 2;
         if (gap < best) {
           best = gap;
@@ -1378,8 +1458,9 @@ function offense(p: Play, b: Body, dt: number, pull: Pt | null) {
       else {
         // Climbing to a linebacker, cut him off on the play side first.
         // Chasing his current position leaves a slow center behind the play.
+        const gap = perimeter ? keeperLane(p) : p.hole;
         const shoulder = !assigned && climb
-          ? clamp((p.hole - target.x) * 0.42 + target.vx * 0.16, -1.7, 1.7)
+          ? clamp((gap - target.x) * 0.42 + target.vx * 0.16, -1.7, 1.7)
           : assigned && p.call === 'run' && line ? Math.sign(p.hole - target.x) * 0.34 : 0;
         steerTo(b, target.x + shoulder, target.y - 0.64, speedOf(b.p) * 0.8, dt);
       }
@@ -1445,7 +1526,7 @@ function breakRoute(p: Play, b: Body) {
  * shoulders on Inside Zone and Power, including after a pre-snap flip.
  */
 function runBlock(p: Play, d: Body, o: Body, dt: number) {
-  const outside = (d.slot === 'RDT' && p.run === 'inside') || (d.slot === 'RE' && p.run !== 'outside');
+  const outside = (d.slot === 'RDT' && (p.run === 'inside' || p.run === 'option')) || (d.slot === 'RE' && p.run !== 'outside');
   const side = (p.direction ?? 1) * (outside ? 1 : -1);
   const rating = rt(o.p.a.RBK) - rt(d.p.a.BSH);
   const force = rt(o.p.a.STR) - rt(d.p.a.STR) + (o.p.wt - d.p.wt) / 340;
@@ -1465,6 +1546,18 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
   if (!blocker && b.heldUntil > t) b.heldUntil = t;
   const held = !!blocker;
   const sp = speedOf(b.p) * (held ? 0.12 : 1) * (t < (b.brokenUntil ?? 0) ? 0.8 : 1);
+  if (p.option?.edge === b.id && !held &&
+    (p.phase === 'drop' || (p.phase === 'run' && t - (p.carrierAt ?? 0) < lerp(0.38, 0.17, rt(b.p.a.PRC)) - 0.06 * p.defIQ))) {
+    // Play the inside give or keep outside leverage on the quarterback.
+    // A strong pursuit read shortens the commitment but contact is live.
+    const crash = p.option.crash;
+    const x = p.bx - (crash ? 0.18 : 5.15) * (p.direction ?? 1);
+    steerTo(b, x, p.los - (crash ? 2.62 : 2.95), sp * 0.9, dt, 17);
+    act(b, 'rush', t);
+    move(b, dt);
+    if (p.phase === 'run' && carrier && dist(b, carrier) < 0.8) tackle(p, b, carrier);
+    return;
+  }
   // Before the exchange, read the run keys rather than following the back into the mesh as if
   // he were a pass route. The existing PRC/difficulty reaction window still determines the read.
   if (p.call === 'run' && p.phase === 'drop' && b.job !== 'rush' && t < b.readUntil) {
@@ -1514,7 +1607,13 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
       move(b, dt);
       return;
     }
-    const v = seenVel(carrier, b);
+    // The back carries the fake for four tenths. A defender reading him
+    // must see the QB pull away before changing pursuit. Strong readers
+    // key the ball sooner. Anyone in contact can still make a tackle.
+    const fake = p.option?.keep && p.option.edge !== b.id &&
+      t - (p.carrierAt ?? 0) < lerp(0.55, 0.16, rt(b.p.a.PRC ?? b.p.a.AWR)) - 0.08 * p.defIQ;
+    const key = fake ? p.rb : carrier;
+    const v = seenVel(key, b);
     const rel = dist(b, carrier);
     // the last few yards of a pursuit: he finds a little more (by his pursuit), so a runner a step
     // faster than him is no longer gone for good (it was a pure race: a two-point edge in speed
@@ -1522,9 +1621,9 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
     const closingBurst = rel < 5 ? 1.03 + 0.046 * rt(b.p.a.PUR ?? b.p.a.TAK, 45, 99) : 1;
     // A pursuer can see a running lane and a player's last stride. He cannot see
     // the next input. A defender closing from outside keeps leverage over the edge.
-    const read = seen(carrier, b);
+    const read = seen(key, b);
     const angle = clamp(0.42 - 0.2 * rt(b.p.a.PRC) - 0.09 * p.defIQ, 0.11, 0.55);
-    const target = { x: lerp(carrier.x, read.x, angle), y: lerp(carrier.y, read.y, angle * 0.5) };
+    const target = { x: lerp(key.x, read.x, angle), y: lerp(key.y, read.y, angle * 0.5) };
     const intercept = pursuitTarget(b, target, v, sp * closingBurst);
     if (rel > 3 && Math.abs(b.x - target.x) > 2.5 && b.y > target.y && (b.slot === 'FS' || b.slot === 'SS' || b.slot.startsWith('CB'))) {
       const leverage = clamp((rel - 3) * 0.21, 0, 1);

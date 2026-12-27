@@ -8,7 +8,7 @@
 // are the same with them drawn or not (overlay.test.ts). The colours are the V2 ring palette: gold,
 // teal and red mean only these things on the field.
 import type { Play, Pt } from './types';
-import { pocketThreat } from './engine';
+import { keeperLane, optionRead, pocketThreat } from './engine';
 
 export const RING = { you: '#f6b93b', target: '#4fe3c1', pressure: '#ff5d5d' } as const;
 
@@ -128,23 +128,40 @@ export function gapRead(p: Play): 'unread' | 'clear' | 'closing' {
 
 /** The faint lane arrow on the turf (V2 §B.2.4 "runs need tails": the crease you're blocked for). */
 export function laneArrow(ctx: CanvasRenderingContext2D, L: Lens, p: Play, alpha = 1) {
-  if (!laneShown(p)) return;
-  const pts = lanePath(p);
-  const read = gapRead(p);
+  const cue = optionRead(p);
+  if (p.option && !p.placeKick && !p.end) {
+    const mesh = p.phase === 'pre' || p.phase === 'drop';
+    if (mesh) {
+      const end = p.bodies[p.option.edge];
+      groundRing(ctx, L, end, 1.12, RING.pressure, alpha);
+    }
+    if (mesh || (p.option.keep && p.phase === 'run' && p.qb.y < p.los + 0.5 && p.t < 2.4)) {
+      const lane = keeperLane(p);
+      const path = [{ x: p.qb.x, y: p.qb.y }, { x: lane, y: p.los }, { x: lane, y: p.los + 6 }];
+      const fade = mesh ? 1 : Math.min(1, (p.los + 0.5 - p.qb.y) / 3);
+      drawLane(ctx, L, path, '246,185,59', cue !== 'watch' && cue !== 'give', alpha * fade * (cue === 'give' ? 0.4 : 1));
+    }
+  }
+  if (!laneShown(p) || p.option?.keep) return;
+  const read = cue === 'give' ? 'clear' : cue === 'keep' ? 'closing' : cue === 'watch' ? 'unread' : gapRead(p);
   const ink = read === 'clear' ? '79,227,193' : read === 'closing' ? '255,128,76' : '242,247,250';
   // fade out as the back reaches the line
   const fade = p.phase === 'pre' ? 1 : Math.max(0, Math.min(1, (p.los + 0.5 - p.rb.y) / 3));
+  drawLane(ctx, L, lanePath(p), ink, read !== 'unread', alpha * fade);
+}
+
+function drawLane(ctx: CanvasRenderingContext2D, L: Lens, pts: Pt[], ink: string, active: boolean, alpha: number) {
   const scr = pts.map((q) => L.at(q.x, q.y));
   // (sized by the turf at the line, capped: the back can stand right under the camera)
-  const w = Math.max(6, Math.min(26, L.at(p.hole, p.los).s * 0.9));
+  const w = Math.max(6, Math.min(26, scr[1].s * 0.9));
   const a0 = ctx.globalAlpha;
-  ctx.globalAlpha = a0 * alpha * fade;
+  ctx.globalAlpha = a0 * alpha;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   // a soft wide band, then a brighter core
   for (const [color, width] of [
     ['rgba(' + ink + ',0.16)', w],
-    ['rgba(' + ink + (read === 'unread' ? ',0.38)' : ',0.78)'), Math.max(2, w * 0.28)]
+    ['rgba(' + ink + (active ? ',0.78)' : ',0.38)'), Math.max(2, w * 0.28)]
   ] as const) {
     ctx.strokeStyle = color;
     ctx.lineWidth = width;

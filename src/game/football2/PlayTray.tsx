@@ -8,7 +8,7 @@
 // bar; a tap brings it back. SNAP and AUDIBLE stay on A and B.
 import React, { useEffect, useRef, useState } from 'react';
 import type { PlayFeedback } from '../play-feedback';
-import { CONCEPT_NAMES, RUN_NAMES } from './engine';
+import { CONCEPT_NAMES, keeperLane, RUN_NAMES } from './engine';
 import type { ToastView } from './shared-v2';
 import type { Concept, Play, RunPlay } from './types';
 import './play-tray.css';
@@ -39,7 +39,7 @@ const DEPTH: Record<Concept, string> = { verts: 'DEEP', posts: 'DEEP', dagger: '
 
 export const keyOf = (c: CallCard) => (c.call === 'pass' ? 'p:' + c.concept : 'r:' + c.run);
 export const nameOf = (c: CallCard) => (c.call === 'pass' ? CONCEPT_NAMES[c.concept] : RUN_NAMES[c.run]);
-export const kindOf = (c: CallCard) => (c.call === 'pass' ? DEPTH[c.concept] + ' PASS' : c.run.toUpperCase() + ' RUN');
+export const kindOf = (c: CallCard) => (c.call === 'pass' ? DEPTH[c.concept] + ' PASS' : c.run === 'option' ? 'QB / RB' : c.run.toUpperCase() + ' RUN');
 
 export function PlayTray({
   suggested,
@@ -234,6 +234,15 @@ export function PlayArt({ play }: { play: Play }) {
               [X(play.hole), Y(los + 8)]
             ];
     paths.push({ color: ART_COLOR.RB, pts });
+    if (play.option) {
+      const lane = X(keeperLane(play));
+      paths.push({ color: ART_COLOR.X, pts: [
+        [X(play.qb.x), Y(play.qb.y)],
+        [X(bx - 1.1 * direction), Y(los - 3.5)],
+        [lane, Y(los)],
+        [lane, Y(los + 6)]
+      ] });
+    }
   }
   const end = (pts: [number, number][]) => {
     const [ax, ay] = pts[pts.length - 2];

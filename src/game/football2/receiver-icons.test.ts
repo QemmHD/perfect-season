@@ -1,7 +1,7 @@
 // Claude (nfl-2 review fix): the name chips' fan-out separates every overlapping pair, not only
 // neighbours in x (a chip at another height between two stacked ones used to hide the overlap).
 import { describe, expect, it } from 'vitest';
-import { fanOut, ICON_HIT } from './ReceiverIcons';
+import { fanOut, ICON_HIT, spaceReceivers } from './ReceiverIcons';
 
 /** every pair whose touch areas would overlap after the fan */
 function overlaps(xs: number[], ys: number[]) {
@@ -36,5 +36,35 @@ describe('fanOut', () => {
   });
   it('leaves chips that already clear each other where they are', () => {
     expect(fanOut([60, 160, 260], [200, 200, 200], 393)).toEqual([60, 160, 260]);
+  });
+});
+
+describe('automatic target spacing', () => {
+  it('leaves open routes in place and centres a stack over the heads', () => {
+    const half = [22, 22, 22];
+    expect(spaceReceivers([60, 160, 260], [130, 130, 130], half, 0, 320)).toEqual([60, 160, 260]);
+    expect(spaceReceivers([160, 160, 160], [130, 130, 130], half, 0, 320)).toEqual([112, 160, 208]);
+    expect(spaceReceivers([88, 88, 88], [76, 131, 186], half, 0, 320)).toEqual([88, 88, 88]);
+  });
+  it('honours full target widths, five-way piles and landscape cutouts', () => {
+    let seed = 27;
+    const roll = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (const [left, right] of [[0, 320], [0, 393], [59, 785]]) {
+      const limit = Math.floor((right - left - 24) / 5);
+      for (let n = 0; n < 100; n++) {
+        const half = Array.from({ length: 5 }, () => Math.min(limit, 44 + Math.floor(roll() * 56)) / 2);
+        const xs = half.map(() => n % 3 ? roll() * right : n % 2 ? 0 : right);
+        const ys = half.map(() => n % 3 ? 60 + Math.round(roll() * 100) : 120);
+        const centres = spaceReceivers(xs, ys, half, left, right);
+        for (const [i, x] of centres.entries()) {
+          expect(x - half[i]).toBeGreaterThanOrEqual(left + 3);
+          expect(x + half[i]).toBeLessThanOrEqual(right - 3);
+          for (let j = 0; j < i; j++) {
+            if (Math.abs(ys[i] - ys[j]) < ICON_HIT)
+              expect(Math.abs(x - centres[j])).toBeGreaterThan(half[i] + half[j] + 2);
+          }
+        }
+      }
+    }
   });
 });

@@ -26,6 +26,7 @@ export function controlMap(burstButton: boolean, touchSkills = false): { state: 
       rows: [
         ['A · B', 'Snap or call an audible.'],
         ['Tray', 'Choose a play. On fourth down you can kick or punt.'],
+        ['Option', 'Open BOOK and pick Read Option. Watch the red ring after the snap. If the end cuts in, tap KEEP to run outside. If he stays wide, wait for the handoff.'],
         ['Read', 'Two deep safeties? Look between them. One deep? Try a crossing route.']
       ]
     },
@@ -37,6 +38,7 @@ export function controlMap(burstButton: boolean, touchSkills = false): { state: 
         ['Ring', 'The QB suggests a read. Orange means tight coverage. You can throw to anyone.'],
         ['Field', 'Drag back on the right and let go to throw.'],
         ['A', 'Run inside the tackles or throw away outside.'],
+        ['B', 'EVADE once per play. Aim with the stick or tap to slip away from pressure. Let the QB plant for a more accurate pass.'],
         ['C', touchSkills ? 'Choose a throw type for drag passes.' : 'Choose touch, bullet or lob.']
       ]
     },
