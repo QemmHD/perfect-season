@@ -16,6 +16,7 @@ import { crowd, sfx, tapHaptic, vibrate } from '../../lib/sound';
 import { radialAt, type ClusterInput } from '../hud/Cluster';
 import { feelCount, haptic } from '../hud/feel';
 import { TAP_PX } from '../hud/gestures';
+import { incoming, Receiving } from './receiving';
 import { readGeometry } from '../hud/geometry';
 import { HeatBar } from '../hud/HeatBar';
 import { PauseButton } from '../hud/PauseButton';
@@ -41,7 +42,7 @@ import type { Progress, RivalLive } from '../progress';
 import { frameAt, Recorder, type Replay, REPLAY_AFTER, REPLAY_BEFORE, REPLAY_SPEED, replayTime, REPLAYS_IN_AUTOPLAY } from '../replay';
 import { WaitLine } from '../Wait';
 import { autoplay, decide, pilot } from './autopilot';
-import { aimPass, callPlay, cancelGather, cancelShoot, crossover, driving, euroStep, jumpRebound, pass, pressShoot, releaseShoot, RIM, RIM_H, spin, step, stepback } from './engine';
+import { aimPass, callPlay, cancelGather, cancelShoot, crossover, driving, euroStep, jumpRebound, pressShoot, releaseShoot, RIM, RIM_H, spin, step, stepback, unrise } from './engine';
 import { afterPossession, CLUTCH, half, type HoopsGame, type Mark, newHoopsGame, POSSESSIONS, practiceStart, startPossession } from './game';
 import { draftedHooper, SPOTS } from './ratings';
 import { type Fx, HoopsRenderer, type Kit } from './render';
@@ -314,8 +315,7 @@ export function Hoops2({
   const [prefs, setPrefs] = useState<TouchPrefs>(() => loadPrefs());
   const [callOpen, setCallOpen] = useState(false);
   const ctlRef = useRef<HTMLDivElement>(null);
-  /** PASS pressed: it leaves after the 120 ms wind-up (game time), as a lob if B is still held */
-  const passPend = useRef<{ at: number; held: boolean } | null>(null);
+  const touch = useMemo(() => new Receiving(), []);
   const pilotRef = useRef(pilot(0.75, seed));
   const fxRef = useRef<Fx>({ swish: 0, shake: 0, crowd: 0, flash: 0, juice: new Juice({ reducedMotion: reducedMotion() }) });
   const slowUntil = useRef(0);
@@ -341,7 +341,7 @@ export function Hoops2({
   };
 
   const next = (g: HoopsGame) => {
-    passPend.current = null;
+    touch.clear();
     setCallOpen(false);
     possRef.current = startPossession(g);
     tipAt.current = performance.now();
@@ -381,7 +381,7 @@ export function Hoops2({
       highlight.current = null;
       replayRef.current = null;
       rec.current.clear();
-      passPend.current = null;
+      touch.clear();
       slowUntil.current = 0;
       whistleAt.current = null;
       pilotRef.current = pilot(0.75, seed);
@@ -804,15 +804,11 @@ export function Hoops2({
           while (acc >= DT) {
             acc -= DT;
             if (p.end) break;
-            if (p.handler !== null && !p.ball && !p.meter && !p.finish) p.target = aimPass(p, stickOnCourt());
-            // PASS's wind-up is over: it goes, a lob if B is still down
-            const pp = passPend.current;
-            if (pp && p.t >= pp.at) {
-              passPend.current = null;
-              pass(p, null, pp.held);
-            }
-            const stick = autoplayHook ? decide(p, pilotRef.current) : stickOnCourt();
             const before = p.handler;
+            const direction = stickOnCourt();
+            if (p.handler !== null && !p.ball && !p.meter && !p.finish) p.target = aimPass(p, direction);
+            touch.apply(p, direction);
+            const stick = autoplayHook ? decide(p, pilotRef.current) : direction;
             step(p, DT, stick, autoplayHook ? undefined : !!stickRef.current?.sprint);
             stepsRun.current++;
             boxRef.current.onStep(p, before);
@@ -900,7 +896,7 @@ export function Hoops2({
   const moveBy = (kind: 'cross' | 'step' | 'spin', side: number) => {
     const p = possRef.current;
     if (!p || p.end || p.handler === null || replayRef.current) return;
-    if (p.meter && !p.meter.gather) return; // already in the air
+    if (p.meter && !p.meter.gather && !p.finish && !unrise(p)) return; // already in the air
     const drive = driving(p);
     cancelGather(p);
     if (p.meter || p.finish || p.ball) return;
@@ -923,6 +919,11 @@ export function Hoops2({
         if (jumpRebound(p)) tapHaptic(8);
         return;
       }
+      if (touch.beginShot(p)) {
+        setCallOpen(false);
+        tapHaptic(6);
+        return;
+      }
       if (p.handler === null || p.bodies[p.handler].h > 0.15) return;
       setCallOpen(false);
       // the gather starts on touch-down, timed from the touch; it leaves the floor at 125 ms
@@ -930,11 +931,16 @@ export function Hoops2({
       return;
     }
     if (!p || p.end) return;
+    // Some browsers batch a short swipe into pointerup. The tracker emits it
+    // exactly once, either here on the move or with the final position on lift.
+    if (e.phase !== 'move' || (e.dist ?? 0) >= TAP_PX) touch.clearShot();
+    if (e.gesture?.kind === 'swipe') {
+      const d = e.gesture.dir;
+      moveBy(d === 'D' ? 'step' : d === 'U' ? 'spin' : 'cross', d === 'L' ? -1 : d === 'R' ? 1 : stickSide());
+      return;
+    }
     if (e.phase === 'move') {
-      if (e.gesture?.kind === 'swipe') {
-        const d = e.gesture.dir;
-        moveBy(d === 'D' ? 'step' : d === 'U' ? 'spin' : 'cross', d === 'L' ? -1 : d === 'R' ? 1 : stickSide());
-      } else if ((e.dist ?? 0) >= TAP_PX && p.meter?.gather) cancelGather(p); // drifting: not a tap, not yet a swipe
+      if ((e.dist ?? 0) >= TAP_PX && p.meter?.gather) cancelGather(p);
       return;
     }
     if (e.phase === 'cancel') {
@@ -952,13 +958,11 @@ export function Hoops2({
   };
   const onB = (e: ClusterInput, p: Possession | null) => {
     if (e.phase === 'down') {
-      if (!p || p.end || p.handler === null || p.ball || pausedRef.current || replayRef.current) return;
+      if (!p || p.end || pausedRef.current || replayRef.current || !touch.beginPass(p, stickOnCourt())) return;
       setCallOpen(false);
-      passPend.current = { at: p.t + 0.12, held: true };
       tapHaptic(8);
-    } else if (e.phase === 'up') {
-      if (passPend.current) passPend.current.held = false;
-    } else if (e.phase === 'cancel') passPend.current = null;
+    } else if (e.phase === 'up' && p) touch.liftPass(p, stickOnCourt());
+    else if (e.phase === 'cancel') touch.clearPass();
   };
   const pickCall = (id: string) => {
     setCallOpen(false);
@@ -993,10 +997,10 @@ export function Hoops2({
     if (replayRef.current) return endReplay();
     const p = possRef.current;
     const canvas = canvasRef.current;
-    if (!p || !canvas || p.end || p.handler === null || p.ball || pausedRef.current) return;
+    if (!p || !canvas || p.end || pausedRef.current || (p.handler === null && !incoming(p))) return;
     const r = canvas.getBoundingClientRect();
     const target = renderer.teammateAt(p, ((x - r.left) * renderer.W) / r.width, ((y - r.top) * renderer.H) / r.height, 26 / renderer.zoom);
-    if (target !== null) pass(p, target);
+    if (target !== null) touch.beginPass(p, null, target);
   };
   const courtPtr = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
   const onStick = (o: StickOut) => {
@@ -1004,7 +1008,7 @@ export function Hoops2({
   };
   useInputInterrupt(() => {
     stickRef.current = null;
-    passPend.current = null;
+    touch.clear();
     courtPtr.current = null;
     setCallOpen(false);
     const p = possRef.current;
@@ -1016,10 +1020,10 @@ export function Hoops2({
     if (!game || game.over) return;
     setCallOpen(false);
     setSheet(true);
+    touch.clear();
     if (online || pausedRef.current) return;
     pausedRef.current = true;
     timers.current.pause();
-    passPend.current = null;
     const p = possRef.current;
     if (p && !p.end) cancelGather(p);
     crowd.stop(0.3);
@@ -1145,13 +1149,16 @@ export function Hoops2({
           />
           <ul className="ps-hud-help">
             <li>
-              <b>LEFT THUMB</b> anywhere low: move · past the ring: sprint
+              <b>LEFT THUMB</b> move low on the screen · push past the ring to sprint
             </li>
             <li>
-              <b>SHOOT</b> hold, let go at the top · tap: pump fake · swipe: cross, step-back, spin (euro-step on a drive)
+              <b>SHOOT</b> hold and release at the top · tap to fake · swipe sideways to cross or euro-step, up to spin, down to step back
             </li>
             <li>
-              <b>PASS</b> to the man you aim at · hold: lob · or tap a teammate
+              <b>PASS</b> aim and tap · hold to lob · or tap a teammate
+            </li>
+            <li>
+              <b>ON THE CATCH</b> hold SHOOT just before it arrives or tap PASS to swing it on
             </li>
             <li>
               <b>CALL</b> SCREEN · CUT · ISO (clears out for your star)

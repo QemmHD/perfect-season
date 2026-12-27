@@ -177,6 +177,8 @@ export interface BallFlight {
   t1: number;
   arc: number;
   who: number;
+  /** Passer for assist credit and interception risk, independent of animation. */
+  passer?: number;
   make?: boolean;
   points?: number;
   shot?: ShotKind;

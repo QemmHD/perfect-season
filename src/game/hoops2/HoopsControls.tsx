@@ -3,7 +3,7 @@
 // and turns the inputs into engine calls.
 //
 // | Context            | A (gold)                                   | B (teal)            | C (glass)                 |
-// | Offense, ball      | SHOOT: hold and let go · tap = pump fake ·  | PASS: 120 ms wind-up | CALL: SCREEN / CUT / ISO  |
+// | Offense, ball      | SHOOT: hold and let go · tap = pump fake ·  | PASS: tap / hold lob | CALL: SCREEN / CUT / ISO  |
 // |                    | swipe = cross / step-back / spin (euro)     | held = lob          |                           |
 // | Rebound race       | BOARD: jump on down                         | hidden              | hidden                    |
 // | Dead ball          | tap: skip the replay                        | dimmed              | dimmed                    |
@@ -14,6 +14,7 @@ import { Stick } from '../StickPad';
 import type { StickOut } from '../stick';
 import { PUMP_EVERY, pumpFake, unrise } from './engine';
 import type { Possession } from './types';
+import { incoming } from './receiving';
 
 export type HoopsCtx = 'offense' | 'board' | 'dead';
 
@@ -111,8 +112,8 @@ export function liftShoot(p: Possession, tap: boolean): 'pump' | 'wait' | 'relea
 export function offOf(p: Possession | null, replaying: boolean): string {
   const dead = !p || !!p.end || replaying;
   const out: string[] = [];
-  if (dead || (p.handler === null && p.ball?.kind !== 'loose') || p.meter?.off !== undefined) out.push('a');
-  if (dead || p.handler === null || !!p.ball || !!p.meter || !!p.finish) out.push('b');
+  if (dead || (p.handler === null && p.ball?.kind !== 'loose' && !incoming(p)) || p.meter?.off !== undefined) out.push('a');
+  if (dead || ((p.handler === null || !!p.ball) && !incoming(p)) || !!p.meter || !!p.finish) out.push('b');
   if (dead || p.handler === null || !!p.ball || (!!p.meter && !p.meter.gather) || !!p.finish || p.t < (p.callReadyAt ?? 0)) out.push('c');
   return out.join(' ');
 }

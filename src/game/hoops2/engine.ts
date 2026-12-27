@@ -667,7 +667,7 @@ export function cancelGather(p: Possession): boolean {
     p.meter = null;
     return true;
   }
-  if (p.finish && p.t < p.finish.tUp && b.h === 0 && b.vh === 0 && p.finish.kind !== 'oop') {
+  if (p.finish && p.t < p.finish.tUp && p.meter?.off === undefined && b.h === 0 && b.vh === 0 && p.finish.kind !== 'oop') {
     p.finish = null;
     p.meter = null;
     act(b, 'dribble', p.t);
@@ -689,7 +689,8 @@ export const PUMP_T = 0.34;
 export function pumpFake(p: Possession): boolean {
   if (p.handler === null || p.ball || p.end) return false;
   const h = p.bodies[p.handler];
-  if (h.h > 0.05 || (p.meter && !p.meter.gather) || (p.finish && !(p.t < p.finish.tUp))) return false;
+  const loadingFinish = p.finish && p.t < p.finish.tUp && p.meter?.off === undefined;
+  if (h.h > 0.05 || (p.meter && !p.meter.gather && !loadingFinish) || (p.finish && !loadingFinish)) return false;
   cancelGather(p);
   if (p.t - (h.pumpAt ?? -9) < PUMP_EVERY) return false;
   h.pumpAt = p.t;
@@ -920,6 +921,7 @@ export function pass(p: Possession, to: number | null, lob = false) {
   const flight = oop ? Math.max(0.55, dist(h, lead) / 30) : Math.max(0.2, dist(h, lead) / lerp(36, 50, rate(h.p.pas))) * (high ? 1.35 : 1);
   p.ball = {
     kind: oop ? 'lob' : 'pass',
+    passer: h.idx,
     from: { cx: h.cx, cz: h.cz, h: 4.6 },
     to: { cx: lead.cx, cz: lead.cz, h: oop ? RIM_H + 1.5 : 4.4 },
     t0: p.t,
@@ -964,9 +966,9 @@ function bestOpen(p: Possession, h: Body): number | null {
 }
 
 /** The teammate the stick points at (screen direction already turned into court dx, dz). */
-export function aimPass(p: Possession, dir: Pt | null): number | null {
-  if (p.handler === null) return null;
-  const h = p.bodies[p.handler];
+export function aimPass(p: Possession, dir: Pt | null, source = p.handler): number | null {
+  if (source === null) return null;
+  const h = p.bodies[source];
   if (!dir || Math.hypot(dir.cx, dir.cz) < 0.3) return bestOpen(p, h);
   const d = unit(dir);
   let best: number | null = null;
@@ -1428,7 +1430,9 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
           const lofted = ball.kind === 'lob' || !!ball.high;
           if (dist(d, at) < (lofted ? 1.1 : 1.4) + 0.25 * p.defIQ) {
             ball.tried.push(d.idx);
-            const passer = p.bodies.find((b) => b.side === 'O' && b.act === 'pass');
+            // A skip pass can outlast the throwing animation. Keep the true
+            // passer's skill on it, even after a one-touch pass.
+            const passer = ball.passer === undefined ? undefined : p.bodies[ball.passer];
             const dimer = passer ? (1 - 0.4 * badgeMult(passer.p, 'dimer')) * lerp(1.4, 0.6, rate(passer.p.pas)) : 1;
             if (r() < (0.03 + 0.16 * rate(d.p.stl, 40, 99)) * dimer * (lofted ? 0.5 : 1) * (1 + 0.6 * p.defIQ)) {
               p.events.push('int:' + d.idx);
