@@ -15,7 +15,8 @@ import { drawGroundMark } from '../pixel/ground';
 import { courtTexture, type FieldTex } from '../pixel/persp';
 import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import * as P from '../pixel/poses';
-import { meterPosition, timingLabel } from './timing';
+import { timingLabel } from './timing';
+import { drawWall, meterView, wallAt, type MeterView } from './shot-read';
 import type { Pose } from '../pixel/rig';
 import { AT_RIM, type Anim, animOf, dribbleArm, hangOf, lookFor, type Memo, spins360 } from '../pixel/select-nba';
 import { heaviness, leanForward, sprintLean, widen } from '../pixel/style';
@@ -131,7 +132,7 @@ export class HoopsRenderer {
   /** the live shot % under the ball handler and over a pass target (off in replays and the autopilot) */
   showOdds = true;
   /** the last shot meter, kept a moment after the release to show how it went */
-  private meterShown: { idx: number; t0: number; top: number; green: number; until: number; frac: number; greened: boolean | null } | null = null;
+  private meterShown: MeterView | null = null;
 
   constructor(
     private theme: CourtTheme,
@@ -520,6 +521,15 @@ export class HoopsRenderer {
       const tall = (drawnHeight('nba', b.p.ht) / 12) * f.s;
       drawGroundMark(ctx, { x: f.x, y: f.y, shoulderPx: shoulderWidthPx(b.p.ht, b.p.wt, tall), pitch: pitchAt(this.c3, b.cx, b.cz), lift: b.h / (b.p.ht / 12) });
     }
+    // A brief mark on the floor where a set defender just stopped
+    // the drive. Paint it under the athletes and keep the overlay clear.
+    if (!this.replay && this.showOdds && p.handler !== null) {
+      const wall = wallAt(p);
+      if (wall) {
+        const h = p.bodies[p.handler];
+        drawWall(ctx, this.at(wall.cx, wall.cz), this.at(h.cx, h.cz), Math.sin(pitchAt(this.c3, wall.cx, wall.cz)));
+      }
+    }
     // the ball's shadow
     const bsh = this.at(bp.cx, bp.cz);
     ctx.fillStyle = 'rgba(30,14,6,0.35)';
@@ -679,32 +689,16 @@ export class HoopsRenderer {
   }
 
   private drawMeter(ctx: CanvasRenderingContext2D, p: Possession, real: number, heads: Record<number, { x: number; y: number; right: number }>) {
-    // Passing out of a layup leaves no shot to grade.
-    if (p.ball?.dish) {
-      this.meterShown = null;
-      return;
-    }
-    const m = p.meter;
-    if (m && p.handler !== null) {
-      const frac = meterPosition(m.top, p.t - m.t0, m.off);
-      this.meterShown = { idx: p.handler, t0: m.t0, top: m.top, green: m.green, until: Infinity, frac, greened: m.off !== undefined ? !!m.greened : null };
-    } else if (this.meterShown && this.meterShown.until === Infinity) {
-      // A canceled hold has no release result to display.
-      if (!p.lastShot && !p.ball && !p.finish) { this.meterShown = null; return; }
-      // just released (the engine let go of the meter): hold the result a moment
-      const ls = p.lastShot;
-      if (ls) this.meterShown.frac = meterPosition(this.meterShown.top, 0, ls.off);
-      this.meterShown.greened = ls ? ls.greened : false;
-      this.meterShown.until = real + 0.7;
-    }
-    const ms = this.meterShown;
+    const ms = this.replay ? null : meterView(p, real, this.meterShown);
+    this.meterShown = ms;
     if (!ms) return;
-    if (ms.until !== Infinity && real > ms.until) {
-      this.meterShown = null;
-      return;
-    }
-    const head = heads[ms.idx];
+    const head = heads[ms.player.idx];
     if (!head) return;
+    // Coverage and release timing are separate. Keep the green slice
+    // intact. An orange or red edge means a hand can still force a miss.
+    const live = p.meter ? contestOf(p, ms.player) : null;
+    const grade = p.meter && live ? (p.meter.kind === 'layup' ? live : closeoutCap(live, p.meter.room)) : p.lastShot?.contest;
+    const pressure = grade === 'heavy' || grade === 'smothered' ? CONTEST_COLOR[grade] : null;
     // a 2K-style arch over his head: it fills from the left end as he rises, the green slice sits
     // where the top of his jump lands, near the right end
     const R = Math.max(26, Math.round(Math.min(this.W, this.H) * 0.09));
@@ -728,7 +722,7 @@ export class HoopsRenderer {
     ctx.lineCap = 'butt';
     // the case: a dark edge, a light rim, a deep track
     band(A0 - 0.05, A0 + SW + 0.05, R, th + 5, '#05070d');
-    band(A0 - 0.03, A0 + SW + 0.03, R, th + 2, '#e8ecf5');
+    band(A0 - 0.03, A0 + SW + 0.03, R, th + (pressure ? 3.5 : 2), pressure ?? '#e8ecf5');
     band(A0, A0 + SW, R, th, '#1a2235');
     // the green slice at its true size (a let-go inside it is a green), with bright marks just
     // outside the track; a sliver under a heavy contest is drawn as the sliver it is
@@ -770,13 +764,11 @@ export class HoopsRenderer {
     if (ms.greened && ms.until !== Infinity) {
       const k = Math.min(1, (real - (ms.until - 0.7)) / 0.35);
       band(A0, A0 + SW, R, th, 'rgba(62,240,122,' + (0.9 * (1 - k * 0.5)).toFixed(2) + ')');
-      if (k < 1) band(A0 - 0.1, A0 + SW + 0.1, R + 4 + k * R * 0.6, 3 * (1 - k) + 1, 'rgba(160,255,190,' + (1 - k).toFixed(2) + ')');
+      if (k < 1 && !this.reduced) band(A0 - 0.1, A0 + SW + 0.1, R + 4 + k * R * 0.6, 3 * (1 - k) + 1, 'rgba(160,255,190,' + (1 - k).toFixed(2) + ')');
     }
     ctx.restore();
     // the contest grade over his head while he rises
-    if (p.meter && p.handler === ms.idx) {
-      const live = contestOf(p, p.bodies[ms.idx]);
-      const grade = p.meter.kind === 'layup' ? live : closeoutCap(live, p.meter.room);
+    if (p.meter && grade) {
       this.chip(CONTEST_TEXT[grade], head.x, cy - R - th - 18, CONTEST_COLOR[grade], 6);
       if (p.meter.style) this.chip(p.meter.style === 'catch' ? 'CATCH & SHOOT' : p.meter.style === 'pullup' ? 'MOVING SHOT' : 'SET SHOT', head.x, cy - R - th - 34, '#d6e5ed', 5);
     } else if (result && p.lastShot) {

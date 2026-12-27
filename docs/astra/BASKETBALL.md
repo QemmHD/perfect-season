@@ -128,10 +128,48 @@ Run from the repository root.
 ```sh
 PS_HOOPS_GAMES=36 PS_STRATEGIES=mixed npx vite-node scripts/audit_astra_hoops.ts
 PS_HOOPS_LEVELS=pro PS_HOOPS_GAMES=35 PS_STRATEGIES=stepback,kick,mixed npx vite-node scripts/audit_astra_hoops.ts
-npx vitest run src/game/hoops2/{reads,camera,receiving,footwork,finish,box,gameplay,controls,golden,determinism,ratings-matter}.test.ts
+npx vitest run src/game/hoops2/{reads,shot-read,camera,receiving,footwork,finish,box,gameplay,controls,golden,determinism,ratings-matter}.test.ts
 ```
 
 On a phone, check a stationary jab, diagonal release, early lift on an incoming pass, a quick swing, a manual pass across a blocked lane and a closeout against a step-back. Check both input modes and rotate once with a pass in flight. Browser input tests cannot measure physical thumb feel, speaker output or haptics.
+
+## Shot reads on a phone
+
+Codex (OpenAI) · 27 December 2026 · measured against `ea236b0`.
+
+- The percentage under the dribbler estimates a shot taken now with an ordinary release. A defender sprinting across the shooter can miss the closeout. A set defender or a big waiting at the rim can change a likely dunk into a much riskier finish. The pass target's number continues to account for the time the pass spends in the air.
+- Two short orange arcs mark the front of a defender who has actually stopped a drive. Attack a shoulder, change direction or pass. The mark disappears on separation, a successful power move, a shot or a pass. It stays off during replays.
+- The shot meter keeps the original green timing window. Its rim turns orange under heavy coverage and red when smothered. The text still identifies coverage even if the colors look similar. Good timing can beat a late defender, but a set defender can still get a hand on the ball.
+- After an offensive rebound, canceling a second attempt clears the meter. The previous shot can no longer supply a grade. Reduced motion skips the expanding green ring.
+
+[Engine](../../src/game/hoops2/engine.ts) shares the gather thresholds, finish ratings, wall strength, block risk, shot pressure, step-back cost and release curve between the preview and scoring. The old preview used different distance, speed and angle cutoffs. It could also pick the higher of two dunk ratings, even for the other type of finish. The preview now averages the possible outcomes of a contested gather, checks for a helper at the rim and projects a defender's closing distance. It samples four mirrored release offsets within ±70 ms. It interpolates spacing pressure between whole defenders for display. The scoring path retains the exact curve and the same draws from the seeded random stream.
+
+[Shot reads](../../src/game/hoops2/shot-read.ts) and [renderer](../../src/game/hoops2/render.ts) store presentation state outside the possession. [Tests](../../src/game/hoops2/shot-read.test.ts) cover canceled attempts, wall geometry, shots near the finish threshold, spacing and repeat reads. This change adds no new controls, difficulty offsets, simulation rules or save fields. It leaves the exact game fixtures intact.
+
+**Mobile references.** [NBA 2K Mobile's Season 8 announcement](https://www.nba2kmobile.com/news/nba-2k-mobile-news-lace-up-for-season-8) connects its shot meter, floor meter and real-time shot feedback. [Dunk City Dynasty's December 2025 update](https://www.dunkcitymobile.com/news/update/20251223/41022_1278144.html) distinguishes dunk contests from contested pull-ups. The two arcs, odds estimator, coverage edge and tests are original Perfect Season work. The references describe design goals and mechanic distinctions.
+
+### Calibration checks
+
+A V8 check paired identical pre-shot states with both estimates and the same scored result. The first set used synthetic teams with every skill at 55, 75 or 95 against fixed 75 defense. These are skill values. Actual cards have different attributes at the same collectible OVR. Each matchup ran six 16-possession games per strategy and difficulty, 6,912 possessions and 7,272 attempts including offensive boards. The strategies were a quick standing release at 0.3 seconds, an attack toward the arc, a step-back, a straight drive, a crossover drive and a kick-out. Pro 75 vs 75 had multiple stops on 91 of 96 direct drives and 10 of 96 crossover drives.
+
+| Offensive skills | Shots | Old estimate | Revised estimate | Made |
+| --- | ---: | ---: | ---: | ---: |
+| 55 | 2,379 | 34.8% | 23.7% | 20.2% |
+| 75 | 2,585 | 56.5% | 41.5% | 37.9% |
+| 95 | 2,308 | 74.2% | 65.1% | 67.2% |
+
+A separate check used 18 pairs of varied synthetic lineups, one 16-possession game at each setting per pair. Mean squared error against make or miss fell from 0.237 to 0.206 across 1,228 shots and fell at each difficulty. The aggregate estimate moved from 50.5% to 40.8% against 39.3% made. The midrange subset alone was essentially flat at 0.196 to 0.197. These are forecasts. Individual releases, late rotations and changing angles can differ sharply from the displayed number.
+
+| Difficulty | Shots | Old estimate | Revised estimate | Made | Points per possession |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rookie | 305 | 63.7% | 50.7% | 50.2% | 1.358 |
+| Pro | 307 | 52.5% | 41.8% | 42.7% | 1.153 |
+| All-Star | 314 | 44.0% | 36.2% | 31.8% | 0.861 |
+| Legend | 302 | 42.0% | 34.5% | 32.5% | 0.816 |
+
+For reproduction, use [harness.ts](../../src/game/hoops2/harness.ts) with the 60 Hz `humanStep` loop, `pressShoot(p, { provisional: true })` and [hoopsDefense](../../src/game/difficulty.ts). Set `tag` to `astra:check:` plus game index 0–5, or `astra:read:` plus index 0–17 for the separate mixed-strategy check. Use `synthSquad('hold' + (31 + i)).five` vs `synthSquad('fresh' + (45 + i)).five` in the latter. Seed the game with `tag` and the human strategy with `tag + ':' + game.done`. Replace that possession's release error with `0.14 * rng(hashString('time:' + tag + ':' + game.done))() - 0.07`. Record the estimate immediately before each press. Pair it with the next new `lastShot` including blocked shots. Both runs used uniform errors to check the estimator's own assumption. Real thumb timing varies.
+
+The focused V8 checks included all 30 recorded games and a mock Canvas exercise of 120 shot sequences across 320 × 568, 393 × 852 and their landscape counterparts. They checked scheduling, meter drawing calls and cancellation. They cannot establish real iPhone performance or visual quality. Check a direct drive, a crossover past help, a late rotation, a canceled putback and a step-back on an iPhone with and without reduced motion.
 
 ## Compatibility for Claude and future updates
 
