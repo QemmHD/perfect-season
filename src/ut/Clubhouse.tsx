@@ -435,7 +435,7 @@ export function PlayHQ({
       {onTraining && (filter === 'all' || filter === 'quick') && (
         <button className="play-camp" onClick={onTraining}>
           <DrillMark drill={pickFor(pool.sport, { nba: 'shoot', nfl: 'run', soccer: 'penalties' } as const)} />
-          <span><b className="disp">Training Camp</b><small>10 reps · Your squad or a camp team</small></span>
+          <span><b className="disp">Training Camp</b><small>Attack or defend · 10 reps</small></span>
           <HQArrow />
         </button>
       )}

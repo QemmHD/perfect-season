@@ -1,4 +1,5 @@
 import { watchCatalog } from './admin/catalog-net';
+import { rememberUtReturn } from './ut/return-view';
 import { startNumberedSync } from './ut/numbered-sync';
 import { startCloudSaving } from './lib/cloud-save';
 import { clearCheckpoint, readCheckpoint, writeCheckpoint, SAVE_WARNING } from './lib/recovery';
@@ -190,7 +191,9 @@ export function App() {
   const [screen, setScreen] = useState<Screen>('tab');
   const [campFrom, setCampFrom] = useState<'home' | 'ut' | 'squad'>('home');
   const [trialCard, setTrialCard] = useState<ClubCard>();
-  const openCamp = (from: 'home' | 'ut' | 'squad', card?: ClubCard) => {
+  const [campDefense, setCampDefense] = useState(false);
+  const openCamp = (from: 'home' | 'ut' | 'squad', card?: ClubCard, defense = false) => {
+    setCampDefense(defense);
     setTrialCard(card);
     sfx.select();
     setCampFrom(from);
@@ -1003,7 +1006,7 @@ export function App() {
     );
   } else if (screen === 'training') {
     viewId = 'training'; enter = 'up';
-    body = <React.Suspense fallback={<ScreenLoading label="Opening Training Camp…" />}><Training trial={trialCard} profile={profile} autoplay={AUTOPLAY} fromClub={campFrom !== 'home'} useSquad={campFrom === 'squad'} onExit={() => campFrom === 'home' ? goTab('home') : setScreen('ut')} /></React.Suspense>;
+    body = <React.Suspense fallback={<ScreenLoading label="Opening Training Camp…" />}><Training startOnDefense={campDefense} trial={trialCard} profile={profile} autoplay={AUTOPLAY} fromClub={campFrom !== 'home'} useSquad={campFrom === 'squad'} onExit={() => campFrom === 'home' ? goTab('home') : setScreen('ut')} /></React.Suspense>;
   } else if (screen === 'ut') {
     viewId = 'ut';
     enter = 'up';
@@ -1285,7 +1288,13 @@ export function App() {
           )}
         </Sheet>
       )}
-      {modal === 'howto' && <HowToSheet onClose={() => setModal(null)} />}
+      {modal === 'howto' && <HowToSheet onClose={() => setModal(null)} starter={!!profile.ut.starterClaimed} go={destination => {
+        if (destination === 'attack' || destination === 'defense') openCamp('home', undefined, destination === 'defense');
+        else {
+          rememberUtReturn(destination);
+          openUltimate();
+        }
+      }} />}
       {modal === 'binder' && <Binder collection={profile.collection ?? {}} onClose={() => setModal(null)} />}
       {modal === 'fav' && <FavSheet first={favFirst.current} onClose={() => setModal(null)} />}
       {modal === 'name' && (

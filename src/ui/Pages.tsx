@@ -1,3 +1,4 @@
+import { Playbook, type Jump } from './Playbook';
 import { ModelSwitch } from '../game/hud/ModelSwitch';
 import { CameraSwitch } from '../game/hud/CameraSwitch';
 import { ArrowMark, DrillMark } from '../evolution/Marks';
@@ -178,7 +179,7 @@ export function HomePage(props: {
         </div>
         <div className="evo-home-actions">
           {props.checkpoint && <button className="continue-card" onClick={props.onResume} aria-label="Continue saved run"><span className="continue-orbit" aria-hidden="true"><ArrowMark/></span><span><small className="eyebrow">YOUR RUN IS WAITING</small><b className="disp">PICK UP THE LEGACY</b><em>{props.checkpoint.screen === 'draft' ? props.checkpoint.count + '/' + ROUNDS + ' drafted' : props.checkpoint.wins + ' wins · ' + (props.checkpoint.screen === 'playoffs' ? pick({ nba: 'Playoffs', nfl: 'Playoffs', soccer: 'Cup' }) : 'Season')} · {props.checkpoint.mode}</em></span><i>›</i></button>}
-          <button className="training-entry" onClick={props.onTraining}><span className="training-crosshair" aria-hidden="true"><DrillMark drill="shoot"/></span><span><b className="disp">TRAINING CAMP</b><small>{pick({ nba: 'Shooting, finishing & moves', nfl: 'Passing, rushing & kicks', soccer: 'Finishing & set pieces' })}</small></span><i><ArrowMark/></i></button>
+          <button className="training-entry" onClick={props.onTraining}><span className="training-crosshair" aria-hidden="true"><DrillMark drill="shoot"/></span><span><b className="disp">TRAINING CAMP</b><small>{pick({ nba: 'Shoot, drive & play defense', nfl: 'Pass, rush & stop a drive', soccer: 'Score, defend & save penalties' })}</small></span><i><ArrowMark/></i></button>
         </div>
         <div className="modes" role="group" aria-label="Game mode">
           {MODES.map((m) => (
@@ -522,106 +523,98 @@ export function SettingsSheet(props: { profile: Profile; onChange: (k: 'sound' |
   );
 }
 
-export function HowToSheet({ onClose }: { onClose: () => void }) {
+export function HowToSheet({ onClose, go, starter }: { onClose: () => void; go: Jump; starter: boolean }) {
   return (
-    <Sheet label="How to play" onClose={onClose}>
-      {(close) => (
+    <Playbook onClose={onClose} go={go} starter={starter}>
+      {pick({
+        nfl: (
         <>
-          <h2 className="disp">How to play</h2>
-          {pick({
-            nfl: (
-            <>
-              <p>
-                <b>Spin</b> for a random NFL team and decade. Pick anyone who played for them then: a quarterback, running back, receiver or tight end, or a defender. Eight rounds fill QB, RB, WR, TE, FLEX (any back, receiver or tight end) and the defense: DL (a lineman), LB (a linebacker) and DB (a corner or a safety).
-              </p>
-              <p>
-                Players bring their per-game yards and touchdowns from their years with that team in that decade; defenders their sacks, tackles and interceptions a season, Pro Bowls and All-Pro years. Your team is scored on passing, rushing, receiving and defense against a near-perfect lineup, and a weak spot drags the whole team down.
-              </p>
-              <p>
-                <b>Every era counts the same.</b> The list shows real stats, but each player is scored against the league in his own seasons: 250 passing yards a game meant more in 1977 than it does now, and a defender is ranked among the defenders of his own seasons. Positions are scored on one scale, so an all-time tight end or linebacker is worth as much as an all-time quarterback.
-              </p>
-              <p>
-                You get <b>1 free team respin and 1 free decade respin</b> per draft. Tap two players on the field to swap their spots.
-              </p>
-              <p>
-                Then the <b>17-game season</b> plays out, every score on the schedule. Win 10 or more to make the playoffs: four one-game rounds against real playoff teams, the better record at home and the Super Bowl on neutral ground. Tap any round to scout the other team. Go 17–0, then win all four, for a <b>Perfect Season</b>.
-              </p>
-            </>
-            ),
-            nba: (
-            <>
-              <p>
-                <b>Spin</b> for a random NBA team and decade. Pick any player who played for them then, and place him at a position he actually played. Five rounds fill PG, SG, SF, PF and C.
-              </p>
-              <p>
-                Each player brings his per-game points, rebounds, assists, steals and blocks from his years with that team in that decade. Your team is scored against a near-perfect lineup, and a weak category drags the whole team down.
-              </p>
-              <p>
-                <b>Every era counts the same.</b> The list shows real stats, but your team is scored on how each player compared with the league in his own seasons. Games in the 1960s were faster, with far more rebounds to grab, so 25 rebounds then is worth less than 25 today. A player who appeared in only a few games for a team is valued closer to his usual level, not his best night.
-              </p>
-              <p>
-                You get <b>1 free team respin and 1 free decade respin</b> per draft. Tap two players on the court to swap their spots.
-              </p>
-              <p>
-                Then the <b>82-game season</b> plays out. Win 50 or more to make the playoffs: four best-of-7 series against real all-time great teams, each game a little more likely to go to the better team, with home court to the better record. Tap any series to scout the other team’s five and your odds. Go 82–0, then 16–0, for a <b>Perfect Season</b>.
-              </p>
-            </>
-            ),
-            soccer: (
-            <>
-              <p>
-                <b>Spin</b> for a random club and decade. Pick anyone who played for them then, at a position he actually played. Eight rounds fill GK, CB, FB, DM/CM (a holder or a central midfielder), CM/AM, W, ST and a FLEX (any outfielder).
-              </p>
-              <p>
-                Each player brings his goals and assists a season (a keeper his clean sheets) and his rating for that club in that decade. Your team is scored on attack, midfield, defense and goalkeeping against a near-perfect lineup, and a weak area drags the whole team down.
-              </p>
-              <p>
-                <b>Every era counts the same.</b> Ratings compare each player with his league in his own seasons. From 2012–13 the stats are real league numbers; before that a line is the player’s club spell and an estimated rating.
-              </p>
-              <p>
-                You get <b>1 free club respin and 1 free decade respin</b> per draft. Tap two players on the pitch to swap their spots.
-              </p>
-              <p>
-                Then the <b>38-game league season</b> plays out: three points a win, one a draw. Win 22 or more to reach the cup: four one-game knockout rounds against the great sides of the last fourteen years, level after 90 minutes goes to penalties, and the Final on neutral ground. Go 38–0, then win all four inside 90 minutes, for a <b>Perfect Season</b>.
-              </p>
-            </>
-            ),
-          })}
-          {NET_ON ? (
-            <>
-              <p>
-                <b>Head to Head:</b> you and a real player draft from the same team and decade each round, taking turns going first, with 25 seconds a pick. The better team wins. If no one is searching after 30 seconds, you play the AI instead. To play a friend, make a code and send it.
-              </p>
-              <p>
-                <b>Ranks:</b> your best Classic, Blind and first Daily run, plus your head-to-head wins, go on the global leaderboards automatically.
-              </p>
-            </>
-          ) : (
-            <p>
-              <b>1 vs 1:</b> you and the AI pick from the same team and decade each round and take turns going first. You always start against Rookie, a coin flip decides against Pro, and Legend always starts.
-            </p>
-          )}
           <p>
-            <b>Rarity:</b> the best player lines are Rare, Epic or Legendary{pick({ nba: ' (about 1 in 200)', nfl: '', soccer: '' })}. Draft a Legendary for the big moment.
+            <b>Spin</b> for a random NFL team and decade. Pick anyone who played for them then: a quarterback, running back, receiver or tight end, or a defender. Eight rounds fill QB, RB, WR, TE, FLEX (any back, receiver or tight end) and the defense: DL (a lineman), LB (a linebacker) and DB (a corner or a safety).
           </p>
           <p>
-            <b>After the season:</b> the draft report grades every pick against the best one there was. Then take the same team into the <b>Legends Gauntlet</b>: eight of the greatest teams ever, one live game at a time, with three lives. A new eight every week.
+            Players bring their per-game yards and touchdowns from their years with that team in that decade; defenders their sacks, tackles and interceptions a season, Pro Bowls and All-Pro years. Your team is scored on passing, rushing, receiving and defense against a near-perfect lineup, and a weak spot drags the whole team down.
           </p>
           <p>
-            <b>Binder:</b> every player you draft is a card you keep. Finish a team-decade’s set (its {pick({ nba: 'five best players', nfl: 'five best on offense and best DL, LB and DB', soccer: 'best keeper and seven best outfielders' })}) for coins. Press and hold a card on the {FLOOR} to look closer.
+            <b>Every era counts the same.</b> The list shows real stats, but each player is scored against the league in his own seasons: 250 passing yards a game meant more in 1977 than it does now, and a defender is ranked among the defenders of his own seasons. Positions are scored on one scale, so an all-time tight end or linebacker is worth as much as an all-time quarterback.
           </p>
           <p>
-            <b>Every day:</b> open the daily chest (it grows for 7 days in a row) and finish three missions for coins and XP.
+            You get <b>1 free team respin and 1 free decade respin</b> per draft. Tap two players on the field to swap their spots.
           </p>
           <p>
-            <b>Boosters</b> (from level 2): Double Pick takes two players from one team, Trade swaps a teammate for someone better, Prime upgrades a player to his best-ever decade.
+            Then the <b>17-game season</b> plays out, every score on the schedule. Win 10 or more to make the playoffs: four one-game rounds against real playoff teams, the better record at home and the Super Bowl on neutral ground. Tap any round to scout the other team. Go 17–0, then win all four, for a <b>Perfect Season</b>.
           </p>
-          <button className="btn primary" onClick={() => close()}>
-            GOT IT
-          </button>
         </>
+        ),
+        nba: (
+        <>
+          <p>
+            <b>Spin</b> for a random NBA team and decade. Pick any player who played for them then, and place him at a position he actually played. Five rounds fill PG, SG, SF, PF and C.
+          </p>
+          <p>
+            Each player brings his per-game points, rebounds, assists, steals and blocks from his years with that team in that decade. Your team is scored against a near-perfect lineup, and a weak category drags the whole team down.
+          </p>
+          <p>
+            <b>Every era counts the same.</b> The list shows real stats, but your team is scored on how each player compared with the league in his own seasons. Games in the 1960s were faster, with far more rebounds to grab, so 25 rebounds then is worth less than 25 today. A player who appeared in only a few games for a team is valued closer to his usual level, not his best night.
+          </p>
+          <p>
+            You get <b>1 free team respin and 1 free decade respin</b> per draft. Tap two players on the court to swap their spots.
+          </p>
+          <p>
+            Then the <b>82-game season</b> plays out. Win 50 or more to make the playoffs: four best-of-7 series against real all-time great teams, each game a little more likely to go to the better team, with home court to the better record. Tap any series to scout the other team’s five and your odds. Go 82–0, then 16–0, for a <b>Perfect Season</b>.
+          </p>
+        </>
+        ),
+        soccer: (
+        <>
+          <p>
+            <b>Spin</b> for a random club and decade. Pick anyone who played for them then, at a position he actually played. Eight rounds fill GK, CB, FB, DM/CM (a holder or a central midfielder), CM/AM, W, ST and a FLEX (any outfielder).
+          </p>
+          <p>
+            Each player brings his goals and assists a season (a keeper his clean sheets) and his rating for that club in that decade. Your team is scored on attack, midfield, defense and goalkeeping against a near-perfect lineup, and a weak area drags the whole team down.
+          </p>
+          <p>
+            <b>Every era counts the same.</b> Ratings compare each player with his league in his own seasons. From 2012–13 the stats are real league numbers; before that a line is the player’s club spell and an estimated rating.
+          </p>
+          <p>
+            You get <b>1 free club respin and 1 free decade respin</b> per draft. Tap two players on the pitch to swap their spots.
+          </p>
+          <p>
+            Then the <b>38-game league season</b> plays out: three points a win, one a draw. Win 22 or more to reach the cup: four one-game knockout rounds against the great sides of the last fourteen years, level after 90 minutes goes to penalties, and the Final on neutral ground. Go 38–0, then win all four inside 90 minutes, for a <b>Perfect Season</b>.
+          </p>
+        </>
+        ),
+      })}
+      {NET_ON ? (
+        <>
+          <p>
+            <b>Head to Head:</b> you and a real player draft from the same team and decade each round, taking turns going first, with 25 seconds a pick. Both players vote to play or simulate the match. A split vote goes to a coin toss. To play a friend, make a code and send it.
+          </p>
+          <p>
+            <b>Ranks:</b> your best Classic, Blind and first Daily run, plus your head-to-head wins, go on the global leaderboards automatically.
+          </p>
+        </>
+      ) : (
+        <p>
+          <b>1 vs 1:</b> you and the AI pick from the same team and decade each round and take turns going first. You go first against Rookie. A coin toss decides against Pro, and Legend goes first. You can play or simulate the game.
+        </p>
       )}
-    </Sheet>
+      <p>
+        <b>Rarity:</b> the best player lines are Rare, Epic or Legendary{pick({ nba: ' (about 1 in 200)', nfl: '', soccer: '' })}. Draft a Legendary for the big moment.
+      </p>
+      <p>
+        <b>After the season:</b> the draft report grades every pick against the best one there was. Then take the same team into the <b>Legends Gauntlet</b>: eight of the greatest teams ever, one live game at a time, with three lives. A new eight every week.
+      </p>
+      <p>
+        <b>Binder:</b> every player you draft is a card you keep. Finish a team-decade’s set (its {pick({ nba: 'five best players', nfl: 'five best on offense and best DL, LB and DB', soccer: 'best keeper and seven best outfielders' })}) for coins. Press and hold a card on the {FLOOR} to look closer.
+      </p>
+      <p>
+        <b>Every day:</b> open the daily chest (it grows for 7 days in a row) and finish three missions for coins and XP.
+      </p>
+      <p>
+        <b>Boosters</b> (from level 2): Double Pick takes two players from one team, Trade swaps a teammate for someone better, Prime upgrades a player to his best-ever decade.
+      </p>
+    </Playbook>
   );
 }
 

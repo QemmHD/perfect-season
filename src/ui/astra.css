@@ -408,3 +408,42 @@
  .kit-view .kit-right { right:5px; }
  .kit-view .kit-options button { font-size:12px; padding:0 2px; font-stretch:83%; }
 }
+
+/* Codex (OpenAI) · Help opens directly into practice, the club, or draft rules. */
+.sheet.bottom:has(> .ps-guide) { padding-inline:0; padding-top:8px; gap:8px; }
+.sheet.bottom:has(> .ps-guide) .grip { position:static; margin:0 auto; transform:none; }
+.ps-guide { display:grid; gap:14px; padding:0 16px; flex:none; color:var(--soft); }
+.ps-guide header {
+  margin:0 -16px; position:relative; isolation:isolate; padding:17px 18px; overflow:hidden;
+  background:#09222d; border-block:1px solid #5bfcd329;
+}
+.ps-guide header img, .ps-guide header::after { position:absolute; inset:0; width:100%; height:100%; z-index:-2; }
+.ps-guide header img { object-fit:cover; object-position:75% 23%; }
+.ps-guide header::after { content:""; z-index:-1; background:linear-gradient(93deg,#071421fc 3%,#092234eb 34%,#0c273830 72%,#071421a6); }
+.ps-guide header .eyebrow { color:var(--teal); font-size:10px; letter-spacing:1.8px; }
+.ps-guide header .disp { color:white; font-size:clamp(27px,8vw,34px); margin-top:4px; line-height:1; text-transform:uppercase; }
+.ps-guide header button,.ps-guide [role="group"] button,.ps-guide section button {
+  -webkit-appearance:none; appearance:none; border:0; background:none; text-transform:uppercase;
+  font-size:11px; font-weight:900; letter-spacing:.6px; min-height:44px;
+}
+.ps-guide header button { position:absolute; right:13px; top:12px; width:44px; display:grid; place-items:center; color:white; background:#041320c9; border-radius:50%; border:1px solid #9dafb343; }
+.ps-guide [role="group"] {
+  display:grid; grid-template-columns:1fr 1fr 1fr; background:#06151d; border:1px solid var(--line); padding:3px; border-radius:10px;
+}
+.ps-guide [role="group"] button { color:#aec3cb; border-radius:7px; }
+.ps-guide [role="group"] button[aria-pressed="true"] { color:#b9fff5; background:#173a42; box-shadow:inset 0 0 0 1px #44ffd72c; }
+.ps-guide section { display:grid; padding:0 0 5px; gap:5px; border-bottom:1px solid var(--line); }
+.ps-guide section + section { padding-top:13px; }
+.ps-guide section h3 { display:flex; align-items:center; gap:8px; margin:0; color:white; font-size:21px; text-transform:uppercase; }
+.ps-guide section h3 svg { width:28px; height:28px; color:var(--teal); }
+.ps-guide section p { font-size:14px; line-height:1.46; color:#c3d3dc; }
+.ps-guide section p b { color:white; font-weight:750; }
+.ps-guide section button { color:var(--gold); display:flex; padding:0; justify-self:start; gap:7px; align-items:center; }
+.ps-guide section button svg { width:17px; height:17px; }
+.ps-guide section button:active { color:white; }
+.ps-guide .guide-plays .note { margin-top:13px; color:#a6bdc4; }
+.ps-guide .guide-draft { display:grid; gap:14px; }
+.ps-guide .guide-draft b { color:white; }
+@media (max-width:360px) {
+  .ps-guide [role="group"] button { font-size:10px; padding:0; }
+}
