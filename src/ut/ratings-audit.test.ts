@@ -4,7 +4,7 @@ import { SPORT } from "../engine/sport";
 import { getPool, type Pool } from "./pool";
 import { rateCard, TIER_CUTS } from "./rate";
 import { withLeagueForm } from "./league-form";
-import { matchGrade, supported } from "./scouting";
+import { matchGrade, scoutFootball, supported } from "./scouting";
 import { cardSkills } from "./card-skills";
 import { seasonHonors } from "./season-honors";
 import { faceWeights } from "./card-face";
@@ -98,6 +98,26 @@ describe("all-tier ratings corrections (" + SPORT + ")", () => {
     expect(pairs).toBeGreaterThan(700);
     expect(errors).toEqual([]);
   });
+  it("keeps displaced season skills when a promo or legend earns the same XP", () => {
+    const errors: string[] = [];
+    let checked = 0;
+    for (const card of pool.base.values()) {
+      if (card.tier !== "promo" && card.tier !== "legend") continue;
+      const base = pool.base.get(card.line.seasonId!)!;
+      if (base.key.every(([code]) => card.key.some(([key]) => key === code))) continue;
+      checked++;
+      for (const level of [2, 3, 4, 5]) {
+        const edition = rateCard(card.line, level);
+        const regular = rateCard(base.line, level);
+        if (matchGrade(edition) < matchGrade(regular)) errors.push(card.line.id + " grade L" + level);
+        for (const k in regular.attrs) {
+          if (!(edition.attrs[k] >= regular.attrs[k])) errors.push(card.line.id + " " + k + " L" + level);
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  }, 60000);
   it("gives season evidence priority over the positional prior", () => {
     if (SPORT === 'nba') {
       expect(season('Norm Van Lier', 1971).attrs.PAS).toBeGreaterThanOrEqual(93);
@@ -216,6 +236,55 @@ describe("all-tier ratings corrections (" + SPORT + ")", () => {
       )!;
       expect(goat.attrs.SAC).toBeGreaterThan(99);
       expect(goat.attrs.SPD).toBeLessThan(70);
+    });
+    it("separates sparse defensive estimates from an actual pass-rush peak", () => {
+      const rookie = season("Leonard Marshall", 1983);
+      const second = season("Leonard Marshall", 1984);
+      const peak = season("Leonard Marshall", 1985);
+      expect(rookie.line.stats.sk).toBe(0.5);
+      expect(rookie.line.rk.sk).toBeGreaterThan(0.9);
+      expect(rookie.abil).not.toContain("edge-threat");
+      expect(rookie.abil).toContain("run-stopper");
+      expect(peak.abil).toContain("edge-threat");
+      expect(peak.attrs).toMatchObject({ PMV: 97, FMV: 96 });
+      expect(matchGrade(rookie)).toBeLessThan(matchGrade(second));
+      expect(matchGrade(second)).toBeLessThan(matchGrade(peak));
+      expect([rookie.ovr, second.ovr, peak.ovr]).toEqual([84, 85, 85]);
+
+      // Unknown sacks, a matching benchmark or high volume disable the fallback.
+      const line = rookie.line;
+      const skills = { PMV: 96, FMV: 95, TAK: 99, PRC: 99 };
+      for (const sk of [null, 7]) {
+        expect(scoutFootball({ ...line, stats: { ...line.stats, sk } }, "DE", skills)).toEqual(skills);
+      }
+      const ratingReference = { source: "test", snapshot: "1983", ovr: 96, attrs: skills };
+      expect(scoutFootball({ ...line, ratingReference }, "DE", skills)).toEqual(skills);
+    });
+    it("does not infer perfect hands from yards alone or cap a high-volume receiving season", () => {
+      const green = season("Eric Green", 1991);
+      expect(green.line.stats).toMatchObject({ tgt: null, rec: 41, recy: 582 });
+      expect(green.ovr).toBe(87);
+      expect(green.abil).toContain("sure-hands");
+      expect(green.attrs.CTH).toBeLessThan(99);
+      expect(green.attrs.RTE).toBeLessThan(99);
+      expect(matchGrade(green)).toBeLessThan(98);
+      expect(season("Eric Green", 1993).attrs).toMatchObject({ CTH: 86, RTE: 91 });
+      expect(season("Joe Senser", 1981).attrs).toMatchObject({ CTH: 99, RTE: 99 });
+      expect(season("Bob Tucker", 1971).attrs).toMatchObject({ CTH: 99, RTE: 99 });
+    });
+    it("retains XP growth and season form through all four affected roles", () => {
+      for (const card of [season("Leonard Marshall", 1983), season("Joe Greene", 1980), season("Eric Green", 1991), season("Jack Snow", 1970)]) {
+        let previous = card;
+        for (const level of [2, 3, 4, 5]) {
+          const next = rateCard(card.line, level);
+          for (const k of Object.keys(card.attrs)) expect(next.attrs[k]).toBeGreaterThanOrEqual(previous.attrs[k]);
+          expect(next.key.map(([k]) => k)).toEqual(card.key.map(([k]) => k));
+          expect(matchGrade(next)).toBeGreaterThanOrEqual(matchGrade(previous));
+          previous = next;
+        }
+        expect(matchGrade(withLeagueForm(card, -4))).toBeLessThan(matchGrade(card));
+        expect(matchGrade(withLeagueForm(card, 3))).toBeGreaterThan(matchGrade(card));
+      }
     });
     it("draft selection alone cannot inflate the same season’s playable ratings", () => {
       const base = season("Tom Brady", 2007).line;

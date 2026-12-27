@@ -336,7 +336,11 @@ export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
   // What the card shows: its overall and face on the displayed UT scale (ut-scale.ts); levels add on top.
   let shownBase = special ? baseOvr : Math.max(40, cap(toDisplay(line.sport, exact)));
   let faceLift = 0;
-  if (line.kind === 'promo' || line.kind === 'legend') {
+  const featured = line.kind === 'promo' || line.kind === 'legend';
+  const lv = levelAttrBonus(Math.min(MAX_LEVEL, level));
+  const blockingBack = at === 'RB' && attrs.RBK != null;
+  const seasonAttrs = attrs, seasonKeys = keys;
+  if (featured) {
     // Hot Season (Team-of-the-Year analog) / Legend: the displayed overall comes from the edition's own
     // range (UT_SCALE), ordered by the season it celebrates; the playable profile gains the edition's
     // boost once (weaknesses kept), and the face shows the season face raised to the edition's number.
@@ -354,11 +358,18 @@ export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
     const gap = shownBase - shownFaceMean(line.sport, facePos, attrs);
     if (Math.abs(gap) > 2.5) faceLift = Math.round(gap - Math.sign(gap) * 2);
   }
-  if (line.kind === 'promo' || line.kind === 'legend' || (at === 'RB' && attrs.RBK != null)) {
+  if (featured || blockingBack) {
     keys = showcase(line, at, keys.map(([k]) => k), attrs).map(k => [k, attrName(k, line.sport)]);
   }
-  const lv = levelAttrBonus(Math.min(MAX_LEVEL, level));
   if (lv) for (const [code] of keys) attrs[code] = bounded((attrs[code] ?? baseOvr) + lv);
+  // Codex (Astra). Showcasing a signature skill can displace a normal XP
+  // target. Preserve the season's levelled minimum without stacking bonuses
+  // or re-rating a second card. Blocking backs share their custom targets.
+  if (lv && featured && !blockingBack) {
+    for (const [code] of seasonKeys) {
+      if (seasonAttrs[code] != null) attrs[code] = Math.max(attrs[code], bounded(seasonAttrs[code] + lv));
+    }
+  }
   if (line.sport === 'nba') {
     const h = hooper(nbaLineOf(line), at, line.num);
     for (const [code, field] of NBA_ATTRS) (h as unknown as Record<string, unknown>)[field] = attrs[code];

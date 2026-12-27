@@ -245,6 +245,56 @@ function footballRole(line: CardLine, pos: string, a: Grades) {
   }
 }
 
+/**
+ * Two archive gaps can make an estimated percentile look like a measured
+ * skill. Base this only on the season so boosts, form and XP never move a
+ * card into a stricter band. The last part of each band fades out smoothly.
+ */
+function sparseFootballWeight(line: CardLine, pos: string): number {
+  const games = line.games ?? 0;
+  if (line.sport !== 'nfl' || line.ratingReference || line.honors.length || games < 8 || line.season > 1993) return 0;
+  const s = line.stats, scale = 16 / games;
+  if (pos === 'DE' || pos === 'DT') {
+    // In 1970–93 fewer than half the DL regulars have a sack line.
+    // build_cards.py pads these comparisons with zeros for missing peers.
+    if (s.sk == null || s.tfl != null || s.qbh != null || (line.rk.sk ?? 0) < 0.8) return 0;
+    return unit((8 - s.sk * scale) / 1.5);
+  }
+  if (pos !== 'TE' && pos !== 'WR') return 0;
+  // No targets through 1991. Catch rate falls back to standing, so high
+  // yards per game can count a second time as unusually reliable hands.
+  if (line.season >= 1992 || s.tgt != null || line.rk.cr != null || s.rec == null || s.recy == null || (line.rk.recy ?? 0) < 0.8) return 0;
+  const tight = pos === 'TE';
+  const volume = ((tight ? 65 : 80) - s.rec * scale) / 5;
+  const yards = ((tight ? 900 : 1000) - s.recy * scale) / 50;
+  return unit(Math.min(volume, yards));
+}
+
+// Approximate upper-decile peers with recorded production. Keep a portion
+// of the original estimate and never improve a weak skill via this check.
+function temperSparseFootball(line: CardLine, pos: string, a: Grades) {
+  const weight = sparseFootballWeight(line, pos);
+  if (!weight) return;
+  const soften = (key: string, peer: number) => {
+    if (a[key] > peer) a[key] = bounded(blend(a[key], peer, 0.83 * weight));
+  };
+  const s = line.stats, games = line.games!;
+  if (pos === 'DE' || pos === 'DT') {
+    const edge = pos === 'DE', sacks = s.sk! * 16 / games;
+    soften('PMV', (edge ? 85 : 88) + 1.1 * sacks);
+    soften('FMV', (edge ? 81 : 76) + 1.85 * sacks);
+    soften('PRC', (edge ? 84 : 86) + sacks);
+    if (s.tkl != null && (line.rk.tkl ?? 0) >= 0.8) soften('TAK', 84 + 2.1 * s.tkl / games);
+    return;
+  }
+  const tight = pos === 'TE';
+  const volume = (0.7 * s.rec! + 0.3 * s.recy! / (tight ? 13 : 16)) * 16 / games;
+  const peer = tight ? 78 + 0.27 * volume : 74 + 0.23 * volume;
+  soften('CTH', Math.max(93, peer));
+  soften('RTE', Math.max(93, peer - (tight ? 0 : 3)));
+  soften('CIT', Math.max(91, peer - 3));
+}
+
 export function scoutFootball(line: CardLine, pos: string, source: Grades): Grades {
   const a = { ...source };
   const group = groupOf(pos);
@@ -297,6 +347,7 @@ export function scoutFootball(line: CardLine, pos: string, source: Grades): Grad
     cap('RTE', 77 + 22 * targets);
     cap('CTH', 80 + 19 * targets);
   }
+  temperSparseFootball(line, pos, a);
   footballRole(line, pos, a);
   return a;
 }
@@ -657,5 +708,8 @@ export function matchGrade(rc: RatedCard): number {
     const trust = ref?.kind==='preseason' && !honor ? 0.42 : 0.85;
     if (rank > target) target=Math.max(target,Math.min(quality+5,blend(roster,rank,played * trust)));
   }
-  return bounded(Math.min(target, quality+8), 1, cap);
+  // The same sparse percentiles also supplied the old roster grade. Don't
+  // let that grade put an estimated season straight back at its career peak.
+  const room = 8 - 7 * sparseFootballWeight(line, rc.pos);
+  return bounded(Math.min(target, quality + room), 1, cap);
 }

@@ -34,6 +34,23 @@ The [source ledger](nfl-participation.tsv) links all 352 accepted rows to their 
 
 This presentation change leaves archive games and starts available to ratings, calendars and roster filters. The [regression tests](../../src/ut/nfl-participation.test.ts) check all NFL editions, exact sources, true zero starts and missing counts.
 
+## Historical scouting and XP
+
+Codex (OpenAI) adjusted [the final scouting pass](../../src/ut/scouting.ts) on 27 December 2026. The collectible overall, tier and card ID stay fixed. The playable skills and match grade now account for two gaps in historical data.
+
+- In the 1983 DL comparison group, 51 of 55 players lack sack numbers. The archive builder inserts zeros for missing peers in sparse groups. That made [Leonard Marshall's half sack](https://www.nfl.com/players/leonard-marshall/stats/career) a 93.6th-percentile result. His 1983, 1984 and 1985 seasons now play at 91, 94 and 96. The rookie keeps Run Stopper. His 15.5-sack season keeps both Run Stopper and Edge Threat.
+- Before 1992, absent target counts let a receiver's production rank double as evidence for catch rate. [Eric Green](https://www.nfl.com/players/eric-green-2/stats/career) recorded 41 catches for 582 yards in 11 games in 1991. His catching and routes now rate 95 each, down from 99. He keeps Sure Hands and Red Zone. His 113-target 1993 line and high-volume older seasons such as Joe Senser's 1981 remain unchanged.
+
+The adjustment requires at least eight games, no season benchmark, no recorded honors and an estimated rank in the top fifth. Defensive ends and tackles through 1993 need a recorded sack total with neither tackles for loss nor QB hits. Missing sacks stay unknown. Tight ends and receivers through 1991 need receptions and yards without targets or a catch-rate rank. A 16-game pace accounts for shorter schedules. The adjustment fades to zero at eight sacks, 65 catches or 900 yards for a TE, and 80 catches or 1,000 yards for a WR.
+
+The guide values approximate the upper tenth of comparable in-game roles. For instance, 158 unawarded DE seasons with eight or more appearances and under two sacks per 16 in 1999–2015 have 90th-percentile power and finesse of 85 and 81. In 1992–2010, 40 unawarded TE seasons with at least eight appearances, measured targets and 55 to under 65 catches per 16 reach 95 for both catching and routes. These are Perfect Season estimates. The game moves only unsupported skills above those guides toward them, by at most 83%. At full adjustment the match grade can exceed the resulting playable skill estimate by one point, tapering back to the usual eight as production rises. The adjustment uses the season line before XP or edition bonuses.
+
+Of the 32,242 built NFL cards compared to the previous revision, 85 regular seasons changed skills (26 DE, 7 DT, 33 TE, 19 WR). Of those, 35 changed match grade by one to five points and 12 no longer qualify for Edge Threat. No measured season, printed overall, tier or saved upgrade target changed.
+
+In [the shared rating path](../../src/ut/rate.ts), a promo or legend can display a signature skill in place of a season XP target. A level-five 1999 Rod Woodson promo used to have 80 tackling versus 81 for his level-five base card. The promo now retains at least 81. The check uses the season profile already in memory, without an extra card lookup or double-counting a boost. It applies to NFL and NBA. Soccer already upgrades the same six skills.
+
+An offline comparison of every built edition against its base at levels one through five found 28 mismatches on 20 NFL cards and 97 on 69 NBA cards before the fix. Afterward all 12,870 comparisons passed across 1,387 NFL, 778 NBA and 409 soccer editions. [The ratings audit](../../src/ut/ratings-audit.test.ts) covers season evidence, displaced XP targets, the level curve and temporary form.
+
 ## What connects to what
 
 | Files under [src/game/football2](../../src/game/football2/) | Responsibility |
