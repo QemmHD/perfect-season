@@ -15,8 +15,8 @@ function hoop({ attrs: a, pos }: RatedCard): Report {
     return report('Power finisher', 'Use a screen to roll inside. Feed the big early and finish before the help arrives.', 'SDK', 'STR', 'CLS');
   if (big && a.BLK >= 83 && a.REB >= 80 && a.IND > a.MID)
     return report('Paint anchor', 'Protect the rim and attack the glass. Look for a quick putback after the rebound.', 'BLK', 'IND', 'REB');
-  if (big && a['3PT'] >= 78 && a['3PT'] > a.SDK - 5)
-    return report('Stretch big', 'Set up outside and wait for the defender to collapse. Catch, set both feet, then shoot.', '3PT', 'MID', 'REB');
+  if (big && a['3PT'] >= 78 && a['3PT'] + 5 >= Math.max(a.SDK, a.DNK))
+    return report('Stretch big', 'Call a screen. Watch for POP, draw the help inside and pass back out for a set three.', '3PT', 'MID', 'REB');
   if (big) return report('Interior scorer', 'Catch close to the rim. A quick fake can open a clean finish or a pass to a cutter.', 'CLS', 'REB', 'IND');
   if (a['3PT'] >= 87 && a['3PT'] >= a.MID - 2 && a['3PT'] > a.DNK)
     return report('Deep shooter', 'Call a screen, take one dribble into the gap and stop before the release.', '3PT', 'HND', 'MID');

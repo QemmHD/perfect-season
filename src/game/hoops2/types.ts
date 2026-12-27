@@ -234,6 +234,8 @@ export interface Possession {
     until: number;
     plantedAt?: number;
     rolling?: boolean;
+    /** The screen turned into a pop to this open spot behind the arc. */
+    pop?: Pt;
     sides: Record<number, number>;
     /** ISO: when it was called, the strong side (+1 / -1), and whether the ball still has to go to the star */
     from?: number;

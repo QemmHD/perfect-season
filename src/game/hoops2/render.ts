@@ -452,12 +452,12 @@ export class HoopsRenderer {
     if (!this.replay && !p.end && !p.meter && !p.finish && call && call.until > p.t && call.kind !== 'space') {
       const actor = p.bodies[call.actor];
       if (actor && actor.idx !== p.handler) {
-        const goal = call.kind === 'screen' && !call.rolling ? call.target : { cx: RIM.cx - 2, cz: actor.cz > 0 ? 2.5 : -2.5 };
+        const goal = call.pop ?? (call.kind === 'cut' || call.rolling ? { cx: RIM.cx - 2, cz: actor.cz > 0 ? 2.5 : -2.5 } : call.target);
         const from = this.at(actor.cx, actor.cz), to = this.at(goal.cx, goal.cz);
         ctx.save(); ctx.strokeStyle = '#88f6da99'; ctx.lineWidth = 1.5; ctx.setLineDash([4,4]);
         ctx.beginPath();ctx.moveTo(from.x,from.y);ctx.lineTo(to.x,to.y);ctx.stroke();ctx.setLineDash([]);
         ctx.beginPath();ctx.ellipse(to.x,to.y,Math.max(4,to.s*1.3),Math.max(2,to.s*.45),0,0,Math.PI*2);ctx.stroke();
-        this.chip(call.kind === 'cut' || call.rolling ? 'CUT' : 'SCREEN', to.x, to.y - 11, '#b4ffe6', 1);ctx.restore();
+        this.chip(call.pop ? 'POP' : call.kind === 'iso' ? 'ISO' : call.kind === 'cut' || call.rolling ? 'CUT' : 'SCREEN', to.x, to.y - 11, '#b4ffe6', 1);ctx.restore();
       }
     }
     if(!this.replay&&p.ball?.kind==='loose'&&p.rebounder!==undefined){

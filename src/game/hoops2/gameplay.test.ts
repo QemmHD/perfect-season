@@ -1,7 +1,7 @@
 // Implemented by Codex: regression cases for the execution problems reported by the owner.
 import { describe, expect, it } from 'vitest';
 import { rng } from '../../engine/rng';
-import { callPlay, cancelShoot, jumpRebound, pressShoot, releaseShoot, crossover, dist, greenWindow, newPossession, releaseProbability, RIM, spin, step, stepback } from './engine';
+import { contestOf, isThree, releaseTempo, callPlay, cancelShoot, jumpRebound, pressShoot, releaseShoot, crossover, dist, greenWindow, newPossession, releaseProbability, RIM, spin, step, stepback } from './engine';
 import type { Hooper } from './types';
 const player = (id: number): Hooper => ({
   id: 'test-' + id,
@@ -335,5 +335,65 @@ describe('Astra defender footwork', () => {
       expect(delta).toBeLessThan(0.062);
     }
     expect(p.t).toBeGreaterThan(0.65);
+  });
+});
+
+
+describe('Astra player tendencies', () => {
+  it('uses the same individual timing for the meter and pose, with distinct catch and pull-up loads', () => {
+    const quick = { ...player(0), ht: 74, wt: 183, thr: 98, hnd: 98 };
+    const big = { ...player(4), ht: 86, wt: 273, thr: 65, hnd: 55 };
+    for (const style of ['catch', 'set', 'pullup'] as const) {
+      expect(releaseTempo(quick, style)).toBeLessThan(releaseTempo(big, style));
+    }
+    expect(releaseTempo(big, 'catch')).toBeLessThan(releaseTempo(big, 'set'));
+    for (const rating of [quick, big]) {
+      const q = possession();
+      const b = q.bodies[0];
+      b.p = rating;
+      pressShoot(q);
+      expect(q.meter!.top).toBe(releaseTempo(rating, 'set'));
+      expect(q.meter!.top * b.shotTempo!).toBeCloseTo(0.52, 9);
+      q.t = q.meter!.top;
+      releaseShoot(q);
+      expect(q.lastShot!.greened).toBe(true);
+    }
+  });
+
+  it('uses interior defense around the rim and perimeter defense in space', () => {
+    const p = possession();
+    const s = p.bodies[0], d = p.bodies[5];
+    for (const other of p.bodies.slice(6)) Object.assign(other, { cx: 0, cz: 22 });
+    function grade(range: number, ind: number, prd: number) {
+      Object.assign(s, { cx: RIM.cx - range, cz: 0 });
+      Object.assign(d, { cx: s.cx + 2.5, cz: 0 });
+      Object.assign(d.p, { ind, prd });
+      return contestOf(p, s);
+    }
+    expect(grade(5, 99, 50)).toBe('heavy');
+    expect(grade(5, 50, 99)).toBe('light');
+    expect(grade(24, 99, 50)).toBe('light');
+    expect(grade(24, 50, 99)).toBe('heavy');
+  });
+
+  it('uses the screener’s real scoring tools to pop outside the arc or roll to the cup', () => {
+    for (const pop of [true, false]) {
+      const offense = [0,1,2,3,4].map(player);
+      for (const big of offense.slice(3)) Object.assign(big, pop ? { thr: 91, sdk: 76 } : { thr: 62, sdk: 95 });
+      const p = newPossession(offense, [5,6,7,8,9].map(player), [], rng(72));
+      p.scheme = 'man';
+      for (const b of p.bodies.slice(3,5)) expect(isThree(b.home)).toBe(pop);
+      expect(callPlay(p, 'screen')).toBe(true);
+      for (const d of p.bodies.slice(5)) Object.assign(d, { cx: 40, cz: 22, stunUntil: 10 });
+      const c = p.playCall!;
+      for (let i=0; i<370 && !p.end && !c.rolling; i++) step(p, 1/60, null);
+      expect(c.rolling).toBe(true);
+      expect(!!c.pop).toBe(pop);
+      if (c.pop) {
+        expect(isThree(c.pop)).toBe(true);
+        expect(dist(p.bodies[0], c.pop)).toBeGreaterThan(7);
+      }
+      expect(p.events).toContain((pop ? 'pop:' : 'cut:') + c.actor);
+    }
   });
 });

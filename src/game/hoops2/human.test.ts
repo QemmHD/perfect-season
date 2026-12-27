@@ -11,6 +11,7 @@
 // the AI's possessions and count what they would press; the engine has no defensive input until
 // nba-6/7, so their PPP must equal the idle one (checked). HUMAN_GAMES games each (default 20);
 // JSON to $HUMAN_OUT (default: the OS temp dir).
+import { hoopsDefense, rivalHoopsDefense } from '../difficulty';
 import { CELLS } from '../../engine/data';
 import { hashString, rng } from '../../engine/rng';
 import { loadAttrs } from '../attrs';
@@ -237,7 +238,7 @@ run('the ladder: the median and skilled person on each rung, against the AI at t
       for (let i = 0; i < games; i++) {
         const A = them(i);
         const B = us(i);
-        const g = newHoopsGame(A.five, B.five, 'ai:ladder:' + lv + i, undefined, A.bench, def);
+        const g = newHoopsGame(A.five, B.five, 'ai:ladder:' + lv + i, undefined, A.bench, rivalHoopsDefense(false, def));
         const ds = defState(pol, hashString('def:' + pol + i));
         const box = pol === 'idle' ? new BoxTracker() : undefined;
         playSide(g, { skill, seed: 'ai:ladder:' + lv + i, box, side: 'us', tally: pol === 'idle' ? aiT : undefined, each: (p) => void defenderInput(p, ds) });
@@ -266,7 +267,7 @@ run('the ladder: the median and skilled person on each rung, against the AI at t
         for (let i = 0; i < games; i++) {
           const A = us(i);
           const B = them(i);
-          const g = newHoopsGame(A.five, B.five, 'human:' + lv + strat + i, undefined, A.bench, def);
+          const g = newHoopsGame(A.five, B.five, 'human:' + lv + strat + i, undefined, A.bench, hoopsDefense(false, def));
           const box = new BoxTracker();
           playSide(g, { skill, seed: 'human:' + lv + strat + sd + i, human: { strategy: strat, sd }, box, side: 'us', tally: t });
           ts.push(box.team('us'));

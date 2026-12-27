@@ -2,7 +2,7 @@
 // defense, on its own phone, at the same time. Your progress goes to the other phone over the
 // match channel; theirs comes back the same way (against the AI, its drives are played by the
 // autopilot and shown as you finish yours). The higher score wins; a tie goes to the better team.
-import { defenseDifficulty } from './difficulty';
+import { defenseDifficulty, hoopsDefense, rivalHoopsDefense } from './difficulty';
 import React, { type ForwardedRef, forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { pick } from '../engine/sport';
 import { loadSoccerGame, type SoccerGame } from '../soccer-lazy';
@@ -176,6 +176,8 @@ export const Arcade = forwardRef(function Arcade({
   onFeedback?: (key: 'sound' | 'haptics', on: boolean) => void;
 }, ref: ForwardedRef<ArcadeHandle>) {
   const defenseIQ = defenseDifficulty(online, botLevel, aiDefense);
+  const rivalIQ = rivalHoopsDefense(online, defenseIQ);
+  const hoopsIQ = hoopsDefense(online, defenseIQ);
   // the match being played: the first, or a rematch in the held arena (its seed and rival)
   const [round, setRound] = useState({ n: 0, at: 0, seed: firstSeed, rivalName: firstRivalName, rivalLineup: firstRivalLineup, teams: firstTeams });
   // the first match follows the host's props as before; a rematch plays what rematch() was given
@@ -229,10 +231,10 @@ export const Arcade = forwardRef(function Arcade({
     if (teams) {
       const t = teams;
       if (FOOTBALL) return rival ? aiDrivesOf(t.rivalOffense!, t.defense!, s, skill, DRIVES, defenseIQ) : aiDrivesOf(t.offense!, t.rivalDefense!, s, skill, DRIVES, defenseIQ);
-      return rival ? aiPossessionsOf(t.rivalFive!, t.five!, s, skill, POSSESSIONS, t.rivalBench, defenseIQ) : aiPossessionsOf(t.five!, t.rivalFive!, s, skill, POSSESSIONS, t.bench, defenseIQ);
+      return rival ? aiPossessionsOf(t.rivalFive!, t.five!, s, skill, POSSESSIONS, t.rivalBench, rivalIQ) : aiPossessionsOf(t.five!, t.rivalFive!, s, skill, POSSESSIONS, t.bench, hoopsIQ);
     }
     const [off, def] = rival ? [rivalLineup!, lineup!] : [lineup!, rivalLineup!];
-    return FOOTBALL ? aiDrives2(off, def, s, skill, a, DRIVES, defenseIQ) : aiPossessions2(off, def, s, skill, a, POSSESSIONS, defenseIQ);
+    return FOOTBALL ? aiDrives2(off, def, s, skill, a, DRIVES, defenseIQ) : aiPossessions2(off, def, s, skill, a, POSSESSIONS, rival ? rivalIQ : hoopsIQ);
   };
   const firstAi = useMemo(() => (!online && attrs ? aiPlay(true, firstSeed, aiSkill ?? AI_SKILL[botLevel], attrs) : null), [attrs]);
   // a rematch's AI side is worked out just after its curtain is up, so the curtain shows at once
@@ -244,7 +246,7 @@ export const Arcade = forwardRef(function Arcade({
     // basketball: a possession per task, so the curtain and the tip-off never wait on it
     if (!FOOTBALL && !SOCCER) {
       const [off, def, sub] = teams ? [teams.rivalFive!, teams.five!, teams.rivalBench ?? []] : [fiveOf(rivalLineup!, attrs), fiveOf(lineup!, attrs), []];
-      return aiPossessionsLater(off, def, seed, skill, POSSESSIONS, sub, defenseIQ, (p) => setLaterAi({ n, p }));
+      return aiPossessionsLater(off, def, seed, skill, POSSESSIONS, sub, rivalIQ, (p) => setLaterAi({ n, p }));
     }
     const t = window.setTimeout(() => setLaterAi({ n, p: aiPlay(true, seed, skill, attrs) }), 30);
     return () => clearTimeout(t);
@@ -606,7 +608,7 @@ export const Arcade = forwardRef(function Arcade({
   }
   if (!FOOTBALL) {
     const k = kits ?? kitsFor(null, null, 'nba');
-    return <Hoops2 lineup={lineup} rivalLineup={rivalLineup} five={teams?.five} rivalFive={teams?.rivalFive} bench={teams?.bench} rivalName={rivalName} seed={seed} defIQ={defenseIQ} rival={shown} ourKit={k.mine as BasketballKit} theirKit={k.theirs as BasketballKit} court={k.court} autoplayHook={autoplay} online={online} hold={hold && !online} round={round.n} roundAt={round.at} onQuit={online ? undefined : quit} onProgress={progress} onDone={progress} />;
+    return <Hoops2 lineup={lineup} rivalLineup={rivalLineup} five={teams?.five} rivalFive={teams?.rivalFive} bench={teams?.bench} rivalName={rivalName} seed={seed} defIQ={hoopsIQ} rival={shown} ourKit={k.mine as BasketballKit} theirKit={k.theirs as BasketballKit} court={k.court} autoplayHook={autoplay} online={online} hold={hold && !online} round={round.n} roundAt={round.at} onQuit={online ? undefined : quit} onProgress={progress} onDone={progress} />;
   }
   const k = kits ?? kitsFor(null, null, 'nfl');
   return <Football2 key={round.n} lineup={lineup} rivalLineup={rivalLineup} offense={teams?.offense} rivalDefense={teams?.rivalDefense} rivalName={rivalName} seed={seed} defIQ={defenseIQ} rival={shown} ourKit={k.mine as FootballKit} theirKit={k.theirs as FootballKit} field={k.field} autoplayHook={autoplay} onProgress={progress} onDone={progress}
