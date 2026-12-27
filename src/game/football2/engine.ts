@@ -1101,7 +1101,7 @@ function runStep(p: Play, b: Body, input: Pt, magnitude: number, speed: number, 
     y /= unit;
   }
   const along = b.vx * x + b.vy * y, across = b.vy * x - b.vx * y;
-  const balance = lerp(0.91, 1, p.stamina);
+  const balance = b.side === 'D' ? 1 : lerp(0.91, 1, p.stamina);
   const plant = lerp(23, 45, agility) * balance * dt;
   const turn = across - clamp(across, -plant, plant);
   const drive = lerp(18, 31, rt(b.p.a.ACC, 40, 99)) * balance * dt;
@@ -1144,12 +1144,21 @@ function skillStep(p: Play, b: Body, m: NonNullable<Play['move']>, steer: RunInp
   b.vy += dy * impulse;
 }
 
+/** Optional, local one-tick input for a single defender. No changes to Play,
+ * to wire data or to the AI if nothing is supplied. */
+export interface DefenseInput {
+  id: number;
+  steer: Pt | null;
+  tackle: boolean;
+  swat: boolean;
+}
+
 /**
  * Advance the play by dt. A vector directly controls both field axes, including stopping/backward.
  * A numeric across-field target is the pilot's lane. Null follows a designed run's lane, and carries
  * any other ball carrier on his momentum (see RunInput).
  */
-export function step(p: Play, dt: number, steer: RunInput) {
+export function step(p: Play, dt: number, steer: RunInput, control?: DefenseInput) {
   if (p.phase === 'pre' || p.phase === 'dead') return;
   p.t += dt;
   const t = p.t;
@@ -1299,7 +1308,7 @@ export function step(p: Play, dt: number, steer: RunInput) {
       offense(p, b, dt, pull);
       continue;
     }
-    defense(p, b, dt, seen, seenVel);
+    defense(p, b, dt, seen, seenVel, control?.id === b.id ? control : undefined);
     if (p.end) return;
   }
 
@@ -1334,8 +1343,9 @@ export function step(p: Play, dt: number, steer: RunInput) {
     else if (carrier.x < 0.2 || carrier.x > FIELD_W - 0.2) endPlay(p, 'out', carrier, 'OUT OF BOUNDS');
   }
   if (p.phase === 'air' && p.ball) {
-    if (t >= p.ball.t1) arrive(p);
-    else playPassingLane(p, dt);
+    const swat = control?.swat ? control.id : undefined;
+    if (t >= p.ball.t1) arrive(p, swat);
+    else playPassingLane(p, dt, swat);
   }
   if (!p.end && t > 22) endPlay(p, 'tackle', p.carrier ?? qb, 'DOWN');
   void r;
@@ -1556,7 +1566,57 @@ function runBlock(p: Play, d: Body, o: Body, dt: number) {
   steerTo(d, d.x + side * push, d.y + drive, Math.hypot(push, drive), dt, 9);
 }
 
-function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, seenVel: (b: Body, by: Body) => Pt) {
+/** A committed dive travels the same distance and can miss like any AI dive.
+ * With no stick, aim at the current stride. A deliberate stick can lead a cut. */
+function launchTackle(p: Play, b: Body, c: Body, input: Pt | null) {
+  const dx = c.x - b.x + c.vx * 0.13;
+  const dy = c.y - b.y + c.vy * 0.13;
+  const gap = Math.max(0.1, Math.hypot(dx, dy));
+  const x = dx / gap + (input?.x ?? 0) * 0.64;
+  const y = dy / gap + (input?.y ?? 0) * 0.64;
+  const scale = diveSpeed(b) / Math.max(0.1, Math.hypot(x, y));
+  b.windAt = Infinity;
+  b.diveAt = p.t;
+  b.dive = { vx: x * scale, vy: y * scale, until: p.t + 0.35 };
+  act(b, 'tackle', p.t);
+  p.events.push('dive');
+}
+
+/** Apply the same throttle, plant and turn response to either side of the ball.
+ * A free blitzer has to find a gap, and cannot clip through the protection. */
+function defendStick(p: Play, b: Body, dt: number, sp: number, stick: Pt, swat: boolean) {
+  const length = Math.hypot(stick.x, stick.y);
+  b.windAt = Infinity;
+  runStep(p, b, stick, Number.isFinite(length) ? Math.min(1, length) : 0, sp, dt);
+  move(b, dt);
+  b.x = clamp(b.x, 0.1, FIELD_W - 0.1);
+  b.y = clamp(b.y, -10, 110);
+  act(b, swat ? 'catch' : b.vy > 1 && p.phase === 'drop' ? 'backpedal' : 'run', p.t);
+  if (p.phase === 'drop' && p.call === 'pass' && p.carrier === p.qb) {
+    for (const o of p.bodies) {
+      if (!isLine(o) || o.side !== 'O') continue;
+      const d = dist(b, o);
+      if (d >= 0.93) continue;
+      const nx = d > 0.01 ? (b.x - o.x) / d : 0;
+      const ny = d > 0.01 ? (b.y - o.y) / d : 1;
+      const closing = Math.min(0, nx * b.vx + ny * b.vy);
+      b.x += nx * (0.93 - d);
+      b.y += ny * (0.93 - d);
+      b.vx -= nx * closing;
+      b.vy -= ny * closing;
+      act(b, 'block', p.t);
+    }
+    if (dist(b, p.qb) < 0.8) {
+      act(p.qb, 'down', p.t);
+      act(b, 'tackle', p.t);
+      endPlay(p, 'sack', p.qb, 'SACKED BY ' + b.p.tag);
+    }
+  } else if (p.phase === 'run' && p.carrier && dist(b, p.carrier) < 0.8) {
+    tackle(p, b, p.carrier);
+  }
+}
+
+function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, seenVel: (b: Body, by: Body) => Pt, control?: DefenseInput) {
   const t = p.t;
   const qb = p.qb;
   const carrier = p.carrier;
@@ -1565,6 +1625,14 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
   if (!blocker && b.heldUntil > t) b.heldUntil = t;
   const held = !!blocker;
   const sp = speedOf(b.p) * (held ? 0.12 : 1) * (t < (b.brokenUntil ?? 0) ? 0.8 : 1);
+  if (control && !held && !b.dive && !(b.job === 'rush' && p.call === 'pass' && p.phase === 'drop' && t < b.winAt)) {
+    if (control.tackle && p.phase === 'run' && carrier && !p.down && dist(b, carrier) <= 5.2)
+      launchTackle(p, b, carrier, control.steer);
+    else if (control.steer) {
+      defendStick(p, b, dt, sp, control.steer, control.swat);
+      return;
+    }
+  }
   if (p.option?.edge === b.id && !held &&
     (p.phase === 'drop' || (p.phase === 'run' && t - (p.carrierAt ?? 0) < lerp(0.38, 0.17, rt(b.p.a.PRC)) - 0.06 * p.defIQ))) {
     // Play the inside give or keep outside leverage on the quarterback.
@@ -1963,7 +2031,7 @@ export function moveEdge(kind: Move, c: Body, d: Body): number {
 
 /** A defender can touch the actual ball's swept path only after reading the throw, and within
  * arm/jump reach. High lobs clear underneath defenders; each player attempts once per pass. */
-function playPassingLane(p: Play, dt: number) {
+function playPassingLane(p: Play, dt: number, swat?: number) {
   const ball = p.ball!;
   if (ball.away) return;
   const k = clamp((p.t - ball.t0) / (ball.t1 - ball.t0), 0, 1);
@@ -1975,17 +2043,24 @@ function playPassingLane(p: Play, dt: number) {
     dy = at.y - old.y,
     length2 = dx * dx + dy * dy;
   for (const b of p.bodies.filter((b) => b.side === 'D').sort((a, b) => dist(a, at) - dist(b, at))) {
-    if (p.t < b.breakAt || p.t < b.stunUntil || ball.tried?.includes(b.id)) continue;
+    const hand = b.id === swat && !engagedWith(p, b);
+    if ((!hand && p.t < b.breakAt) || p.t < b.stunUntil || ball.tried?.includes(b.id)) continue;
     const u = clamp(((b.x - old.x) * dx + (b.y - old.y) * dy) / Math.max(0.001, length2), 0, 1);
     const near = Math.hypot(b.x - old.x - dx * u, b.y - old.y - dy * u);
     const reach = 0.65 + rt(b.p.a.MCV ?? b.p.a.ZCV, 40, 99) * 0.4 + Math.max(0, b.p.ht - 72) * 0.02;
     const height = 2.35 + Math.max(0, b.p.ht - 72) * 0.025 + rt(b.p.a.AGI, 40, 99) * 0.5;
-    if (near > reach || at.h > height) continue;
+    if (near > reach + (hand ? 0.2 : 0) || at.h > height + (hand ? 0.15 : 0)) continue;
     (ball.tried ??= []).push(b.id);
     act(b, 'catch', p.t);
     // a play on the ball in the lane: half recognition, half coverage
     const play = 0.28 + 0.36 * (0.5 * rt(b.p.a.PRC, 40, 99) + 0.5 * rt(b.p.a.ZCV ?? b.p.a.MCV, 40, 99)) + 0.07 * p.defIQ;
-    if (p.rand() >= play) continue;
+    if (p.rand() >= play + (hand ? 0.25 : 0)) continue;
+    if (hand) {
+      p.ball = null;
+      p.events.push('user-swat');
+      endPlay(p, 'incomplete', b, 'BATTED BY ' + b.p.tag);
+      return;
+    }
     const hawk = on(b, 'ballhawk');
     const picked = p.rand() < 0.18 + 0.3 * rt(b.p.a.CTH, 40, 99) + (hawk ? 0.15 : 0);
     if (hawk && picked) used(p, b, 'ballhawk');
@@ -1996,7 +2071,7 @@ function playPassingLane(p: Play, dt: number) {
   }
 }
 
-function arrive(p: Play) {
+function arrive(p: Play, swat?: number) {
   const ball = p.ball!;
   const r = p.rand;
   const at = ball.to;
@@ -2027,7 +2102,10 @@ function arrive(p: Play) {
     // reaching for it costs more the further it is from him
     let pc = 0.78 + 0.19 * hands - clamp((ro - 0.7) * 0.22, 0, 0.3);
     let pi = 0;
-    const contested = !!def && rd <= dReach;
+    // A hand play gives up the pick for extra reach. One window per pass,
+    // no second swat after the ball already slipped through his hands.
+    const hand = !!def && def.id === swat && !ball.tried?.includes(def.id) && !engagedWith(p, def);
+    const contested = !!def && rd <= dReach + (hand ? 0.24 : 0);
     if (!contested && on(off, 'sure-hands')) {
       pc = Math.max(pc, 0.96);
       used(p, off, 'sure-hands');
@@ -2048,6 +2126,11 @@ function arrive(p: Play) {
       }
       const hawk = on(def, 'ballhawk') ? 0.15 : 0;
       pi = (rd < ro - 0.2 ? 0.05 + 0.15 * rt(def.p.a.CTH, 40, 99) : 0.01 + 0.03 * rt(def.p.a.CTH, 40, 99)) + hawk * (rd < ro ? 1 : 0.3);
+      if (hand) {
+        act(def, 'catch', p.t);
+        pi = 0;
+        pc -= 0.12 + 0.1 * db;
+      }
     } else if (def && rd < 2.1) {
       // The pass is beyond his reach. Only a defender actually arriving
       // at the receiver during the gather can jar it loose, never pick it.
@@ -2098,12 +2181,13 @@ function arrive(p: Play) {
       } else if (ball.firstStep && off === tracking) startCatchMove(p, ball.firstStep);
       return;
     }
+    if (hand && contested) p.events.push('user-swat');
     // a defender all over him on a ball down the field: now and then the flag comes out
     const dpi = def && rd < 1.3 && at.y - p.los >= 12 && r() < 0.14 ? ({ by: 'D', kind: 'dpi', tag: def.p.tag, spot: Math.min(99, at.y) } as Flag) : undefined;
     endPlay(p, 'incomplete', at, def && rd < 1.6 ? 'BROKEN UP BY ' + def.p.tag : 'DROPPED', dpi);
     return;
   }
-  if (def && rd <= dReach * 0.9 && r() < 0.2 + 0.25 * rt(def.p.a.CTH, 40, 99) + (on(def, 'ballhawk') ? 0.15 : 0)) {
+  if (def && def.id !== swat && rd <= dReach * 0.9 && r() < 0.2 + 0.25 * rt(def.p.a.CTH, 40, 99) + (on(def, 'ballhawk') ? 0.15 : 0)) {
     endPlay(p, 'int', at, 'PICKED OFF BY ' + def.p.tag);
     return;
   }

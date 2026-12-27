@@ -56,6 +56,8 @@ export interface FbOverlay {
   chips?: boolean;
   /** Only the player controlling the live carrier needs skill prompts. */
   contact?: boolean;
+  /** Local defensive turn. Never reveal the opponent's call, routes or gap. */
+  defender?: { b: Body; show: boolean; hot: boolean; guide: Pt | null };
   /** White locates the club card in a local trial. Control and pass rings keep their usual colors. */
   guestId?: string;
   /** nfl-3: the camera's frame: the C15 action-safe box, reduced motion, Clutch staging, and the
@@ -471,13 +473,18 @@ export class FootballRenderer {
     // follow the play: sideways the classic follow, upright the broadcast camera (camera.ts)
     if (this.side) {
       const want = this.target(p, o.aim);
+      if (o.defender?.show) {
+        const d = o.defender.b;
+        want.x += Math.max(-5, Math.min(5, (d.x - want.x) * 0.35));
+      }
       if (!this.follow) this.follow = want;
       this.follow = { x: this.follow.x + (want.x - this.follow.x) * 0.08, y: this.follow.y + (want.y - this.follow.y) * 0.1 };
       this.side.fx = this.follow.x;
       this.side.fy = this.follow.y;
     } else {
       const dt = this.camAt ? real - this.camAt : 0;
-      this.persp = this.cam.update({ W: this.W, H: this.H, p, mode: cameraMode('nfl'), aim: o.aim, safe: o.frame?.safe ?? null, reduced, clutch: o.frame?.clutch, replay: this.replay, look: o.frame?.look ?? null }, dt);
+      const secondary = o.defender?.show && !p.ball ? o.defender.b : o.aim;
+      this.persp = this.cam.update({ W: this.W, H: this.H, p, mode: cameraMode('nfl'), aim: secondary, safe: o.frame?.safe ?? null, reduced, clutch: o.frame?.clutch, replay: this.replay, look: o.frame?.look ?? null }, dt);
     }
     this.camAt = real;
     this.lens = this.makeLens();
@@ -516,7 +523,7 @@ export class FootballRenderer {
     this.lineFlash.draw(ctx, L, FIELD_W, real, reduced);
     this.posts(ctx, 110);
     // the run's lane, before the snap and through the mesh
-    laneArrow(ctx, L, p);
+    if (!o.defender) laneArrow(ctx, L, p);
     // the routes before the snap, a color for each man, an arrowhead at the end
     if (o.routes) {
       ctx.lineJoin = 'round';
@@ -576,13 +583,35 @@ export class FootballRenderer {
     const guest = o.guestId && !this.replay ? p.bodies.find(b => b.p.id===o.guestId) : undefined;
     if (guest && !p.end) groundRing(ctx,L,guest,0.88*art,'#ffffff',0.96);
     const lead = p.phase === 'pre' ? (p.placeKick ? p.rb : p.qb) : p.carrier;
-    if (lead && !this.replay && !p.end) groundRing(ctx, L, lead, 0.6 * art, RING.you);
+    if (o.defender?.show) {
+      const { b, hot, guide } = o.defender;
+      if (guide && dist(b, guide) > 1.4) {
+        const a = L.at(b.x, b.y);
+        const z = L.at(guide.x, guide.y);
+        ctx.save();
+        ctx.strokeStyle = '#14392eae';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(z.x, z.y);
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#93ffef';
+        ctx.stroke();
+        ctx.restore();
+        groundRing(ctx, L, guide, 0.69 * art, RING.target, 0.94);
+      }
+      if (lead) groundRing(ctx, L, lead, 0.65 * art, RING.pressure);
+      groundRing(ctx, L, b, 0.75 * art, RING.you);
+      if (hot) groundRing(ctx, L, b, 1.07 * art, '#ffffff');
+    } else if (lead && !this.replay && !p.end && !o.defender) groundRing(ctx, L, lead, 0.6 * art, RING.you);
     const goingTo = !this.replay && p.phase === 'drop' && o.aim
       ? this.receiverFor(p, o.aim)
       : p.phase === 'air' && p.ball && !p.ball.away
         ? p.ball.target === undefined ? this.receiverFor(p, p.ball.to) : { b: p.bodies[p.ball.target], at: p.ball.to }
         : null;
-    if (goingTo) {
+    if (goingTo && !o.defender) {
       groundRing(ctx, L, goingTo.b, 0.55 * art, RING.target);
       const move=p.ball?.firstStep;
       if(move && p.phase==='air' && !p.ball?.secure && !this.replay && !p.end){
@@ -592,7 +621,7 @@ export class FootballRenderer {
         receiveMark(ctx,pt,L.at(r.x+dir,r.y),.65*pt.s*art,move.kind==='spin');
       }
     }
-    if (!this.replay) pressureArc(ctx, L, p);
+    if (!this.replay && !o.defender) pressureArc(ctx, L, p);
     // Show only one live tackle read, including the gathering defender.
     const interactive = !this.replay && o.contact;
     const read = interactive ? contactRead(p, this.closing) : null;
@@ -600,7 +629,7 @@ export class FootballRenderer {
     if (read && p.carrier) contactMark(ctx, L, p.carrier, read, art);
     else if (interactive) recoveryMark(ctx, L, p, art, reduced);
     // the runner's stamina, under him, once a move has cost him some
-    if (p.phase === 'run' && p.carrier && p.stamina < 0.99) {
+    if (!o.defender && p.phase === 'run' && p.carrier && p.stamina < 0.99) {
       const c = p.carrier;
       const f = L.at(c.x, c.y);
       const w = Math.max(16, Math.round(f.s * art * 1.2));
@@ -722,7 +751,13 @@ export class FootballRenderer {
     if (guest && p.phase==='pre' && guest.side==='D' && !isLine(guest)) tag(guest,'#ffffff');
     if (o.routes) for (const b of p.bodies) if (b.side === 'O' && !isLine(b) && b !== p.qb) tag(b, ROUTE_COLOR[b.slot] ?? '#ffffff');
     if(p.phase==='drop'&&p.call==='pass'&&!o.chips)for(const b of p.bodies)if(b.side==='O'&&b!==p.qb&&!isLine(b))tag(b,ROUTE_COLOR[b.slot]??'#ffffff',b.slot,18);
-    if (p.carrier && p.phase === 'run') tag(p.carrier, '#ffe08a');
+    if (o.defender?.show) {
+      const { b, hot } = o.defender;
+      const name = b.p.id.startsWith('depth:') ? b.slot + ' ' + (b.p.num ?? '') : b.p.tag;
+      const h = heads[b.id], safe = o.frame?.safe;
+      if (h && (!safe || (h.y > safe.top + (this.side ? 54 : 20) && h.y < safe.bottom)))
+        tag(b, hot ? '#ffffff' : '#ffe08a', name, 11);
+    } else if (!o.defender && p.carrier && p.phase === 'run') tag(p.carrier, '#ffe08a');
     if (read?.committed) tag(read.defender, '#ff8a3a', '!', 32);
     ctx.restore();
     if (o.flash > 0) {
