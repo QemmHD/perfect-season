@@ -25,6 +25,14 @@ describe('V1: the kick-off frame on the six presets', () => {
           expect(r.carrierInBox, where).toBe(true);
           // 32-36 m across at his row; a corner is framed out 15% from the flag's side (40 m at 393)
           if (sc === 'corner') expect(r.widthM, where).toBeLessThanOrEqual(CAM.across / CAM.zoomMin + 0.5);
+          // Codex (OpenAI) · a free kick starts in the finishing view. Both posts, wall and
+          // four passing options must still fit. The general build-up remains 32-36 m.
+          else if (sc === 'freekick') {
+            expect(r.widthM, where).toBeGreaterThanOrEqual(18);
+            expect(r.widthM, where).toBeLessThanOrEqual(26);
+            expect(r.goalPx, where).toBeGreaterThanOrEqual(p.W * .24);
+            expect(r.goalIn, where).toBe(true);
+          }
           else {
             expect(r.widthM, where).toBeGreaterThanOrEqual(32 - 0.05);
             expect(r.widthM, where).toBeLessThanOrEqual(36);

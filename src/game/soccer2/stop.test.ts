@@ -206,3 +206,71 @@ describe('Solo defense', () => {
     }
   });
 });
+
+describe('defensive training', () => {
+  it('uses a guest stopper on the right side, onside runners, and no fixture mutations', () => {
+    const snapshot = JSON.stringify(match);
+    const guest = squadFor('guest',86).def[2];
+    for (const scenario of ['counter','wide','build'] as const) {
+      const d = defensiveTurn({...match,index:0,practice:{scenario,guest,depth:12}});
+      const a = d.attack;
+      expect(a.bodies[d.selectedId()].p).toBe(guest);
+      expect(a.bodies[d.selectedId()].role).toBe('def');
+      expect(a.bodies[a.ctrl].y).toBe(93);
+      const line = Math.max(...a.bodies.filter(b=>b.role==='def').map(b=>b.y));
+      expect(a.bodies.filter(b=>b.side==='A').every(b=>b.y < line)).toBe(true);
+      d.advance({...idle,pressC:true});
+      expect(d.played).toBe(false);
+      d.advance({...idle,b:true});
+      expect(d.played).toBe(true);
+      expect(JSON.stringify(match)).toBe(snapshot);
+    }
+  });
+
+  it('lets a guest keeper change sides until contact and ignores late taps on an unattended dive', () => {
+    const guest = squadFor('guest',84).gk;
+    for (const manual of [true,false]) {
+      const d = defensiveTurn({...match,index:0,practice:{scenario:'penalty',guest,depth:12}});
+      const a = d.attack;
+      expect(a.bodies[d.selectedId()].p).toBe(guest);
+      expect(d.view().a).toBe('RIGHT');
+      if (manual) {
+        d.advance({...idle,pressA:true});
+        expect(a.guess).toBe(1);
+        d.advance({...idle,pressC:true});
+        expect(a.guess).toBe(0);
+        d.advance({...idle,pressB:true});
+        expect(a.guess).toBe(-1);
+      }
+      for (let t=0; t<360 && !a.ball.flight; t++) d.advance(idle);
+      expect(a.ball.flight?.kind).toBe('shot');
+      const choice = a.guess;
+      expect(d.view().cue).toBe('Dive locked');
+      for (let t=0; t<360 && !a.end; t++) d.advance({...idle,pressA:true});
+      expect(a.end).toBeTruthy();
+      expect(a.guess).toBe(choice);
+      expect(d.played).toBe(manual);
+    }
+  });
+  it('gives a useful but fallible read and uses all three directions', () => {
+    const choices = new Set<number>();
+    let hits=0, feints=0;
+    for (let k=0; k<100; k++) {
+      const d = defensiveTurn({...match,seed:'spot-'+k,index:0,practice:{scenario:'penalty'}});
+      for (let t=0; !d.approach() && t<300; t++) d.advance(idle);
+      const {lean} = d.approach()!;
+      expect(d.attack.meter).toBeTruthy();
+      choices.add(lean);
+      d.advance({...idle,pressA:lean>0,pressB:lean<0,pressC:lean===0});
+      for (let t=0; !d.attack.end && t<360; t++) d.advance(idle);
+      const shot=d.attack.lastShot!;
+      expect(shot.kind).toBe('pen');
+      if (d.attack.end?.kind==='S') hits++;
+      if ((Math.abs(shot.aim.x-34)<.7?0:Math.sign(shot.aim.x-34))!==lean) feints++;
+    }
+    expect(choices.size).toBe(3);
+    expect(hits).toBeGreaterThan(30);
+    expect(feints).toBeGreaterThan(5);
+    expect(feints).toBeLessThan(50);
+  });
+});

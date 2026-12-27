@@ -5,7 +5,8 @@ import { decide, pilot, rivalLevel } from './autopilot';
 import { act, dist, GX, meetPoint, ownerOf, PL, step } from './engine';
 import { attackFor, ATTACKS, minuteOf, newMatch } from './match';
 import { topSpeed } from './ratings';
-import type { Attack, AttackEnd, Body, Pt, Squad } from './types';
+import type { Attack, AttackEnd, Body, Pt, Scenario, SoccerPlayer, Squad } from './types';
+import { trialPitch } from '../../evolution/card-trial';
 
 export interface DefenseDeal {
   us: Squad;
@@ -14,6 +15,8 @@ export interface DefenseDeal {
   index: number;
   skill: number;
   defIQ: number;
+  /** Only for Training Camp. Does not change the seeded deal of an actual match. */
+  practice?: { scenario: Scenario; guest?: SoccerPlayer; depth?: number };
 }
 
 interface Lens {
@@ -102,7 +105,7 @@ function verdict(a: Attack): StopResult {
   const title = kind === 'L' && /HEAD|AIR/.test(text) ? 'HEADED CLEAR'
     : kind === 'L' && /TACKLED/.test(text) ? 'TACKLED'
     : kind === 'L' && /INTERCEPTED/.test(text) ? 'INTERCEPTED'
-    : titles[kind];
+    : kind === 'S' && /CLAIMS|COLLECTS/.test(text) ? 'KEEPER CLAIM' : titles[kind];
   const detail = kind === 'G' ? (a.shotBy === null ? touched : a.bodies[a.shotBy])?.p.tag
     : kind === 'S' ? keeper(a).p.tag
     : touched?.side === 'D' ? touched.p.tag
@@ -110,17 +113,53 @@ function verdict(a: Attack): StopResult {
   return { mark: kind, title, detail };
 }
 
+// A Training Camp restart just outside or inside the box. Use the ordinary
+// athletes, offside line and match engine. The first two defenders cover the
+// near channel and a cutback, the remaining players recover from behind.
+// The roster, the decision stream and every non-practice deal stay untouched.
+function lastLine(a: Attack, depth: number, guest?: SoccerPlayer) {
+  const c = ownerOf(a);
+  if (!c || a.setPiece) return;
+  const side = c.x > GX ? 1 : -1;
+  const lane = a.scenario === 'wide' ? 12 : a.scenario === 'build' ? 8 : 3;
+  const defenders = a.bodies.filter(playable).sort((l, r) =>
+    Number(r.p === guest) - Number(l.p === guest) || Math.abs(l.x - c.x) - Math.abs(r.x - c.x));
+  const mates = a.bodies.filter(b => b.side === 'A' && b !== c).sort((l, r) => r.y - l.y);
+  c.x = GX + side * lane;
+  c.y = PL - depth;
+  c.vy = 4.5;
+  defenders.forEach((b, i) => {
+    b.y = c.y + (i === 0 ? 4.1 : i === 1 ? 2.2 : -6 - (i - 2) * 2.5);
+    b.x = GX + side * (i === 0 ? lane + 2.1 : i === 1 ? -10 : [9, -4, 15, -17, 0][(i - 2) % 5]);
+  });
+  mates.forEach((b, i) => {
+    b.x = GX + side * (i === 0 ? -4 : i === 1 ? -17 : [4, -12, 19, -6][(i - 2) % 4]);
+    b.y = c.y + (i === 0 ? 1 : i === 1 ? -4 : -10 - i * 1.8);
+  });
+  for (const b of a.bodies) b.home = { x: b.x, y: b.y };
+  a.ball.x = c.x;
+  a.ball.y = c.y + .5;
+}
+
 /** Run an ordinary seeded rival attack. Passing no controls is exactly
  * autoplay, including its deal, skill, tackle reads and goalkeeper rolls. */
-export function defensiveTurn({ us, them, seed, index, skill, defIQ }: DefenseDeal) {
+export function defensiveTurn({ us, them, seed, index, skill, defIQ, practice }: DefenseDeal) {
   const level = rivalLevel(skill, defIQ);
   const m = newMatch(them, us, 'ai:' + seed, ATTACKS, level.defIQ);
+  if (practice) {
+    m.practice = true;
+    m.deal[index] = practice.scenario;
+  }
   const a = attackFor(m, index);
+  if (practice?.guest) trialPitch(a, practice.guest);
+  if (practice?.depth) lastLine(a, practice.depth, practice.guest);
   const ai = pilot(level.skill, m.seed + ':ai:' + index);
-  const minute = minuteOf(m, index);
-  let selected = picks(a)[0]?.id ?? keeper(a).id;
+  ai.practiceSpot = practice?.scenario === 'penalty';
+  const minute = practice ? '' : minuteOf(m, index);
+  const guest = practice?.guest && a.bodies.find(b => b.p === practice.guest && playable(b));
+  let selected = guest?.id ?? picks(a)[0]?.id ?? keeper(a).id;
   let restart = a.setPiece;
-  let lockedUntil = 0;
+  let lockedUntil = guest ? 1.55 : 0;
   let nextPick = 0;
   let switchOrder: number[] = [];
   let switchUntil = 0;
@@ -134,6 +173,7 @@ export function defensiveTurn({ us, them, seed, index, skill, defIQ }: DefenseDe
   let energy = 1;
   let result: StopResult | null = null;
   let lastTilt = 0;
+  let played = false;
 
   const selectedId = () => pen(a) || diving(a) ? keeper(a).id : selected;
   function say(text: string, sec: number) {
@@ -187,6 +227,7 @@ export function defensiveTurn({ us, them, seed, index, skill, defIQ }: DefenseDe
     lastTilt = tilt;
     if (choice !== undefined) {
       a.guess = choice;
+      played = true;
       say(choice === 0 ? 'Hold the centre' : choice < 0 ? 'Cover left' : 'Cover right', 3);
     }
   }
@@ -289,6 +330,9 @@ export function defensiveTurn({ us, them, seed, index, skill, defIQ }: DefenseDe
     if (restart !== a.setPiece) restartPlay();
     a.events.length = 0;
     command(input, lens);
+    // The post-kick hold and dive have no accepted commands. This cannot
+    // give a late tap credit for a save that the CPU already made.
+    if (a.defense?.run || a.defense?.action || a.defense?.wallJump) played = true;
     step(a, dt, decide(a, ai));
     if (restart !== a.setPiece) restartPlay();
     if (jump && !wall(a)) jump = false;
@@ -298,10 +342,11 @@ export function defensiveTurn({ us, them, seed, index, skill, defIQ }: DefenseDe
   }
 
   function view(): StopView {
-    const clock = minute + ' ' + Math.ceil(Math.max(0, a.clock - a.used)) + 's';
+    const clock = (minute ? minute + ' ' : '') + Math.ceil(Math.max(0, a.clock - a.used)) + 's';
     const note = a.t < hintUntil ? hint : '';
     if (pen(a) || diving(a)) return {
-      a: 'RIGHT', b: 'LEFT', c: 'STAY', clock, cue: note || (diving(a) ? 'Keeper in action' : 'Tap a side or tilt to dive')
+      a: 'RIGHT', b: 'LEFT', c: 'STAY', clock: minute ? minute + ' PEN' : 'PENALTY',
+      cue: diving(a) ? 'Dive locked' : note || 'Read the run-up · tap a side'
     };
     const b = a.bodies[selected];
     const kind = moveFor(a);
@@ -335,5 +380,5 @@ export function defensiveTurn({ us, them, seed, index, skill, defIQ }: DefenseDe
       c: 'SWITCH', cue, ready, readyB: energy
     };
   }
-  return { attack: a, selectedId, advance, view };
+  return { attack: a, selectedId, advance, view, approach: () => ai.approach, get played() { return played; } };
 }

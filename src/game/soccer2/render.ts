@@ -32,10 +32,11 @@ import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import { animOf, heightM, lookFor, type Memo } from '../pixel/select-soccer';
 import { reducedMotion } from '../../ui/motion';
 import { cameraMode } from '../hud/camera-mode';
-import { artOf, ballR, type Box, camStep, type CamState, controlDirection, defensiveLens, type GroundAction, heightK, newCamState, pitchDirection, SPRITE_TILT, spriteScale, WALL_Y } from './camera';
+import { artOf, ballR, type Box, camStep, type CamState, controlDirection, defensiveLens, pitchArt, type GroundAction, heightK, newCamState, pitchDirection, SPRITE_TILT, spriteScale, WALL_Y } from './camera';
 import { aimPoint, coneMult, GH, GHALF, GX, METER, PL, PW, ctrlOf, timingMiss, timingWord, type PassPlan } from './engine';
 import { nearestWithin, type PlayerHit, playerHit, TAP_PLAYER_PX } from './controls';
 import { shotCone, topSpeed } from './ratings';
+import { approachPose, fromSpot, penaltyLens, type Approach } from './penalty-view';
 import type { Attack, Body, Pt } from './types';
 
 /** moved to pixel/select-soccer.ts (players-2); re-exported for the QA tools that import it here */
@@ -55,6 +56,7 @@ export interface SoccerOverlay {
   guestId?: string;
   /** Local solo defense. The violet ball carrier remains under rival control. */
   defender?: number;
+  approach?: Approach;
   /** the teammate a pass would go to now (the stick's choice) */
   target: number | null;
   /** the pass the stick would play now (its line on the grass) */
@@ -205,6 +207,18 @@ export class SoccerRenderer {
     return Math.min(SPRITE_TILT, pitchAt(this.cam!, y));
   }
 
+  private lookOf(b: Body, kitSide: 'us' | 'them'): Look {
+    const who = b.p.id + '|' + b.side + '|' + kitSide;
+    let look = this.looks.get(who);
+    if (!look) {
+      const kit = kitSide === 'us' ? this.kits.us : this.kits.them;
+      const gk = kitSide === 'us' ? this.kits.usGk : this.kits.themGk;
+      look = lookFor(b, kit, gk);
+      this.looks.set(who, look);
+    }
+    return look;
+  }
+
   private sprite(b: Body, t: number, s: number, kitSide: 'us' | 'them'): ArtSprite {
     const who = b.p.id + '|' + b.side + '|' + kitSide;
     let memo = this.memos.get(who);
@@ -233,13 +247,7 @@ export class SoccerRenderer {
     const facing = Math.atan2(-dir.y, dir.x);
     const fb = (Math.round((facing / (Math.PI * 2)) * dirs) + dirs) % dirs;
     const pitch = Math.round(this.tiltAt(b.y) / 0.15) * 0.15;
-    let look = this.looks.get(who);
-    if (!look) {
-      const kit = kitSide === 'us' ? this.kits.us : this.kits.them;
-      const gk = kitSide === 'us' ? this.kits.usGk : this.kits.themGk;
-      look = lookFor(b, kit, gk);
-      this.looks.set(who, look);
-    }
+    const look = this.lookOf(b, kitSide);
     const an = animOf(b, t, look, memo);
     const stride = motionFor(memo, t, an);
     if (this.models.active) {
@@ -382,7 +390,7 @@ export class SoccerRenderer {
     ctx.strokeStyle = 'rgba(240,244,248,0.42)';
     ctx.lineWidth = Math.max(1, Math.round(s * 0.035));
     ctx.beginPath();
-    const mesh = s > 14 ? 0.35 : 0.55;
+    const mesh = s > 20 ? .21 : s > 14 ? .32 : .55;
     // the back: verticals and rows
     for (let x = GX - GHALF; x <= GX + GHALF + 1e-6; x += mesh) {
       const p0 = back(x, 0);
@@ -401,6 +409,14 @@ export class SoccerRenderer {
     for (let x = GX - GHALF; x <= GX + GHALF + 1e-6; x += mesh) {
       const p0 = this.lens(x, PL, GH);
       const p1 = back(x, backH);
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+    }
+    // Roof mesh and edge cables are visible in the close-up.
+    if (s > 16) for (let d = mesh; d < D; d += mesh) {
+      const h = GH + (backH - GH) * d / D;
+      const p0 = this.lens(GX - GHALF, PL + d, h);
+      const p1 = this.lens(GX + GHALF, PL + d, h);
       ctx.moveTo(p0.x, p0.y);
       ctx.lineTo(p1.x, p1.y);
     }
@@ -573,8 +589,19 @@ export class SoccerRenderer {
     const frac = Math.min(1, Math.max(0, held / span));
     const R = Math.max(24, Math.round(Math.min(this.W, this.H) * 0.085));
     const th = Math.max(7, Math.round(R * 0.27));
-    const cx = head.x;
-    const cy = Math.max(R + th + 64, head.y + Math.round(R * 0.25));
+    const spotKick = fromSpot(a);
+    const net = this.goalMouth();
+    // Protect the keeper's line of sight from the meter, including a
+    // near-post shot or a very low landscape frame.
+    const tight = spotKick || !!(net && net.y + net.h + R + th + 42 > head.y &&
+      head.x >= net.x - R - th && head.x <= net.x + net.w + R + th);
+    const margin = R + th + 12;
+    const side = !net || head.x <= net.x + net.w / 2 ? -1 : 1;
+    const shift = Math.abs(head.x + side * R * 2.15 - this.W / 2) < this.W / 2 - margin ? side : -side;
+    const want = spotKick ? this.W / 2 + R * 2.25 : tight ? head.x + shift * R * 2.15 : head.x;
+    const cx = Math.max(margin, Math.min(this.W - margin, want));
+    const bottom = this.safe().y + this.safe().h;
+    const cy = Math.min(bottom, Math.max(R + th + 64, head.y + Math.round(R * (tight ? 1.6 : .25))));
     const A0 = Math.PI + 0.36;
     const SW = Math.PI - 0.72;
     const band = (a0: number, a1: number, rr: number, w: number, color: string) => {
@@ -612,7 +639,10 @@ export class SoccerRenderer {
       return;
     }
     this.tag(m!.driven ? 'POWER' : m!.first ? 'FIRST TIME' : a.setPiece?.kind === 'penalty' ? 'PENALTY' : a.setPiece ? 'FREE KICK' : 'SHOOT', cx, cy - R - th - 16, TAG.word, 3);
-    this.miniGoal(ctx, a, cx, cy - R - th - 30);
+    if (!spotKick) {
+      if (!net || net.w < 52 || net.x < 2 || net.x + net.w > this.W - 2 || net.y < this.safe().y)
+        this.miniGoal(ctx, a, cx, cy - R - th - 30);
+    }
   }
 
   /** The cone (degrees, 1 sd) a release now would have: it tightens toward the green and opens past it. */
@@ -776,8 +806,47 @@ export class SoccerRenderer {
     this.lastDraw = now;
     // new sprites this frame: five, or three when the last frame ran long (a slow phone catching up)
     this.budget.begin(dt > 0.025 ? 3 : 5);
-    this.cam = camStep(this.camSt, a, { W: this.W, H: this.H, mode: cameraMode('soccer'), safe: this.safe(), clutch: this.frameInfo.clutch, reduced: this.frameInfo.reduced ?? reducedMotion(), replay: this.replay }, dt, a.t);
+    const view = { W: this.W, H: this.H, mode: cameraMode('soccer'), safe: this.safe(), clutch: this.frameInfo.clutch, reduced: this.frameInfo.reduced ?? reducedMotion(), replay: this.replay };
+    if (!this.replay && fromSpot(a)) {
+      const lens = penaltyLens(view);
+      this.cam = lens.cam;
+      this.camSt.key = a;
+      this.artK = lens.art;
+      this.hk = lens.height;
+      return;
+    }
+    this.cam = camStep(this.camSt, a, view, dt, a.t);
+    const k = pitchArt(this.camSt.push);
+    this.artK = this.W > this.H ? 1 : artOf(this.W) * k;
+    this.hk = this.W > this.H ? 1 : heightK(this.W) * k;
     if (defender !== undefined) this.cam = defensiveLens(this.camSt, this.cam, a, a.bodies[defender], this.safe(), this.hk, dt);
+  }
+
+  /** The keeper's choice is the only highlighted area. Never show a rival's aim. */
+  private diveZone(ctx: CanvasRenderingContext2D, guess: number) {
+    const x = GX + guess * GHALF * 2 / 3, half = GHALF * .31;
+    const tl = this.lens(x - half, PL, GH), tr = this.lens(x + half, PL, GH);
+    const bl = this.lens(x - half, PL), br = this.lens(x + half, PL);
+    const fill = ctx.createLinearGradient(0, tl.y, 0, bl.y);
+    fill.addColorStop(0, 'rgba(20,244,211,.06)');
+    fill.addColorStop(1, 'rgba(20,244,211,.40)');
+    ctx.save();
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(tl.x,tl.y);
+    ctx.lineTo(tr.x,tr.y);
+    ctx.lineTo(br.x,br.y);
+    ctx.lineTo(bl.x,bl.y);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#43f9db';
+    ctx.beginPath();
+    ctx.moveTo(bl.x, bl.y - 8);
+    ctx.lineTo(bl.x, bl.y);
+    ctx.lineTo(br.x, br.y);
+    ctx.lineTo(br.x, br.y - 8);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** Ground rings (V2 C.1.3): 2 px, flat on the grass round his feet. `arc`: the front half only. */
@@ -880,6 +949,16 @@ export class SoccerRenderer {
     this.stats.draws++;
     ctx.imageSmoothingEnabled = false;
     this.aimCamera(a, o.defender);
+    const spotKick = !this.replay && fromSpot(a);
+    if (spotKick) {
+      // Isolate pose, shadow and ring from the authoritative kick. Outfield
+      // players wait behind the arc and never cross the two-player shot.
+      const taker = a.taker ?? a.shotBy ?? a.ctrl;
+      const bodies = a.bodies.slice();
+      const look = this.lookOf(bodies[taker], kitOf(bodies[taker]));
+      bodies[taker] = approachPose(a, bodies[taker], o.approach, look.app?.foot === 'L');
+      a = { ...a, bodies, ctrl: taker };
+    }
     if (a.end?.kind === 'G' && this.goalAt === null) this.goalAt = a.t;
     if (!a.end) {
       this.goalAt = null;
@@ -896,9 +975,11 @@ export class SoccerRenderer {
     this.net(ctx, a);
     const ballBehind = a.ball.y > PL + 0.05;
     if (ballBehind) this.ball(ctx, a);
+    if (spotKick && o.defender !== undefined && a.guess !== undefined && !a.end) this.diveZone(ctx, a.guess);
     this.frame(ctx);
+    const players = spotKick ? a.bodies.filter(b => b.role === 'gk' || b === ctrlOf(a)) : a.bodies;
     // shadows (pixel/ground.ts: V2's soft contact shadow, shrinking as he rises)
-    for (const b of a.bodies) {
+    for (const b of players) {
       const f = this.lens(b.x, b.y);
       const look = this.looks.get(b.p.id + '|' + b.side + '|' + kitOf(b));
       drawGroundMark(ctx, { x: f.x, y: f.y, shoulderPx: shoulderWidthPx(b.p.ht / 2.54, look?.wt ?? Math.round(23 * heightM(b) ** 2 * 2.2046), drawnM(b) * f.s * this.artK), pitch: pitchAt(this.cam!, b.y), lift: b.h / heightM(b) });
@@ -952,7 +1033,7 @@ export class SoccerRenderer {
     const heads: Record<number, { x: number; y: number }> = {};
     let drew = 0;
     this.models.begin(this.art.option === 'C');
-    for (const b of a.bodies) {
+    for (const b of players) {
       const f = this.lens(b.x, b.y, b.h);
       if (f.y < -90 || f.y > this.H + 120 || f.x < -90 || f.x > this.W + 90) continue;
       const spr = this.sprite(b, a.t, this.W > this.H ? this.lens(b.x, b.y).s : spriteScale(this.lens(b.x, b.y).s, this.artK), kitOf(b));
@@ -1000,7 +1081,10 @@ export class SoccerRenderer {
       }
       // his name under his feet (over his head it would hide the ball he's about to play); over his
       // head when under his feet it would print on a button, the stick or the bug (V2 C.3)
-      if (defender ? !arrowFor(f, this.safe(), this.W, true) : !a.meter) {
+      if (spotKick && defender) {
+        const mouth = this.goalMouth()!;
+        if (mouth.y - this.safe().y > 20) this.tag(controlled.p.tag, this.W / 2, mouth.y - 14, TAG.ours, 5);
+      } else if (defender ? !arrowFor(f, this.safe(), this.W, true) : !a.meter) {
         const spot = ctrlTagSpot(controlled.p.tag, f.x, f.y, h.y, f.s * this.artK, this.W, this.frameInfo.controls);
         this.tag(controlled.p.tag, f.x, spot.ty, ours || defender ? TAG.ours : TAG.rival, 5);
       }
@@ -1012,7 +1096,7 @@ export class SoccerRenderer {
       const t = a.bodies[o.target];
       this.tag(t.p.tag, heads[o.target].x, heads[o.target].y - 15, TAG.mate, 2);
     }
-    if (o.names && ours) for (const b of a.bodies) if (b.side === 'A' && b !== c && b.id !== o.target && heads[b.id] && !tagged(b)) this.tag(b.p.tag, heads[b.id].x, heads[b.id].y - 15, TAG.white, 1);
+    if (o.names && ours && !spotKick) for (const b of a.bodies) if (b.side === 'A' && b !== c && b.id !== o.target && heads[b.id] && !tagged(b)) this.tag(b.p.tag, heads[b.id].x, heads[b.id].y - 15, TAG.white, 1);
     if (o.pass && !a.meter && !a.end) this.passLine(ctx, a, o.pass);
     // No rival aim, timing meter or raised shot preview when defending.
     if (!defender && a.meter) this.aim(ctx, a);
@@ -1031,8 +1115,8 @@ export class SoccerRenderer {
       if (!a.meter) this.tag('BEND', p0.x, p0.y - 22, '#ffd23a', 2);
     }
     // teammates outside the box: arrows at its edge (ours, in open play and at set pieces)
-    if (defender && !a.end) this.edgeArrows(ctx, a, c, defender.id, true);
-    else if (ours && !a.end && this.W <= this.H) this.edgeArrows(ctx, a, c, o.target);
+    if (!spotKick && defender && !a.end) this.edgeArrows(ctx, a, c, defender.id, true);
+    else if (!spotKick && ours && !a.end && this.W <= this.H) this.edgeArrows(ctx, a, c, o.target);
     else this.arrows.length = 0;
     // every tag at once, stacked where two would print over each other ("FBENDICK", V-3)
     const noTags = [...(o.keepOut ?? []), ...this.arrows.map(({x,y})=>({ x:x-21,y:y-11,w:42,h:22 }))];

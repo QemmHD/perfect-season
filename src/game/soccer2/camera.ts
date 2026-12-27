@@ -227,7 +227,9 @@ function landscapeTarget(a: Attack, view: CamView): Pt & { zoom: number } {
   const far = (PL - y) * cs - GH * Math.sin(LAND.pitch);
   const span = Math.abs(at.x - GX) + GHALF;
   const need = (f * span + pan * near - limit * far) / (limit + pan);
-  const z = Math.max(f / (landScale(H) * preset), need);
+  const focus = view.reduced || mode === 'wide' ? 1 :
+    1 + ease01((38 - (PL - at.y)) / 30) * ease01((26 - Math.abs(at.x - GX)) / 17) * (mode === 'close' ? .62 : .45);
+  const z = Math.max(f / (landScale(H) * preset * focus), need);
   const offset = Math.max(0, span - limit * (z + far) / f);
   return { x: at.x - Math.sign(at.x - GX) * offset, y, zoom: f / z / landScale(H) };
 }
@@ -256,6 +258,8 @@ export interface CamState {
   zoom: number;
   /** The continuous lens interpolates between the tactical decisions counted below. */
   lensZoom?: number;
+  /** Optical push when a lane opens in front of goal, independent of pass framing. */
+  push?: number;
   zoomAt: number;
   /** zoom changes so far (the harness counts them) */
   changes: number;
@@ -371,10 +375,10 @@ const inner = (b: Box): Box => ({ x: b.x + CAM.feet.side, y: b.y + CAM.feet.top,
  * `s`. Priority: the carrier (always), the stands (≤ 12%), the goal mouth inside 30 m, then his
  * options (and a through ball's man). The resting spot is the look-ahead's.
  */
-export function frameFor(a: Attack, view: CamView, s: number): { ax: number; ay: number; hard: { x: Span; y: Span } } {
+export function frameFor(a: Attack, view: CamView, s: number, push = 1): { ax: number; ay: number; hard: { x: Span; y: Span } } {
   const { W, H, safe } = view;
   const c = subjectOf(a);
-  const hk = heightK(W);
+  const hk = heightK(W) * pitchArt(push);
   const box = safe;
   const must = spansFor(W, H, c, s, { x: c.x, y: c.y, box: inner(box) });
   // where he rests: the look-ahead point on the carrier's row, the frame centred on 90% of its x
@@ -416,6 +420,13 @@ export function frameFor(a: Attack, view: CamView, s: number): { ax: number; ay:
     const goalLine = project(ref, GX, PL).y - H / 2;
     ay = Math.max(box.y + 40, H * 0.25) - goalLine;
   }
+  if (push > 1.01) {
+    // Keep the face of goal in the top third. The runner and the net cannot
+    // share the upper edge or the open half of the screen goes to waste.
+    const gate = project(ref, GX, PL, GH * hk);
+    const lowBar = box.y + box.h * .18 - (gate.y - H / 2);
+    ay += (Math.min(lowBar, ay) - ay) * Math.min(1, (push - 1) * 2.4);
+  }
   // the stands: the far wall's base at most CAM.stands of the height down
   const wallOff = project(ref, GX, WALL_Y).y - H / 2;
   const stands: Span = [-Infinity, H * CAM.stands - wallOff];
@@ -428,11 +439,13 @@ export function frameFor(a: Attack, view: CamView, s: number): { ax: number; ay:
   const dGoal = Math.hypot(c.x - GX, PL - c.y);
   let xs = must.x;
   let ys = yHard;
-  if (dGoal <= CAM.goalNear || sp) {
+  if (dGoal <= CAM.goalNear || sp || push > 1.01) {
     let gx = xs;
     let gy = ys;
+    const inset = Math.min(14, Math.max(0, (push - 1) * 40));
+    const net = inset ? { x: box.x + inset, w: box.w - inset * 2, y: box.y + inset, h: box.h - inset } : box;
     for (const g of goalPts(hk)) {
-      const q = spansFor(W, H, c, s, { ...g, box });
+      const q = spansFor(W, H, c, s, { ...g, box: net });
       gx = meet(gx, q.x);
       gy = meet(gy, q.y);
     }
@@ -489,6 +502,47 @@ export const scaleOf = (view: CamView, zoom: number) => {
   return baseScale(view.W) * zoom * preset * (view.clutch && !wide && !view.reduced ? CAM.clutch : 1);
 };
 
+// Codex (OpenAI) · open the lens for the build-up. From the last 35 m,
+// progressively push in while the carrier has a sight line between the posts.
+// The pitch fills more of the phone and the art approaches pitch scale. No
+// change to the 7.32 m scoring line or the pitch-space controls.
+export const pitchArt = (push = 1) => 1 / (1 + .67 * (Math.max(1, push) - 1));
+const ease01 = (n: number) => {
+  const t = Math.min(1, Math.max(0, n));
+  return t * t * (3 - 2 * t);
+};
+
+function attackLens(a: Attack, view: CamView, base: number, st: CamState, dt: number, fresh: boolean) {
+  const { W, safe, mode } = view;
+  if (mode === 'wide' || a.setPiece?.kind === 'corner' || a.setPiece?.kind === 'penalty') return 1;
+  // Reduced motion sets the shot once. No in-play lens changes when the runner moves.
+  if (view.reduced && !fresh && st.push) return st.push;
+  const c = subjectOf(a);
+  const depth = Math.max(0, PL - c.y);
+  const flank = Math.abs(c.x - GX);
+  const shot = a.strike || a.ball.flight?.kind === 'shot';
+  // Use the current carrier before the shot. Following the ball into the net
+  // at 25 m/s creates a second, quite uncomfortable, zoom during the kick.
+  const near = ease01((37 - depth) / 27) * ease01((27 - flank) / 16);
+  const lower = 1 + near * (mode === 'close' ? 1.42 : 1.12);
+  const withBall = a.ball.owner === null && !a.setPiece && !shot;
+  const lane = withBall ? Math.max(flank, Math.abs(a.ball.x - GX)) : flank;
+  const room = (Math.min(safe.w, W) - 42) / Math.max(8.5, lane + GHALF + .9) / base;
+  // Under very short screens, leave enough room for the carrier and the
+  // crossbar. Perspective compresses the ground more than the upright frame.
+  const span = depth * Math.sin(CAM.pitch) + GH * heightK(W) * Math.cos(CAM.pitch);
+  const high = (safe.h - 38) / (base * span) + .16;
+  const target = Math.max(1, Math.min(room, high, lower));
+  if (fresh || !st.push) return view.reduced ? Math.min(1.55, target) : target;
+  if (shot || a.end) return st.push;
+  const goal = withBall ? Math.min(target, st.push) : target;
+  const t = Math.min(.1, Math.max(0, dt));
+  const k = 1 - Math.exp(-(goal < st.push ? 7.4 : 3.8) * t);
+  // A switch of flank must still leave room to pan instead of snapping.
+  const soft = st.push + (goal - st.push) * k;
+  return Math.min(st.push + 1.01 * t, Math.max(st.push - 2.1 * t, soft));
+}
+
 /**
  * One frame of the camera: the zoom (quantised, rate-limited), the eased framing, the carrier held
  * inside the box. `dt` is the real frame time (s); `t` the attack's clock (s) for the zoom's rate limit.
@@ -513,9 +567,16 @@ export function camStep(st: CamState, a: Attack, view: CamView, dt: number, t: n
     st.landZoom += (want.zoom - st.landZoom) * ease;
     st.land.x += (want.x - st.land.x) * (1 - Math.pow(0.905, time));
     st.land.y += (want.y - st.land.y) * ease;
-    return pcam(W, H, st.land.x, st.land.y, { ...LAND, s: landScale(H) * st.landZoom });
+    const cam = pcam(W, H, st.land.x, st.land.y, { ...LAND, s: landScale(H) * st.landZoom });
+    const post = project(cam, GX, PL, GH);
+    const feet = project(cam, a.ball.x, a.ball.y);
+    const clearance = Math.max(view.safe.y + 6, Math.min(103, H * .28));
+    const room = Math.max(0, view.safe.y + view.safe.h - 28 - feet.y);
+    cam.hy += Math.min(room, Math.max(0, clearance - post.y));
+    return cam;
   }
   if (view.replay) {
+    st.push = 1;
     // an instant replay: in on the spot, 1.3x, the spot a little above the middle
     const s = baseScale(W) * 1.3;
     const p = { x: Math.max(14, Math.min(PW - 14, view.replay.x)), y: Math.min(view.replay.y, PL - 4) };
@@ -538,8 +599,10 @@ export function camStep(st: CamState, a: Attack, view: CamView, dt: number, t: n
   const lens = st.lensZoom ?? st.zoom;
   const kZoom = 1 - Math.exp(-(st.zoom < lens ? 10 : 5) * Math.max(0, Math.min(0.12, dt)));
   st.lensZoom = fresh || view.reduced || Math.abs(lens - st.zoom) < 0.0001 ? st.zoom : lens + (st.zoom - lens) * kZoom;
-  const s = scaleOf(view, st.lensZoom);
-  const goal = frameFor(a, view, s);
+  const base = scaleOf(view, st.lensZoom);
+  st.push = attackLens(a, view, base, st, dt, fresh);
+  const s = base * st.push;
+  const goal = frameFor(a, view, s, st.push);
   const sub = subjectOf(a);
   if (!fresh && st.subj && st.subj !== sub && st.subjAt && st.sPrev) {
     // the anchor moves to another man (a pass, a tackle): put it where last frame's camera already shows

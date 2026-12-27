@@ -1244,7 +1244,9 @@ export function Soccer2({
           // the man in control is the rival's in a shootout's their-kick: a violet ring and tag, never our gold (V-3)
           const ours = !(u.startsWith('so') && !usKicking.current);
           // the toast line and the controls, as last measured: no tag prints under them (V-3)
-          renderer.draw(ctx, a, { target, guestId:practice?.pitchGuest?.id, pass: plan, jolt: juice.view(), flash: fx.flash, names: u === 'intro', ours, keepOut: keepRef.current }, kitOf);
+          renderer.draw(ctx, a, { target, guestId:practice?.pitchGuest?.id,
+            defender: ours ? undefined : a.bodies.find(b => b.role === 'gk')?.id,
+            approach: ours ? undefined : pilotRef.current.approach, pass: plan, jolt: juice.view(), flash: fx.flash, names: u === 'intro', ours, keepOut: keepRef.current }, kitOf);
         }
         // shell's arena-ready: once, after the first frame with the pitch and the players
         if (!arenaReady.current && renderer.firstFrame) {

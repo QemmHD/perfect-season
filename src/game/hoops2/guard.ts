@@ -251,7 +251,7 @@ export class Guard {
       this.tryPick(p, move);
       return;
     }
-    if (p.handler === null || p.t < this.nextSteal) return;
+    if (p.handler === null || p.t < this.nextSteal || p.t < (p.checkInUntil ?? 0)) return;
     // Give the offense a window after a reach. A later jumper can still
     // be challenged once the defender has recovered his balance.
     this.recover(p, 0.56);
@@ -314,7 +314,7 @@ export class Guard {
   // The arc is visible on the court while the dribble is actually exposed.
   // Keep the instruction stable while the ball bounces.
   stealWindow(p: Possession): boolean {
-    if (p.handler === null || p.ball || p.finish || p.meter || p.t < this.readyAt || p.t < this.nextSteal) return false;
+    if (p.handler === null || p.ball || p.finish || p.meter || p.t < this.readyAt || p.t < this.nextSteal || p.t < (p.checkInUntil ?? 0)) return false;
     const d = p.bodies[this.selected], h = p.bodies[p.handler];
     return d.h === 0 && p.t >= d.stunUntil && exposed(p, h) && canReach(d, h);
   }
@@ -335,7 +335,7 @@ export class Guard {
     const h = p.handler === null ? null : p.bodies[p.handler];
     const a = action(p);
     const recovering = limit(1 - (Math.max(this.readyAt, d.stunUntil) - p.t) / this.cooldown);
-    const ready = a === 'STEAL' ? Math.min(recovering, limit(1 - (this.nextSteal - p.t) / COOL))
+    const ready = a === 'STEAL' ? Math.min(recovering, limit(1 - (Math.max(this.nextSteal, p.checkInUntil ?? 0) - p.t) / COOL))
       : a === 'PICK' && p.ball?.tried?.includes(d.idx) ? 0 : recovering;
     let cue = 'Hold PRESS · shade with stick';
     if (a === 'BLOCK') cue = p.finish && p.t < p.finish.tUp - 0.06 ? 'Stay down · wait for lift' : 'Block on the rise';

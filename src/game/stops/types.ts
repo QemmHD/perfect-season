@@ -50,6 +50,8 @@ export interface StopResult {
 export interface StopSession {
   /** Call at 60 Hz. Once this returns a result, the host stops stepping. */
   step(input: StopInput): StopResult | null;
+  /** Did a manual command actually reach the live play? A snap, select or late tap does not count. */
+  readonly played: boolean;
   view(): StopView;
   /** Own backing store and artScale like your sport. Host supplies CSS layout. */
   draw(canvas: HTMLCanvasElement, frame: StopFrame): void;

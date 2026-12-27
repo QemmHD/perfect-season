@@ -1,4 +1,4 @@
-export type Drill = 'shoot' | 'finish' | 'pass' | 'throw' | 'run' | 'kick' | 'penalties' | 'delivery' | 'break';
+export type Drill = 'shoot' | 'finish' | 'pass' | 'throw' | 'run' | 'kick' | 'penalties' | 'delivery' | 'break' | 'defend' | 'saves';
 export interface Attempt {
   points: number;
   success: boolean;
@@ -7,6 +7,9 @@ export interface Attempt {
   contest?: string;
   yards?: number;
   detail: string;
+  /** Practice-only defensive outcome and a flag for an unattended rep. */
+  mark?: string;
+  idle?: boolean;
   /** How far the snap, throw or kick missed, independent of the final score. */
   distance?: number;
   kickSide?: 'left'|'right'|'short';

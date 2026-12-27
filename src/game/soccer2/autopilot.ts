@@ -22,6 +22,11 @@ export interface Pilot {
   /** SHOOT held: let go at this meter time, aiming here */
   releaseAt: number | null;
   aim: Pt | null;
+  /** A stance cue for a keeper facing this kick. It never uses a ball roll. */
+  approach?: import('./penalty-view').Approach;
+  spotSeed?: number;
+  /** Only local penalty practice can replace a corner attempt with a central shot. */
+  practiceSpot?: boolean;
   /** a set piece waits a beat before it's taken */
   setAt: number | null;
   /** the cross it last went to meet first time */
@@ -49,7 +54,7 @@ const norm = (x: number, y: number) => {
 };
 
 export function pilot(skill: number, seed: string): Pilot {
-  return { skill: clamp(skill, 0, 1), rand: rng(hashString('pilot:' + seed)), next: 0, run: { x: 0, y: 1 }, sprint: false, releaseAt: null, aim: null, setAt: null, firstTried: -1 };
+  return { spotSeed: hashString('stance:' + seed), skill: clamp(skill, 0, 1), rand: rng(hashString('pilot:' + seed)), next: 0, run: { x: 0, y: 1 }, sprint: false, releaseAt: null, aim: null, setAt: null, firstTried: -1 };
 }
 
 /** How open a teammate is: the nearest defender to him, and to the line of a pass to him. */
@@ -128,7 +133,18 @@ export function decide(a: Attack, pl: Pilot): Pt | null {
     pl.setAt = null;
     const sp = a.setPiece;
     if (sp.kind === 'corner') pass(a, 'lofted', null);
-    else if (sp.kind === 'penalty') beginShot(a, pl, { x: (r() < 0.5 ? -1 : 1) * (0.55 + r() * 0.4), y: -0.8 + r() * 1.4 }, 1.15);
+    else if (sp.kind === 'penalty') {
+      const target = { x: (r() < .5 ? -1 : 1) * (.55 + r() * .4), y: -.8 + r() * 1.4 };
+      // Independent of the game and autopilot streams. Higher-skill takers
+      // more often change their mind after starting the approach.
+      const style = rng(pl.spotSeed ?? 0);
+      if (pl.practiceSpot && style() < .23) target.x *= .14;
+      beginShot(a, pl, target, 1.15);
+      const side = Math.abs(target.x) < .2 ? 0 : Math.sign(target.x);
+      const feint = style() < Math.max(0, (pl.skill - .4) * .53);
+      const lean = feint ? side ? -side : style() < .5 ? -1 : 1 : side;
+      pl.approach = { lean, hold: pl.releaseAt ?? TOP };
+    }
     else {
       const d = dist(sp.spot, { x: GX, y: PL });
       if (d < 31) {
