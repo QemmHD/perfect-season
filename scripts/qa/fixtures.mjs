@@ -329,7 +329,16 @@ export async function waitForHome(page, profile = 'standard') {
     await page.getByRole('button', { name: 'NEXT', exact: true }).waitFor({ timeout: 90000 });
     return;
   }
-  await page.locator('.home .playbar').waitFor({ timeout: 90000 });
+  await page.locator('.home .playbar').waitFor({ timeout: 90000 }).catch(async e => {
+    // These contexts contain only disposable local QA fixtures. Return a
+    // concise rendering failure, never storage keys or identifiers.
+    const surface = await page.evaluate(() => ({
+      title: document.title, view: document.querySelector('.screen')?.className,
+      state: document.readyState, text: document.body.innerText.slice(0,320)
+    })).catch(()=>null);
+    console.error('Unexpected launch screen', profile, JSON.stringify(surface));
+    throw e;
+  });
   for (let i = 0; i < 4; i++) {
     await page.waitForTimeout(350);
     if (!(await page.locator('[role=dialog]').count())) break;
@@ -452,6 +461,9 @@ export async function make(browser, sport, profile, name = 'Codex QA') {
     fs.mkdirSync(FIXTURE_DIR, { recursive: true });
     fs.writeFileSync(fixtureFile(profile, sport), JSON.stringify(out));
     return { file: fixtureFile(profile, sport), summary: out.summary, blocked: out.blocked };
+  } catch (e) {
+    console.error('Fixture load', sport, profile, errors.slice(0,4));
+    throw e;
   } finally {
     await context.close();
   }
