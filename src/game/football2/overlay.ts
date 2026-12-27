@@ -7,7 +7,8 @@
 // Render-only: these read the play and the clock and never write to the play, so seeded results
 // are the same with them drawn or not (overlay.test.ts). The colours are the V2 ring palette: gold,
 // teal and red mean only these things on the field.
-import type { Play, Pt } from './types';
+import type { Body, Play, Pt } from './types';
+import type { ContactRead } from './contact-read';
 import { keeperLane, optionRead, pocketThreat } from './engine';
 
 export const RING = { you: '#f6b93b', target: '#4fe3c1', pressure: '#ff5d5d' } as const;
@@ -91,6 +92,73 @@ export function pressureArc(ctx: CanvasRenderingContext2D, L: Lens, p: Play) {
     ctx.stroke();
   }
   ctx.globalAlpha = a0;
+}
+
+// One warning on the grass. Open brackets mark the approaching defender.
+// A solid ring and the existing ! mark a committed tackle. The short stroke
+// sits on the carrier's pressured side, even when playing across the screen.
+export function contactMark(ctx: CanvasRenderingContext2D, L: Lens, carrier: Body, read: ContactRead, art: number) {
+  const d = read.defender;
+  const f = L.at(d.x, d.y);
+  const rx = Math.max(9, f.s * art * 0.85);
+  const ry = Math.max(5, rx * Math.sin(L.pitch(d.y)) * 0.9);
+  const x = Math.round(f.x);
+  const y = Math.round(f.y);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  const ink = read.committed ? RING.pressure : '#ffbf70';
+  if (read.committed) ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  else {
+    for (const side of [0, Math.PI]) {
+      const a = side - 0.9;
+      ctx.moveTo(x + Math.cos(a) * rx, y + Math.sin(a) * ry);
+      ctx.ellipse(x, y, rx, ry, 0, a, side + 0.9);
+    }
+  }
+  outline(ctx, ink, Math.max(2, f.s * 0.12));
+
+  const c = L.at(carrier.x, carrier.y);
+  const ahead = L.at(carrier.x + Math.cos(read.angle), carrier.y + Math.sin(read.angle));
+  const w = Math.max(8, c.s * art * 0.6 + 2);
+  const h = Math.max(4, w * Math.sin(L.pitch(carrier.y)) * 0.9);
+  const side = Math.atan2((ahead.y - c.y) / h, (ahead.x - c.x) / w);
+  ctx.beginPath();
+  ctx.ellipse(Math.round(c.x), Math.round(c.y), w, h, 0, side - 0.45, side + 0.45);
+  outline(ctx, ink, Math.max(3, c.s * 0.16));
+  ctx.restore();
+}
+
+function outline(ctx: CanvasRenderingContext2D, ink: string, width: number) {
+  ctx.strokeStyle = '#171421';
+  ctx.lineWidth = width + 2;
+  ctx.stroke();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+
+/** The thin white recovery stroke uses the actual lockout, separate from stamina.
+ * Reduced motion gets a fixed pair of ticks until the move is ready. */
+export function recoveryMark(ctx: CanvasRenderingContext2D, L: Lens, p: Play, art: number, reduced: boolean) {
+  const c = p.carrier;
+  if (!c || !p.move || p.phase !== 'run' || p.end || p.down || p.covered || p.t >= p.moveReady) return;
+  const ready = (p.t - p.move.at) / Math.max(0.01, p.moveReady - p.move.at);
+  const f = L.at(c.x, c.y);
+  const rx = Math.max(10, f.s * art * 0.6 + 4);
+  const ry = Math.max(5, rx * Math.sin(L.pitch(c.y)) * 0.9);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  const start = -Math.PI / 2;
+  if (reduced) {
+    for (const side of [0, Math.PI]) {
+      ctx.moveTo(f.x + Math.cos(side - 0.4) * rx, f.y + Math.sin(side - 0.4) * ry);
+      ctx.ellipse(f.x, f.y, rx, ry, 0, side - 0.4, side + 0.4);
+    }
+  } else ctx.ellipse(f.x, f.y, rx, ry, 0, start, start + Math.max(0.05, ready) * 2 * Math.PI);
+  outline(ctx, '#ffffff', 2);
+  ctx.restore();
 }
 
 /** The run's path for a run call: from the back, through the hole, a few yards past the line. */

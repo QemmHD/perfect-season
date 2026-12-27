@@ -938,8 +938,13 @@ export function windupOf(b: Body) {
   return lerp(0.4, 0.24, rt(((b.p.a.TAK ?? 60) + (b.p.a.PUR ?? b.p.a.TAK ?? 60)) / 2, 45, 99));
 }
 
+/** Dive speed in yards per second, also used for the visible reach estimate. */
+export function diveSpeed(b: Body) {
+  return lerp(7.5, 9.5, rt(b.p.a.SPD, 40, 99));
+}
+
 /** The blocker has to be there. A stale timer must never hold a defender. */
-function engagedWith(p: Play, d: Body) {
+export function engagedWith(p: Play, d: Body) {
   if (p.t >= d.heldUntil || d.blocker === undefined) return null;
   const o = p.bodies[d.blocker];
   if (!o || o.side !== 'O' || o === p.carrier || o === p.qb || p.t < o.stunUntil) return null;
@@ -963,6 +968,11 @@ export function nearestTackler(p: Play, c: Body) {
   return best;
 }
 
+/** The same live window gates the skill, its touch feedback and the on-field read. */
+export function canMoveWithBall(p: Play): boolean {
+  return p.phase === 'run' && !!p.carrier && !p.end && !p.down && !p.covered && p.t >= p.moveReady;
+}
+
 /**
  * A move with the ball: a juke (a cut away from the nearest tackler), a spin, a stiff arm or a
  * truck (lowering the shoulder). Each works by the runner's rating for it, less when he's tired
@@ -970,7 +980,7 @@ export function nearestTackler(p: Play, c: Body) {
  */
 export function moveWithBall(p: Play, kind: Move, dir = 0) {
   const c = p.carrier;
-  if (!c || p.phase !== 'run' || p.t < p.moveReady || p.covered || p.down) return;
+  if (!c || !canMoveWithBall(p)) return;
   const near = dir ? undefined : nearestTackler(p, c);
   const away = c.x < 3 ? 1 : c.x > FIELD_W - 3 ? -1 : (near && Math.sign(c.x - near.x)) || p.direction || 1;
   const eff = (0.35 + 0.65 * p.stamina) * Math.pow(REPEAT, p.used[kind] ?? 0);
@@ -1331,6 +1341,15 @@ export function step(p: Play, dt: number, steer: RunInput) {
   void r;
 }
 
+/** The assigned second-level fit, shared with the carrier's read of an imminent block. */
+export function climbTarget(p: Play, b: Body) {
+  if (p.call !== 'run') return null;
+  if (b.slot === 'C') return 'MLB';
+  if (b.slot === 'TE') return 'SLB';
+  if (!p.option) return null;
+  return b.slot === 'X' ? 'CB1' : b.slot === 'SL' ? 'SS' : b.slot === 'LT' ? 'WLB' : null;
+}
+
 function offense(p: Play, b: Body, dt: number, pull: Pt | null) {
   const t = p.t;
   const qb = p.qb;
@@ -1373,8 +1392,8 @@ function offense(p: Play, b: Body, dt: number, pull: Pt | null) {
   if (b.job === 'block' || (p.phase === 'run' && b !== p.carrier && b.job !== 'handoff')) {
     // linemen (and, once someone's running, everyone) block the nearest defender in front; on a run
     // the center climbs to the middle linebacker and the tight end takes the strong-side one
-    const perimeter = p.option && (b.slot === 'X' ? 'CB1' : b.slot === 'SL' ? 'SS' : b.slot === 'LT' ? 'WLB' : null);
-    const climbTo = p.call === 'run' ? (b.slot === 'C' ? 'MLB' : b.slot === 'TE' ? 'SLB' : perimeter) : null;
+    const climbTo = climbTarget(p, b);
+    const perimeter = climbTo && b.slot !== 'C' && b.slot !== 'TE';
     const climb = climbTo ? p.bodies.find((d) => d.slot === climbTo && t >= d.stunUntil) : undefined;
     const line = isLine(b);
     const passPro = line && p.call === 'pass' && p.phase !== 'run';
@@ -1666,7 +1685,7 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
       const lead = m ? { x: m.x + m.vx * (t - m.at + 0.2), y: m.y + m.vy * (t - m.at + 0.2) }
         : { x: target.x + v.x * 0.18, y: target.y + v.y * 0.18 };
       const d = Math.max(0.3, dist(b, lead));
-      const ds = lerp(7.5, 9.5, rt(b.p.a.SPD, 40, 99));
+      const ds = diveSpeed(b);
       b.dive = { vx: ((lead.x - b.x) / d) * ds, vy: ((lead.y - b.y) / d) * ds, until: t + Math.min(0.42, d / ds + 0.1) };
       b.diveAt = t;
       act(b, 'tackle', t);

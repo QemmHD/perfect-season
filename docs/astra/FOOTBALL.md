@@ -226,3 +226,27 @@ To isolate attributes, steer in field coordinates toward 5.75 yd on the keeper s
 For passing, replay Mesh, Slants, Verts, Posts, Dagger, Curls, Flood and Smash with alternate snaps mirrored and eight seeds from `mobile-recv-angle:0` to `mobile-recv-angle:7`. At 60 Hz, queue taps on each label centre for five frames. Across the six layouts excluding the 440 × 956 phone and its rotation, 4,919 of 320,640 delayed taps chose a different player before the fix and zero did after. In a separate 48-throw sample per layout, all 33 catches accepted an exit input made in the final 100 ms of flight. Earlier holds can still need adjustment as the camera pans.
 
 These are V8 simulations using the branch's engine, camera math, control and layout functions with modelled insets, head positions and label widths. Human reaction delay, Safari event delivery, actual fonts and on-device frame pacing need separate checks. Regression coverage lives in `controls.test.ts`, `gestures.test.ts` and `receiver-icons.test.ts`.
+
+## Reading the first tackler
+
+Codex (OpenAI) added a single pressure cue to live carries. A **split amber ring** singles out a defender closing on your path. The short mark on your own ring faces the pressure. Cut away from that side with **JUKE** or a sideways Touch Skills swipe. If the lane ahead is open, steer through it. A **solid red ring and !** mean the defender is gathering or diving. **POWER** works best with some speed going into contact. No button fires automatically.
+
+The white stroke around your feet shows the recovery after a move. With reduced motion, two fixed white ticks disappear when recovery ends. The bar underneath still shows stamina. Covering the ball, sliding and diving suppress skill cues. A press begun during recovery cannot trigger a move on release. Only accepted moves request a tap vibration on supported devices.
+
+[contact-read.ts](../../src/game/football2/contact-read.ts) compares current movement, tackle reach and imminent blocks. It uses the same block assignments, engagement check, dive speed and skill window as `engine.ts`. The renderer remembers the last defender to settle close calls. `overlay.ts` projects the mark in either orientation. `Football2.tsx` and `gestures.ts` gate taps, swipes and haptics. EA’s [Mobile guide](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/madden-nfl-26-mobile-how-to-play) informed the emphasis on manual timing and a choice of button or swipe. The pressure cue is original to Perfect Season. No blocking, tackle odds, ratings, saves or online rules changed.
+
+### Checks at 60 Hz
+
+Repeat with the pinned Gold defense, yard 35, x 26.67, `rng(hashString('astra-read:' + i))`, 0–95. Alternate mirrored snaps. Cycle Inside Zone, Power and Outside Zone. Hold burst toward the hole, turn straight upfield within 0.45 yd of the line. Record the first warning and the first defender entering the tackle calculation. For the skill trial, juke away from the marked defender 12 ticks after the warning. A break counts a carry with at least one `beat:*` or `break` event.
+
+| Offense and level | First defender correctly identified | Median lead before contact | Breaks after reacting to old wind-up → new cue |
+| --- | ---: | ---: | ---: |
+| Gold Rookie | 85/96 | 167 → 333 ms | 22 → 46 |
+| Gold Pro | 95/96 | 167 → 333 ms | 19 → 42 |
+| Gold Legend | 89/96 | 167 → 350 ms | 16 → 30 |
+| Silver Pro | 88/96 | 167 → 333 ms | 20 → 33 |
+| Elite Pro | 91/96 | 167 → 350 ms | 32 → 58 |
+
+Pro still identified the first tackler on 90/96 carries when steering started 15 frames after the exchange. Juking toward the marked defender gave 23 breaks. Waiting 17 frames to cut away gave 26. A crowded catch can leave much less time. Use the existing pre-catch swipe or **SECURE** before the ball arrives.
+
+These V8 checks measure available time. Human reaction speed varies. A separate set of 180 runs per path matched 158 first tacklers on correct QB keeps. A hard cut across the lane changed the prediction more often, with 137 correct first reads and three runs with no warning. In 7,862 ineligible samples before possession, during recovery or protection and after the whistle, no skill cue appeared. A projection check across 320 × 568, 393 × 852 and 440 × 956 phones and their rotations found no intersection with the resting stick or A–D buttons. These checks do not measure iOS frame pacing or physical vibration. Run [contact-read.test.ts](../../src/game/football2/contact-read.test.ts) for the focused regressions.

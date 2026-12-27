@@ -46,6 +46,8 @@ export interface Ctx {
   zone: StickZone;
   /** Optional one-button layout, fixed to the view at touch-down. */
   touchView?: 'side' | 'end';
+  /** A press during recovery can't become a skill when the thumb lifts. */
+  skillReady?: boolean;
   /** The field axes for a new right-thumb gesture during a targeted pass. */
   catchView?: { view: 'side' | 'end'; target: number };
 }
@@ -214,8 +216,8 @@ export class Gestures {
       out.push({ kind: 'icon-throw', icon: owner.icon });
       owner = { kind: 'none' };
     }
-    const aPending = owner.kind === 'control' && owner.ctl === 'A' && !!opts.pendingA;
-    const skillView = aPending || owner.kind === 'hold' ? c.touchView : undefined;
+    const aPending = c.skillReady !== false && owner.kind === 'control' && owner.ctl === 'A' && !!opts.pendingA;
+    const skillView = aPending || (owner.kind === 'hold' && c.skillReady !== false) ? c.touchView : undefined;
     this.tracks.set(d.id, { owner, x0: d.x, y0: d.y, t0: d.t, x: d.x, y: d.y, slinging: false, covering: false, looking: false, aPending, sideJuke: opts.view === 'side', skillView });
     if (owner.kind === 'stick') out.push({ kind: 'stick-down', id: d.id });
     return out;

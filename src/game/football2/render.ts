@@ -15,10 +15,11 @@ import { drawFloor, type FieldTex, fieldTexture, type PCam, pitchAt, project } f
 import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import type { Look } from '../pixel/body';
 import { animOf, ballArm, lookFor, type Memo } from '../pixel/select-nfl';
-import { ballNow, dist, FIELD_W, flightTime, isLine, maxThrow, peakOf, projectRoute, sight, speedOf, throwErrorRadius, windupOf } from './engine';
+import { ballNow, dist, FIELD_W, flightTime, isLine, maxThrow, peakOf, projectRoute, sight, speedOf, throwErrorRadius } from './engine';
+import { contactRead } from './contact-read';
 import { cameraMode } from './shared-v2';
 import { ART, FootballCamera, FRAME, lensFor, type SafeBox } from './camera';
-import { airBall, Bounce, football, groundRing, laneArrow, LineFlash, pressureArc, RING } from './overlay';
+import { airBall, Bounce, contactMark, football, groundRing, laneArrow, LineFlash, pressureArc, recoveryMark, RING } from './overlay';
 import { heaviness, leanForward, sprintLean, widen } from '../pixel/style';
 import type { Juice } from '../juice';
 import type { Body, Play, Pt } from './types';
@@ -51,6 +52,8 @@ export interface FbOverlay {
   juice?: Juice;
   /** nfl-2: the screen shows the receivers' name chips itself (no slot tags on the canvas) */
   chips?: boolean;
+  /** Only the player controlling the live carrier needs skill prompts. */
+  contact?: boolean;
   /** White locates the club card in a local trial. Control and pass rings keep their usual colors. */
   guestId?: string;
   /** nfl-3: the camera's frame: the C15 action-safe box, reduced motion, Clutch staging, and the
@@ -109,6 +112,7 @@ export class FootballRenderer {
   private acts = new Map<number, string>();
   private playSeen: Play | null = null;
   private lastNow = 0;
+  private closing?: Body;
   /** nfl-3: the broadcast camera (camera.ts), the incompletion's bounce and the line to gain's flash (overlay.ts) */
   readonly cam = new FootballCamera();
   private bounce = new Bounce();
@@ -579,20 +583,12 @@ export class FootballRenderer {
       }
     }
     if (!this.replay) pressureArc(ctx, L, p);
-    // a tackler gathering to dive: a ring that tightens and reddens as he's about to go
-    if (p.phase === 'run') {
-      for (const b of p.bodies) {
-        if (b.side !== 'D' || b.windAt === Infinity) continue;
-        const k = Math.min(1, (p.t - b.windAt) / windupOf(b));
-        const f = L.at(b.x, b.y);
-        const rx = Math.max(5, Math.round(f.s * art * (0.95 - 0.3 * k)));
-        ctx.strokeStyle = 'rgba(255,' + Math.round(170 - 120 * k) + ',40,0.95)';
-        ctx.lineWidth = Math.max(2, Math.round(f.s * 0.14));
-        ctx.beginPath();
-        ctx.ellipse(Math.round(f.x), Math.round(f.y), rx, Math.max(2, Math.round(rx * Math.sin(L.pitch(b.y)))), 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    }
+    // Show only one live tackle read, including the gathering defender.
+    const interactive = !this.replay && o.contact;
+    const read = interactive ? contactRead(p, this.closing) : null;
+    this.closing = read?.defender;
+    if (read && p.carrier) contactMark(ctx, L, p.carrier, read, art);
+    else if (interactive) recoveryMark(ctx, L, p, art, reduced);
     // the runner's stamina, under him, once a move has cost him some
     if (p.phase === 'run' && p.carrier && p.stamina < 0.99) {
       const c = p.carrier;
@@ -717,7 +713,7 @@ export class FootballRenderer {
     if (o.routes) for (const b of p.bodies) if (b.side === 'O' && !isLine(b) && b !== p.qb) tag(b, ROUTE_COLOR[b.slot] ?? '#ffffff');
     if(p.phase==='drop'&&p.call==='pass'&&!o.chips)for(const b of p.bodies)if(b.side==='O'&&b!==p.qb&&!isLine(b))tag(b,ROUTE_COLOR[b.slot]??'#ffffff',b.slot,18);
     if (p.carrier && p.phase === 'run') tag(p.carrier, '#ffe08a');
-    if (p.phase === 'run') for (const b of p.bodies) if (b.side === 'D' && b.windAt !== Infinity) tag(b, '#ff8a3a', '!', 32);
+    if (read?.committed) tag(read.defender, '#ff8a3a', '!', 32);
     ctx.restore();
     if (o.flash > 0) {
       ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.8, o.flash).toFixed(2) + ')';

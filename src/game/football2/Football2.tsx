@@ -48,7 +48,7 @@ import {
   startPlay
 } from './drive';
 import { followThrough, kickPath, setForKick } from './placekick';
-import { CONCEPTS, canEvade, catchMove, coverBall, evadePressure, flipPlay, giveUp, isLine, keepOption, maxThrow, moveEdge, moveWithBall, nearestTackler, optionRead, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
+import { CONCEPTS, canEvade, canMoveWithBall, catchMove, coverBall, evadePressure, flipPlay, giveUp, isLine, keepOption, maxThrow, moveEdge, moveWithBall, nearestTackler, optionRead, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
 import { passRead } from './pass-read';
 import { type FbKit, FootballRenderer } from './render';
 import { defenseOf, offenseOf } from './squad';
@@ -593,8 +593,10 @@ export function Football2({
     }
     for (const e of p.events) {
       if (e === 'snap') sfx.hit(0.15);
-      else if (e === 'handoff') sfx.catch();
-      else if (e === 'keeper' || e === 'evade') sfx.whoosh();
+      else if (e === 'handoff') {
+        sfx.catch();
+        tip('contact', touchRef.current ? 'Swipe away from the split ring' : 'Split ring? JUKE away or use POWER');
+      } else if (e === 'keeper' || e === 'evade') sfx.whoosh();
       else if (e === 'pancake') sfx.hit(0.6);
       else if (e === 'throw' || e === 'throw-pressure' || e === 'scramble') {
         sfx.whoosh();
@@ -1051,6 +1053,7 @@ export function Football2({
             flash: fx.flash,
             juice: fx.juice,
             chips: !autoplayHook,
+            contact: !autoplayHook && p.phase === 'run' && !p.end,
             guestId: practice?.guestId,
             frame: { safe: frameRef.current.safe, reduced: frameRef.current.reduced, look: lookRef.current }
           });
@@ -1081,7 +1084,7 @@ export function Football2({
   // ---- touch: receiver or free aim, then two-axis running and skills ----
   const move3 = (p: Play, kind: 'juke' | 'spin' | 'power', dir = 0) => {
     const c = p.carrier;
-    if (!c || p.phase !== 'run') return;
+    if (!c || p !== playRef.current || pausedRef.current || !canMoveWithBall(p)) return;
     // POWER: a truck or a stiff arm, whichever beats the nearest man (by the same ratings the
     // tackle reads: trucking and weight against hit power, the stiff arm against tackling)
     if (kind === 'power') {
@@ -1167,6 +1170,7 @@ export function Football2({
     state: gestureState(uiRef.current, playRef.current),
     zone: stickZone(wrapRef.current?.clientWidth ?? innerWidth, wrapRef.current?.clientHeight ?? innerHeight),
     touchView: touchRef.current ? renderer.mode : undefined,
+    skillReady: !!playRef.current && canMoveWithBall(playRef.current),
     catchView: playRef.current?.ball?.target !== undefined && !playRef.current.ball.secure
       ? { view: renderer.mode, target: playRef.current.ball.target }
       : undefined
