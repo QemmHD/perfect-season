@@ -261,6 +261,8 @@ export interface CamState {
   changes: number;
   /** the attack this state framed last (a new attack starts framed, not eased) */
   key: unknown;
+  /** Solo defense's small framing correction in metres across and screen pixels down. */
+  cover?: Pt;
   /** landscape's eased aim */
   land: Pt | null;
   landZoom: number;
@@ -579,6 +581,38 @@ export function camStep(st: CamState, a: Attack, view: CamView, dt: number, t: n
     st.ay = hy;
   }
   return anchoredCam(W, H, sub, st.ax, st.ay, s);
+}
+
+/**
+ * Codex (OpenAI). Offence frames a pass option and looks ahead to goal.
+ * On defense the next decision often belongs to a player behind the ball,
+ * under a thumb. Ease the minimum additional pan that fits his boots, while
+ * keeping the live ball in view. A distant switch can never pull it away.
+ * Preserve the current perspective, including the stick's screen-to-pitch ray.
+ */
+export function defensiveLens(st: CamState, cam: PCam, a: Attack, selected: Body, safe: Box, hk: number, dt: number): PCam {
+  const p = project(cam, a.ball.x, a.ball.y, a.ball.h * hk);
+  const d = project(cam, selected.x, selected.y);
+  const land = cam.W > cam.H;
+  const box = inner(safe);
+  const bottom = safe.y + safe.h - 15;
+  const x: Span = [(p.x - box.x - box.w) / p.s, (p.x - box.x) / p.s];
+  const y: Span = [safe.y + 10 - p.y, bottom - p.y];
+  // When the player is low in the landscape corners, clear both thumbs.
+  const thumb = land && (d.x < cam.W * 0.28 || d.x > cam.W * 0.72);
+  const limit = thumb ? Math.min(bottom, cam.H - Math.min(150, cam.H * 0.46)) : bottom;
+  const dx: Span = [(d.x - box.x - box.w) / d.s, (d.x - box.x) / d.s];
+  const dy: Span = [box.y - d.y, limit - d.y];
+  const old = st.cover;
+  const k = old ? 1 - Math.exp(-14 * Math.max(0, Math.min(0.1, dt))) : 1;
+  const ease = (from: number, ball: Span, defender: Span) => {
+    const goal = clampTo(clampTo(0, defender), ball);
+    return clampTo(from + (goal - from) * k, ball);
+  };
+  const cx = ease(old?.x ?? 0, x, dx);
+  const hy = ease(old?.y ?? 0, y, dy);
+  st.cover = { x: cx, y: hy };
+  return { ...cam, cx: cam.cx + cx, hy: cam.hy + hy };
 }
 
 /** The stands' share of the screen height for a camera: the far wall's base row over the height. */

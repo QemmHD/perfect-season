@@ -1654,10 +1654,23 @@ export function step(a: Attack, dt: number, stick: Pt | null) {
       b.y += b.vy * dt;
       continue;
     }
-    if (b.act === 'tackle' || b.act === 'down' || b.act === 'dive' ||
+    const manual = b.role === 'def' && b.id === a.defense?.id ? a.defense : undefined;
+    const divingIn = manual?.action === 'tackle';
+    if ((b.act === 'tackle' && !divingIn) || b.act === 'down' || b.act === 'dive' ||
         ((b.act === 'kick' || b.act === 'header') && t - b.actAt > 0.37)) act(b, 'idle', t);
-    if (b.role === 'gk') keeper(a, b, dt);
-    else if (b.side === 'D') defend(a, b, dt);
+    if (b.role === 'gk' && a.setPiece?.kind === 'freekick' && a.defense?.id === b.id && a.defense.run) {
+      const aim = clamp(b.x + a.defense.run.x, GX - GHALF + 0.35, GX + GHALF - 0.35);
+      steer(b, aim, b.y, KEEP.shuffle, dt);
+    } else if (b.role === 'gk') keeper(a, b, dt);
+    else if (manual?.run) {
+      // A live user command overrides just this defender's steering. Momentum,
+      // contact, boundaries and speed still come from the same pitch and card.
+      const speed = topSpeed(b.p);
+      accelTo(b, manual.run.x * speed, manual.run.y * speed, dt, divingIn ? 1.45 : 1);
+      if (divingIn) act(b, 'tackle', t);
+      else if (manual.action === 'clear' && ball.h > 0.9 && dist(b, ball) < 2.8 && ball.vh < 0)
+        act(b, 'header', t);
+    } else if (b.side === 'D') defend(a, b, dt);
     else if (b.id === a.ctrl && a.chase) chaseBall(a, b, dt);
     else if (b.id === a.ctrl && stick && !receiving(a, b)) human(a, b, stick, sprint, dt);
     else attackOffBall(a, b, dt, b.id === a.ctrl ? sprint : false);
@@ -1665,7 +1678,13 @@ export function step(a: Attack, dt: number, stick: Pt | null) {
     b.x = clamp(b.x + b.vx * dt, -1.5, PW + 1.5);
     b.y = clamp(b.y + b.vy * dt, 30, PL + 1.2);
     const v = Math.hypot(b.vx, b.vy);
-    if (v > 0.4) {
+    if (manual?.run && !divingIn && v < 4.5 && dist(b, ball) < 7) {
+      // Short lateral steps are a jockey. Face the carrier to shuffle or
+      // backpedal, then turn into the sprint when chasing a runner.
+      const face = norm(ball.x - b.x, ball.y - b.y);
+      b.fx = face.x;
+      b.fy = face.y;
+    } else if (v > 0.4) {
       b.fx = b.vx / v;
       b.fy = b.vy / v;
     }
@@ -1854,7 +1873,7 @@ function launchShot(a: Attack) {
     q.tried = -1;
     q.commit = Infinity;
     // the wall jumps
-    if (q.act === 'wall') {
+    if (q.act === 'wall' && !a.defense?.wallJump) {
       q.vh = 2.6;
       q.h = 0.01;
     }
@@ -1885,10 +1904,11 @@ function duringFlight(a: Attack, prev: Pt & { h: number }) {
       const bx = prev.x + (b.x - prev.x) * k;
       const bh = prev.h + (b.h - prev.h) * k;
       const wall = q.act === 'wall';
+      const block = q.id === a.defense?.id && a.defense.action === 'block';
       const reachH = wall ? q.p.ht / 100 + q.h : q.p.ht / 100 - 0.05;
-      if (Math.abs(bx - q.x) < (wall ? 0.42 : 0.45) && bh < reachH) {
+      if (Math.abs(bx - q.x) < (wall ? 0.42 : block ? 0.74 : 0.45) && bh < reachH) {
         q.tried = 1;
-        if (a.rand() < blockChance(q.p, wall)) {
+        if (a.rand() < Math.min(0.97, blockChance(q.p, wall) + (block ? 0.32 : 0))) {
           b.vx = (a.rand() - 0.5) * 8;
           b.vy = -Math.abs(b.vy) * 0.3;
           b.vh = 2 + a.rand() * 3;
@@ -2012,7 +2032,8 @@ function contact(a: Attack, stick: Pt | null) {
       return;
     }
     if (q.side === 'D') {
-      const reach = interceptReach(q.p);
+      const clearing = q.id === a.defense?.id && a.defense.action === 'clear';
+      const reach = interceptReach(q.p) + (clearing ? 0.24 : 0);
       const high = b.h > 0.9;
       if (d > reach || b.h > (high ? jumpReach(q.p) : 0.9) || (high && b.vh > 0)) continue;
       if (f && f.kind !== 'clear' && q.tried === 0) continue;
@@ -2021,12 +2042,23 @@ function contact(a: Attack, stick: Pt | null) {
         q.tried = 0;
         // the man pressing the passer: the pass is played around him, mostly
         const atFoot = a.t - f.at < 0.2 ? 0.22 : 1;
-        if (a.rand() >= interceptChance(q.p, speed, a.defIQ) * atFoot * (high ? (f.kind === 'cross' ? 0.5 : 0.6) : 1)) continue;
+        const chance = interceptChance(q.p, speed, a.defIQ) * atFoot * (high ? (f.kind === 'cross' ? 0.5 : 0.6) : 1);
+        if (a.rand() >= Math.min(0.98, chance + (clearing ? 0.31 * atFoot : 0))) continue;
       }
       b.owner = q.id;
       b.last = q.id;
       b.flight = null;
       a.path = null;
+      if (clearing) {
+        // Let a won challenge continue into the whistle animation.
+        act(q, high ? 'header' : 'kick', a.t);
+        b.owner = null;
+        b.vx = q.x < GX ? -5 : 5;
+        b.vy = high ? -8 : -13;
+        b.vh = high ? 2 : 3.5;
+        b.curl = b.dip = 0;
+        b.flight = { kind: 'clear', from: q.id, to: null, at: a.t };
+      }
       a.events.push(b.h > 0.9 ? 'header-clear' : 'intercept');
       endAttack(a, 'L', loose ? 'CLEARED BY ' + q.p.tag : b.h > 0.9 ? 'HEADED CLEAR' : 'INTERCEPTED BY ' + q.p.tag);
       return;
@@ -2052,7 +2084,8 @@ function contact(a: Attack, stick: Pt | null) {
         const att = rt(q.p.a.PHY) + 0.15 * rt(q.p.a.SHO) + 0.27 * reach + 0.105 * headStart;
         const def = rt(rival.b.p.a.PHY) * 0.7 + rt(rival.b.p.a.DEF) * 0.45 + 0.06 * a.defIQ;
         // a corner: the box is marked man for man, so the defenders win more of them
-        const base = cornerPlay(a) ? SP_TUNE.cornerDuel : 0.42;
+        const clearance = rival.b.id === a.defense?.id && a.defense.action === 'clear';
+        const base = (cornerPlay(a) ? SP_TUNE.cornerDuel : 0.42) + (clearance ? 0.2 : 0);
         if (a.rand() < clamp(base + (def - att) * 0.8, 0.15, 0.85)) {
           b.owner = null;
           b.last = rival.b.id;
@@ -2463,17 +2496,25 @@ function tackles(a: Attack, c: Body) {
       }
       continue;
     }
+    // The human can jockey without automatically leaving his feet. A
+    // challenge cuts out reaction lag but must make genuine ball contact.
+    const manual = d.id === a.defense?.id;
+    if (manual && a.defense?.action !== 'tackle') {
+      d.commit = Infinity;
+      continue;
+    }
     const e = dist(d, c);
     const reach = dist(d, a.ball);
     const sprinting = a.sprinting && c.id === a.ctrl && a.stamina > 0.05 && Math.hypot(c.vx, c.vy) > 4.8;
     // Read an exposed ball before the carrier collides. A recovering
     // defender must get level to contest it instead of clipping his heels.
     const exposed = sprinting && reach < 1.06 && e > reach + 0.38;
-    if (e > 1.2 && !exposed) {
+    if (manual ? reach > 1.36 && e > 1.08 : e > 1.2 && !exposed) {
       d.commit = Infinity;
       continue;
     }
     if (t < d.tackleReady) continue;
+    if (manual) d.commit = t;
     if (d.commit === Infinity) {
       const read = lerp(0.45, 0.16, rt(d.p.a.DEF)) * (1 - 0.25 * a.defIQ) + a.rand() * 0.2;
       d.commit = t + (exposed ? read * 0.68 : read);
@@ -2491,8 +2532,9 @@ function tackles(a: Attack, c: Body) {
     const contact = shield ? 0.87 - 0.19 * rt(c.p.a.PHY) : 1;
     const p = clamp(
       tackleWin(d.p, c.p, sprinting, a.defIQ) * (behind ? 0.64 : 1) * contact
-        + exposure * (sprinting ? 0.14 : 0.035) + Math.min(0, 0.16 * a.defIQ),
-      0.06, 0.88
+        + exposure * (sprinting ? 0.14 : 0.035) + Math.min(0, 0.16 * a.defIQ)
+        + (manual && !behind && !shield && reach <= 1.36 ? 0.24 : 0),
+      0.06, manual ? 0.96 : 0.88
     );
     act(d, 'tackle', t);
     const roll = a.rand();
