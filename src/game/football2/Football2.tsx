@@ -1,3 +1,5 @@
+import { useSideChange } from '../stops/useSideChange';
+import type { HandOff } from '../stops/series';
 import { footballFeedback, type PlayFeedback } from '../play-feedback';
 import type { Practice } from '../../evolution/training';
 // Arcade football, Retro Bowl style: your offense against the rival's defense, eleven on eleven.
@@ -177,6 +179,7 @@ export function Football2({
   onQuit,
   feedback,
   onFeedback,
+  onDefense,
   onProgress,
   onDone
 }: {
@@ -209,11 +212,13 @@ export function Football2({
   /** sound and haptics as the profile has them, and how to change them (the pause menu's switches) */
   feedback?: { sound: boolean; haptics: boolean };
   onFeedback?: (key: 'sound' | 'haptics', on: boolean) => void;
+  onDefense?: HandOff;
   onProgress: (p: Progress) => void;
   onDone: (p: Progress) => void;
 }) {
   const [lastReadout, setLastReadout] = useState<PlayFeedback | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const { away, change } = useSideChange(onDefense, wrapRef);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // the draft's lineups need the attribute file; a UT match's teams are already rated
   const [attrs, setAttrs] = useState<((p: Player) => Attrs | null) | null>(() => (offense && rivalDefense ? NO_ATTRS : null));
@@ -510,7 +515,7 @@ export function Football2({
    */
   const nextUp = (g: Game, driveOver: boolean, wait: number, skip = false) => {
     onProgress(progress(g));
-    later(wait, () => {
+    const resume = () => {
       if (g.over) {
         setUi('final');
         if (!counted.current) {
@@ -526,7 +531,8 @@ export function Football2({
         post({ text: 'TWO-MINUTE DRILL', sub: 'LAST DRIVE · ' + clockText(g.clock) + ' ON THE CLOCK', tone: 'big', prio: PRIO.big, ms: 1700, scope: 'time' });
         tip('clock', 'Out of bounds stops the clock', true);
       } else if (driveOver && !practice) post({ text: 'DRIVE ' + (g.drive + 1) + ' OF ' + g.drives, tone: 'plain', prio: PRIO.result, ms: 1100, scope: 'time' });
-    }, skip);
+    };
+    later(wait, () => driveOver ? change(progress(g), resume) : resume(), skip);
   };
   /**
    * Wait `secs`, then run. A skippable wait (`skip`: true, or what a tap should do instead) ends
@@ -916,6 +922,7 @@ export function Football2({
     let burstShown = false;
     const loop = () => {
       raf = requestAnimationFrame(loop);
+      if (away.current) { last = clock.now(); acc = 0; return; }
       const canvas = canvasRef.current;
       const wrap = wrapRef.current;
       if (!canvas || !wrap) return;
@@ -1334,6 +1341,7 @@ export function Football2({
   const canPauseRef = useRef(canPause);
   canPauseRef.current = canPause;
   const pause = () => {
+    if (away.current) return;
     if (pausedRef.current || !canPauseRef.current) return;
     if (!clock.pause()) return;
     pausedRef.current = true;
@@ -1455,7 +1463,7 @@ export function Football2({
           themBlank={!rival && !practice?.target}
           usName="YOU"
           themName={practice?.target ? 'GOAL' : (rival?.name ?? rivalName).toUpperCase().slice(0, 6)}
-          label={practice?.attempts ? 'REP '+Math.min(practice.attempts.length+(ui==='after'?0:1),10)+'/10' : bug!.label}
+          label={practice?.attempts ? 'REP '+Math.min(practice.attempts.length+(ui==='after'?0:1),10)+'/10' : g.over && onDefense && !rival?.done ? 'LAST DRIVE' : bug!.label}
           sub={practice?.attempts ? (practice.drill==='run'?'5+ YDS':practice.drill==='kick'?'FIELD GOAL':'PASS') : bug!.sub || undefined}
           clock={g.clock !== null && !g.over ? clockText(g.clock) : undefined}
           clockRef={clockRef}

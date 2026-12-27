@@ -1,3 +1,5 @@
+import { useSideChange } from '../stops/useSideChange';
+import type { HandOff } from '../stops/series';
 import { PlayReadout } from '../PlayReadout';
 import { basketballFeedback, type PlayFeedback } from '../play-feedback';
 import type { Practice } from '../../evolution/training';
@@ -189,6 +191,7 @@ export function Hoops2({
   round = 0,
   roundAt = 0,
   onQuit,
+  onDefense,
   onProgress,
   onDone
 }: {
@@ -226,11 +229,13 @@ export function Hoops2({
   round?: number;
   /** when the rematch was asked for (performance.now): the curtain's 1.5 s counts from there */
   roundAt?: number;
+  onDefense?: HandOff;
   onProgress: (p: Progress) => void;
   onDone: (p: Progress) => void;
 }) {
   const [lastReadout,setLastReadout] = useState<PlayFeedback|null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const { away, change } = useSideChange(onDefense, wrapRef);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // A complete club matchup already carries match skills for both sides.
   const [attrs, setAttrs] = useState<((p: Player) => Attrs | null) | null>(() => five && rivalFive ? () => null : null);
@@ -662,21 +667,22 @@ export function Hoops2({
     // comes up over the dimmed court)
     if (game.over) {
       whistleAt.current = performance.now();
-      later(() => sfx.buzzer(), hold ? 0 : 500);
+      if (!onDefense) later(() => sfx.buzzer(), hold ? 0 : 500);
       if (hold) {
         onDone(progress(game));
         setTick((n) => n + 1);
         return;
       }
     }
-    const proceed = () => {
+    const proceed = () => change(progress(game), () => {
       if (game.over) {
+        if (onDefense) sfx.buzzer();
         onDone(progress(game));
         setTick((n) => n + 1);
         return;
       }
       next(game);
-    };
+    });
     const hl = highlight.current;
     highlight.current = null;
     // (not the game's last play: it's reported done, and the results come next)
@@ -726,13 +732,13 @@ export function Hoops2({
       }
     }
     // the finish itself broke: straight on to the next play (or the result)
-    later(() => {
+    later(() => change(progress(game), () => {
       if (!game.over) next(game);
       else {
         onDone(progress(game));
         setTick((n) => n + 1);
       }
-    }, 1200);
+    }), 1200);
   };
 
   /** The bug's clock: the possession's own clock rounded up, written only when it changes. */
@@ -760,6 +766,7 @@ export function Hoops2({
     let acc = 0;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
+      if (away.current) { last = now; acc = 0; return; }
       const canvas = canvasRef.current;
       const wrap = wrapRef.current;
       if (!canvas || !wrap) return;
@@ -1094,6 +1101,7 @@ export function Hoops2({
 
   // ---- pause (offline: everything stops; online: the sheet, and the game goes on) ----
   const pause = () => {
+    if (away.current) return;
     if (!game || game.over) return;
     setCallOpen(false);
     setSheet(true);
@@ -1185,7 +1193,7 @@ export function Hoops2({
               rival={practice?.target ?? rival?.score ?? 0}
               youName="YOU"
               rivalName={practice?.target ? 'GOAL' : (rival?.name ?? rivalName).slice(0, 10)}
-              period={g.over ? 'FINAL' : practice?.target ? 'REP' : half(g) === 1 ? '1ST' : '2ND'}
+              period={g.over ? onDefense && !rival?.done ? 'LAST' : 'FINAL' : practice?.target ? 'REP' : half(g) === 1 ? '1ST' : '2ND'}
               sub={g.over ? undefined : Math.min(g.done + 1, g.total) + '/' + g.total}
               clockRef={clockRef}
               progress={g.done / g.total}
@@ -1274,7 +1282,7 @@ export function Hoops2({
             <small>TAP TO TIP OFF</small>
           </button>
         )}
-        {g?.over && !hold && (
+        {g?.over && !hold && (!onDefense || rival?.done) && (
           <div className="fg-final hg2-final" role="status">
             <span className="eyebrow">Your possessions</span>
             <b className="num">{g.score}</b>

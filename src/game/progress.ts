@@ -12,6 +12,9 @@ export interface Progress {
    * `ends` are padded with 'FF' up to the match's total). The wire never carries it: the 'FF' ends do.
    */
   forfeit?: boolean;
+  /** Solo only. Number of completed interactive defensive turns before a coach takeover.
+   * wireOf deliberately omits this field. */
+  defended?: number;
 }
 
 /**

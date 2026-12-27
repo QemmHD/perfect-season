@@ -1,3 +1,4 @@
+import { DefenseSwitch } from '../game/stops/DefenseSwitch';
 // Codex (OpenAI): a full-season competition in the existing clubhouse materials.
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HQArrow } from './Clubhouse';
@@ -328,6 +329,7 @@ export function LeagueSeasonView({
                   )}
                 </>
               )}
+              <DefenseSwitch />
               <button
                 className="btn primary"
                 disabled={!request || !opponent}

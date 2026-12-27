@@ -1,3 +1,5 @@
+import { useSideChange } from '../stops/useSideChange';
+import type { HandOff } from '../stops/series';
 import { trialPitch } from '../../evolution/card-trial';
 import type { Practice } from '../../evolution/training';
 import { touchTime, type StepClock } from '../touch-clock';
@@ -123,6 +125,7 @@ export function Soccer2({
   start,
   online = false,
   quitNote,
+  onDefense,
   onProgress,
   onDone,
   onShootout,
@@ -159,6 +162,7 @@ export function Soccer2({
   online?: boolean;
   /** the host's line under QUIT? (ut contract B; default "It counts as a loss.") */
   quitNote?: string;
+  onDefense?: HandOff;
   onProgress: (p: Progress) => void;
   onDone: (p: Progress) => void;
   onShootout?: (r: ShootoutResult) => void;
@@ -169,6 +173,7 @@ export function Soccer2({
 }) {
   const [lastReadout,setLastReadout] = useState<PlayFeedback|null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const { away, change } = useSideChange(onDefense, wrapRef);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const match = useMemo(() => {
     const m = newMatch(us, them, seed, attacks, defIQ);
@@ -531,14 +536,14 @@ export function Soccer2({
     }
     // a goal replays; in Clutch always, the last attack's included (V2 B.0.4; skipped under reduced motion)
     const replay = !practice && e === 'G' && !reducedMotion() && (!autoplayHook || REPLAYS_IN_AUTOPLAY) && (!match.over || clutch);
-    const next = () => {
+    const next = () => change(progress(), () => {
       if (match.over) endMatch();
       else {
         if (!practice && match.i === Math.ceil(match.attacks / 2)) say('SECOND HALF', 'plain', 1300);
         else if (match.i === match.attacks) say('STOPPAGE TIME', 'big', 1500, 'ONE LAST ATTACK');
         lineUp(match.i);
       }
-    };
+    });
     if (replay) timers.later(() => startReplay(a, next, clutch && match.over), clutch && match.over ? 700 : 1700);
     else timers.later(next, practice ? (autoplayHook ? 60 : 1150) : e === 'G' ? 2500 : 1800);
   };
@@ -898,6 +903,7 @@ export function Soccer2({
   const pausable = () => !finished.current && uiRef.current !== 'final' && uiRef.current !== 'loading';
   const pauseAt = useRef(0);
   const pause = () => {
+    if (away.current) return;
     if (pausedRef.current || !pausable()) return;
     pausedRef.current = true;
     pauseAt.current = performance.now();
@@ -971,7 +977,7 @@ export function Soccer2({
     if (autoplayHook) return;
     const down = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
-      if (pausedRef.current) return;
+      if (pausedRef.current || away.current) return;
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd'].includes(k)) {
         keys.current.add(k);
         e.preventDefault();
@@ -1125,6 +1131,7 @@ export function Soccer2({
     let frameN = 0;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
+      if (away.current) { last = now; acc = 0; return; }
       const canvas = canvasRef.current;
       const wrap = wrapRef.current;
       if (!canvas || !wrap) return;
@@ -1261,7 +1268,8 @@ export function Soccer2({
     const now = rival?.score ?? 0;
     const was = rivalSeen.current;
     rivalSeen.current = now;
-    if (now <= was || soRef.current || finished.current) return;
+    // The defensive pitch already played this goal and showed the scorer.
+    if (onDefense || now <= was || soRef.current || finished.current) return;
     sfx.scoreThem();
     setBugPulse((n) => n + 1);
     const at = Math.max(0, Math.min(totalOf(match) - 1, (rival?.drive ?? 1) - 1));
@@ -1279,6 +1287,7 @@ export function Soccer2({
   const theirKick = ui === 'so-kick' && !usKicking.current;
   // between attacks the scoreboard still shows the one just played
   const shownI = ui === 'after' ? Math.max(0, match.i - 1) : Math.min(match.i, total - 1);
+  const lastStop = onDefense && match.over && !rival?.done;
   const rivalShown = rival?.name ?? rivalName;
   const rivalTag = bugTag(rivalShown);
   usePlaytime('match', { paused, auto: !!autoplayHook, stoppage: !playing && !theirKick });
@@ -1287,7 +1296,7 @@ export function Soccer2({
   const clutch = !inSo && !match.over && isStoppage(match, shownI) && (ui === 'intro' || ui === 'live' || ui === 'after');
   const margin = (rival?.score ?? 0) - match.goals;
   clutchRef.current.close = clutch && Math.abs(margin) <= 1;
-  const clutchLine = clutch && ui !== 'after' ? (margin === 0 ? 'FOR THE WIN' : margin === 1 ? 'TO TIE IT' : null) : null;
+  const clutchLine = clutch && ui !== 'after' ? (margin === 0 ? (onDefense ? 'TAKE THE LEAD' : 'FOR THE WIN') : margin === 1 ? 'TO TIE IT' : null) : null;
 
   // the cluster: before the whistle A is the whistle itself; then the phase's four slots (controls.ts)
   const phase: ControlPhase = sp === 'penalty' || ui === 'so-kick' ? 'penalty' : sp === 'corner' ? 'corner' : sp === 'freekick' ? 'freekick' : 'attack';
@@ -1417,12 +1426,12 @@ export function Soccer2({
         rivalTag={practice ? 'AIM' : rivalTag}
         minute={minuteOf(match, shownI)}
         count={match.over ? null : shownI + 1 + '/' + total}
-        mid={practice ? <><b>REP {shownI + 1}/{total}</b></> : inSo && soView ? <><b>PENS</b><small className="num">{soView.us}–{soView.them}</small></> : match.over ? <b>FULL TIME</b> : clutch ? <b>CLUTCH</b> : undefined}
+        mid={practice ? <><b>REP {shownI + 1}/{total}</b></> : inSo && soView ? <><b>PENS</b><small className="num">{soView.us}–{soView.them}</small></> : lastStop ? <b>90+’</b> : match.over ? <b>FULL TIME</b> : clutch ? <b>CLUTCH</b> : undefined}
         heat={null}
         clutch={clutch}
         pulse={bugPulse}
         lineRef={lineRef}
-        label={practice ? 'Attempt ' + (shownI + 1) + ' of ' + total + ', ' + match.goals + ' goals, target ' + practice.target : 'You ' + match.goals + ', ' + rivalShown + ' ' + (rival ? rival.score : 'to come') + (match.over ? ', full time' : ', ' + minuteOf(match, shownI) + ', attack ' + (shownI + 1) + ' of ' + total + ', ' + SCENARIO_NAMES[match.deal[shownI]])}
+        label={practice ? 'Attempt ' + (shownI + 1) + ' of ' + total + ', ' + match.goals + ' goals, target ' + practice.target : 'You ' + match.goals + ', ' + rivalShown + ' ' + (rival ? rival.score : 'to come') + (lastStop ? ', stoppage time' : match.over ? ', full time' : ', ' + minuteOf(match, shownI) + ', attack ' + (shownI + 1) + ' of ' + total + ', ' + SCENARIO_NAMES[match.deal[shownI]])}
       />
       {!autoplayHook && ui !== 'final' && ui !== 'loading' && <PauseButton onPress={pause} />}
       {inSo && soView && <PenTally view={soView} rivalName={rivalShown} />}

@@ -1,3 +1,4 @@
+import { DefenseSwitch } from '../game/stops/DefenseSwitch';
 // Codex: clubhouse progression and competition surfaces in the existing Ultimate Team materials.
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { DrillMark } from '../evolution/Marks';
@@ -406,6 +407,7 @@ export function PlayHQ({
           </button>
         ))}
       </div>
+      {filter !== 'online' && <DefenseSwitch />}
       {filter === 'all' && (
         <div className={'play-next rise-in art-' + recommendation.art}>
           <span className="play-next-art" aria-hidden="true">

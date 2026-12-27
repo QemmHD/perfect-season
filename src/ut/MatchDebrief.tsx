@@ -3,7 +3,7 @@
 // The result screen's scoreboard and reward styling also live in match-debrief.css.
 import React from 'react';
 import type { UtSport } from './types';
-import { matchDebrief } from './match-debrief';
+import { defenseDebrief, matchDebrief } from './match-debrief';
 import './match-debrief.css';
 
 /** "11 / 16" → 0.69 for a part of a whole ("Scoring possessions", "Goals / attacks"); a pair of
@@ -20,15 +20,18 @@ function share(label: string, value: string): number | null {
 export function MatchDebrief({
   sport,
   ends,
+  defended,
   simulated,
   onPractice,
 }: {
   sport: UtSport;
   ends: readonly string[];
+  defended?: readonly string[];
   simulated: boolean;
   onPractice?: () => void;
 }) {
   const d = matchDebrief(sport, ends);
+  const defense = defended?.length ? defenseDebrief(sport, defended) : null;
   if (!d.total) return null;
   return (
     <section className="match-debrief" aria-label="Match breakdown">
@@ -51,6 +54,12 @@ export function MatchDebrief({
           );
         })}
       </div>
+      {defense && (
+        <div className="match-defense" aria-label="Your defensive turns">
+          <span><b>ON DEFENSE</b><small>{defense.line}</small></span>
+          <strong className="disp num">{defense.stops} / {defense.total}<small>STOPS</small></strong>
+        </div>
+      )}
       {!simulated && (
         <div className="match-debrief-note">
           <svg

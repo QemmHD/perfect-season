@@ -161,6 +161,8 @@ interface OppView {
 }
 
 interface Outcome {
+  pens?: Pens;
+  defended?: number;
   won: boolean;
   tiebreak: boolean;
   us: number;
@@ -697,7 +699,7 @@ export default function UtMatch(props: {
   ) => {
     if (done.current || !setup || !pool) return;
     done.current = true;
-    bankActivity('ut:' + req.id, 'complete');
+    bankActivity('ut:' + req.id, quit || ff === 'us' ? 'forfeit' : 'complete');
     const s = setup;
     // two squads exactly as good: a coin both phones read the same way off the match
     const coin = () => {
@@ -743,6 +745,7 @@ export default function UtMatch(props: {
         them: them.score,
         how,
         ends: [us.ends, them.ends],
+        pens, defended: us.defended, forfeit: quit,
         coins: 0,
         xp: 0,
         ups: [],
@@ -831,6 +834,7 @@ export default function UtMatch(props: {
       them: them.score,
       how,
       ends: [us.ends, them.ends],
+      pens, defended: us.defended,
       coins: shown.coins,
       xp: shown.xp,
       ups,
@@ -958,6 +962,7 @@ export default function UtMatch(props: {
           rivalGone={!!setup.online && (!!opp?.gone || !!opp?.left)}
           tookMe={setup.online ? (opp?.arcadeTook ?? null) : null}
           autoplay={props.autoplay}
+          twoWay={!setup.online && !props.autoplay}
           manualOnly={!!setup.circuit || !!setup.league || !!setup.cup}
           kits={kits}
           soccerFavs={{ mine: setup.me.fav, theirs: setup.rival.fav }}
@@ -1464,10 +1469,9 @@ function ResultView({
       {(out.tiebreak || out.how === 'sim') && (
         <p className="utm-note">
           {out.how === 'sim' ? 'Simmed. ' : ''}
-          {out.tiebreak
-            ? 'A tie goes to the better squad: ' +
-              (out.won ? 'yours.' : 'theirs.')
-            : ''}
+          {out.pens
+            ? (out.won ? 'Won ' : 'Lost ') + out.pens.us + '–' + out.pens.them + ' on penalties.'
+            : out.tiebreak ? (out.won ? 'You won the squad tiebreak.' : 'Your rival won the squad tiebreak.') : ''}
         </p>
       )}
       {setup.event && out.won && (
@@ -1591,6 +1595,7 @@ function ResultView({
       <MatchDebrief
         sport={SPORT}
         ends={out.ends[0]}
+        defended={out.defended ? out.ends[1].slice(0, out.defended) : undefined}
         simulated={out.how === 'sim'}
         onPractice={onPractice}
       />

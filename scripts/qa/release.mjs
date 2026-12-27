@@ -1,5 +1,5 @@
 // Codex (OpenAI) · local, isolated Playwright coverage for match framing, owner
-// previews and two signed clients. npm run qa:phone [-- fit touch football season gallery admin online].
+// previews and two signed clients. npm run qa:phone [-- fit touch football season defense gallery admin online].
 // In the existing Review build, exercise this before merging. Normal npm test,
 // release builds and Pages have no dependency on a system browser.
 import { spawn } from 'node:child_process';
@@ -18,7 +18,7 @@ const artifacts = review || !process.env.PS_QA_ARTIFACTS ?
 const env = { ...process.env, PS_QA_FIXTURES: path.join(artifacts, 'fixtures'), PS_QA_ARTIFACTS: artifacts };
 delete env.PS_QA_BUILD_ROOT;
 const want = args.filter(key => !key.startsWith('--'));
-const cases = ['fit', 'touch', 'football', 'season', 'gallery', 'admin', 'online'];
+const cases = ['fit', 'touch', 'football', 'season', 'defense', 'gallery', 'admin', 'online'];
 if (want.some(name => !cases.includes(name))) throw Error('Choose from ' + cases.join(', '));
 const selected = key => !want.length || want.includes(key);
 async function run(script, params = [], overrides = {}) {
@@ -43,10 +43,11 @@ try {
   if (selected('football')) await run('scripts/qa/astra-football.mjs');
   if (selected('touch')) await run('scripts/qa/astra-motion.mjs');
   if (selected('fit')) await run('scripts/qa/screen-fit.mjs', [], { PS_MATCH_ONLY: '1' });
-  if (selected('season') || selected('admin') || selected('gallery')) {
+  if (selected('season') || selected('defense') || selected('admin') || selected('gallery')) {
     await run('scripts/qa/fixtures.mjs', ['make', '--profiles', 'standard']);
   }
   if (selected('season')) await run('scripts/qa/astra-season.mjs');
+  if (selected('defense')) await run('scripts/qa/astra-defense.mjs');
   if (selected('gallery')) await run('scripts/qa/astra-gallery.mjs');
   if (selected('admin')) {
     await run('scripts/qa/astra-admin.mjs', [], { PS_ADMIN_WIDTH: '320' });
@@ -54,7 +55,7 @@ try {
   if (selected('online')) await run('scripts/qa/online.mjs', ['nba', 'nfl', 'soccer']);
 } finally {
   await server.close();
-  if (process.env.PS_QA_INLINE === '1' || (review && process.env.GITHUB_HEAD_REF === 'feature/astra')) {
+  if (!review && process.env.PS_QA_INLINE === '1') {
     const { reviewImages } = await import('./report.mjs');
     await reviewImages(artifacts, [
       'touch-nba-852','touch-nba-393','touch-nba-393-charge','touch-nba-320',

@@ -106,3 +106,24 @@ export function matchDebrief(sport: UtSport, raw: readonly string[]): Debrief {
             : 'A saved shot still reached the target. Change the angle with a pass and compare your next release in Last Play.',
   };
 }
+
+/** Codex (OpenAI) · the actually played defensive prefix, excluding coach-only drives. */
+export function defenseDebrief(sport: UtSport, marks: readonly string[]) {
+  const scoring: Record<string, number> = {
+    nba: { '2': 2, '3': 3, A: 3, TO: 0, X: 0 },
+    nfl: { FG: 3, TD: 7, DOWNS: 0, INT: 0, FUM: 0, PUNT: 0, SAF: 0, TIME: 0, MISS: 0 },
+    soccer: { G: 1, S: 0, W: 0, O: 0, T: 0, B: 0, L: 0 },
+  }[sport];
+  const valid = marks.filter(m => Object.prototype.hasOwnProperty.call(scoring, m));
+  if (!valid.length) return null;
+  const stops = valid.filter(m => scoring[m] === 0).length;
+  const points = valid.reduce((sum,m) => sum + scoring[m], 0);
+  const count = (n: number, word: string) => n + ' ' + word + (n === 1 ? '' : 's');
+  const times = (...keys: string[]) => valid.filter(m => keys.includes(m)).length;
+  const line = {
+    nba: count(points, 'point') + ' allowed · ' + count(times('TO'), 'turnover'),
+    nfl: count(points, 'point') + ' allowed · ' + count(times('INT', 'FUM'), 'takeaway'),
+    soccer: count(points, 'goal') + ' allowed · ' + count(times('S'), 'save'),
+  }[sport];
+  return { total: valid.length, stops, line };
+}
