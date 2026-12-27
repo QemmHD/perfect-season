@@ -1,7 +1,7 @@
 // Claude (nfl-2 review fix): the name chips' fan-out separates every overlapping pair, not only
 // neighbours in x (a chip at another height between two stacked ones used to hide the overlap).
 import { describe, expect, it } from 'vitest';
-import { fanOut, ICON_HIT, nameFit, paintedReceiver, receiverLabel, spaceReceivers } from './ReceiverIcons';
+import { fanOut, ICON_HIT, nameFit, paintedReceiver, pocketTargets, receiverLabel, spaceReceivers } from './ReceiverIcons';
 import type { Body } from './types';
 
 describe('receiver names on a phone', () => {
@@ -64,6 +64,36 @@ describe('fanOut', () => {
 });
 
 describe('automatic target spacing', () => {
+  it('keeps full-width targets off the passer when a back and two slants cross his lane', () => {
+    // 844 × 390, 59px side cutouts. Earlier the RB label hid the QB from
+    // y=217 to y=235, and both targets exchanged slots on adjacent frames.
+    const half = [26, 39, 22, 29, 27];
+    const qb = { x: 199, y: 207.8 };
+    const target = pocketTargets([206, 367, 360, 366, 381], [241, 241, 241, 135, 176], half, 59, 785, 131, qb, []);
+    for (let i = 0; i < target.x.length; i++) {
+      const x = target.x[i], y = target.y[i];
+      expect(y >= 131 && y <= 241).toBe(true);
+      expect(x - half[i] >= 62 && x + half[i] <= 782).toBe(true);
+      expect(y <= qb.y - 5 || Math.abs(x - qb.x) >= half[i] + 14).toBe(true);
+      for (let j = 0; j < i; j++)
+        if (Math.abs(y - target.y[j]) < ICON_HIT)
+          expect(Math.abs(x - target.x[j])).toBeGreaterThan(half[i] + half[j] + 2);
+    }
+  });
+
+  it('avoids swapping nearby targets when heads move by one pixel around a row boundary', () => {
+    const qb = { x: 140, y: 175 };
+    let prev: { x: number; y: number }[] = [];
+    for (let t = 0; t < 20; t++) {
+      const drift = t % 2;
+      const { x, y } = pocketTargets([280 + t, 281 + t - drift * 2], [131, 175 + drift], [29, 27], 0, 568, 131, qb, prev);
+      if (prev.length) for (let i = 0; i < x.length; i++)
+        expect(Math.hypot(x[i] - prev[i].x, y[i] - prev[i].y)).toBeLessThan(5);
+      expect(x[1] - x[0]).toBeGreaterThan(58);
+      prev = x.map((v, i) => ({ x: v, y: y[i] }));
+    }
+  });
+
   it('respects the receiver under a delayed press if two crossing routes swap labels', () => {
     const a = { x: 230, y: 120 }, b = { x: 292, y: 120 };
     const before = new Map([[7, a], [9, b]]), now = new Map([[7, b], [9, a]]);
