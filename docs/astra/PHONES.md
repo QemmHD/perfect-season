@@ -2,6 +2,16 @@
 
 Captured by Codex (OpenAI) in the running app, using touch input in Chrome, synthetic clubs, and emulated phone sizes. The gallery and pack examples are test data. They do not expose a player's identity, change a balance or record a new pull. These images are cropped only by the app viewport.
 
+## Goal view
+
+The first two images show the same keeper drill on a 393 × 852 viewport. The posts were about 80 CSS pixels apart. In the new close-up they are about 235 pixels apart. The third image shows a shot aimed at the far corner. The goal is still 7.32 m wide and the penalty spot is still 11 m away.
+
+| Previous view | Keeper | Taker |
+|:---:|:---:|:---:|
+| <img src="goal-before.jpg" width="255" alt="Before, with the goal at the top of a wide pitch"> | <img src="goal-keeper.jpg" width="255" alt="Both posts, keeper, ball and striker seen in the Last Line drill"> | <img src="goal-taker.jpg" width="255" alt="Dragging to aim inside the full goal with timing beside the striker"> |
+
+<img src="goal-wide.jpg" width="786" alt="A shot in the landscape orientation on a phone with side and bottom insets">
+
 ## Play both sides
 
 Choose **Two-way** under Play. Each solo Ultimate Team possession switches to defense. The gold ring follows the player you control. The pause screen lets the coach finish the defensive possessions if you want to focus on scoring. Online opponents still play their own attacks.
