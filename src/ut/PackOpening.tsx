@@ -46,7 +46,8 @@ export function PackOpening({
   dupes?: { uids: string[]; coins: number };
   onSellDupes?: (uids: string[]) => void;
 }) {
-  const [sellStep, setSellStep] = useState<0 | 1 | 2>(0);
+  const [sale, setSale] = useState<{ uids: string[]; coins: number; confirm: () => void } | 'sold' | null>(null);
+  const offer = sale === 'sold' ? undefined : sale ?? dupes;
   const modal = useRef<HTMLDivElement>(null);
   const invoker = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   useLayoutEffect(() => {
@@ -169,6 +170,10 @@ export function PackOpening({
   };
 
   const g = gridFor(order.length);
+  // Keep the full preview visible on narrow phones, including the NFL's 16 slots.
+  if (preview && typeof window !== 'undefined') {
+    g.w = Math.min(g.w, Math.max(36, Math.floor((window.innerWidth - 40 - 10 * (g.cols - 1)) / g.cols)));
+  }
   const done = phase === 'reveal' && flipped >= order.length;
   // A keyboard or switch user can activate a button that disappears with
   // the previous stage. Keep Escape and Tab inside this dialog afterwards.
@@ -381,7 +386,7 @@ export function PackOpening({
                 {star.tier === 'gold' ? (level >= 2 ? 'GOLD STAR' : 'GOLD') : TIER_NAMES[star.tier].toUpperCase()}
               </b>
               <span className="ut-walk-card">
-                <UtCard rc={star} mint={starCopy?.mint} numbered w={190} attrs pose="stand" tilt={step >= 4} />
+                <UtCard rc={star} mint={preview ? undefined : starCopy?.mint} numbered={!preview} w={190} attrs pose="stand" tilt={step >= 4} />
               </span>
               <span className="ut-walk-ovr">
                 <b className="disp num">
@@ -394,7 +399,7 @@ export function PackOpening({
                   </small>
                 </span>
               </span>
-              {special && opening.mint && (
+              {special && !preview && opening.mint && (
                 <div className="ut-rare-number">
                   <span className="eyebrow">YOUR REGISTERED COPY</span>
                   <strong className="disp num">
@@ -475,7 +480,7 @@ export function PackOpening({
               )}
             </p>
           )}
-          {done && !!opening.stored && (
+          {done && !preview && !!opening.stored && (
             <p className="ut-storage-receipt">
               {opening.stored} duplicate {opening.stored === 1 ? 'copy was' : 'copies were'} saved to Duplicate Storage.
             </p>
@@ -492,7 +497,7 @@ export function PackOpening({
                     <UtCardBack w={g.w} />
                   </span>
                   <span className="ut-flip-front">
-                    <UtCard rc={rc} mint={copies[i]?.mint} numbered w={g.w} />
+                    <UtCard rc={rc} mint={preview ? undefined : copies[i]?.mint} numbered={!preview} w={g.w} />
                   </span>
                 </span>
               </span>
@@ -508,23 +513,24 @@ export function PackOpening({
               </span>
             ))}
           </div>
-          {done && dupes && dupes.uids.length > 0 && onSellDupes && sellStep < 2 && (
+          {done && !preview && offer && offer.uids.length > 0 && onSellDupes && (
             <div className="ut-dupes-bar rise-in">
               <span>
-                <b className="num">{dupes.uids.length}</b> {dupes.uids.length === 1 ? 'duplicate' : 'duplicates'} sent to storage
+                <b className="num">{offer.uids.length}</b> {offer.uids.length === 1 ? 'duplicate' : 'duplicates'} sent to storage
               </span>
               <button
-                className={'btn' + (sellStep ? ' gold' : '')}
+                className={'btn' + (sale ? ' gold' : '')}
                 onClick={() => {
                   sfx.click();
-                  if (sellStep === 0) setSellStep(1);
-                  else {
-                    onSellDupes(dupes.uids);
-                    setSellStep(2);
+                  if (!sale) {
+                    setSale({ ...offer, confirm: () => onSellDupes(offer.uids) });
+                  } else if (sale !== 'sold') {
+                    sale.confirm();
+                    setSale('sold');
                   }
                 }}
               >
-                {sellStep ? 'CONFIRM +' + dupes.coins.toLocaleString('en-US') : 'QUICK SELL DUPES'}
+                {sale ? 'CONFIRM +' + offer.coins.toLocaleString('en-US') : 'QUICK SELL DUPES'}
               </button>
             </div>
           )}

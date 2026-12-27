@@ -9,6 +9,7 @@ import { pickFor } from '../engine/sport';
 // A card up close: the big card (tilt it), its six key attributes and all the rest, its abilities,
 // the season it stands for, its level, and quick-sell.
 import React, { useState } from 'react';
+import { TEST_PAGE } from './registry';
 import { CardSerial } from './CardSerial';
 import { Confirm, Sheet } from '../ui/common';
 import { Coin } from '../ui/icons';
@@ -46,10 +47,10 @@ function Bar({ v, max = 99 }: { v: number; max?: number }) {
   );
 }
 
-export function CardDetail({ cc, club, sport, onUse, onSell, onClose, onTrial, openPlayer, clubRecord, developed, locked, onLock, onSquad, onDevelop }: { cc: ClubCard; onTrial?: () => void; openPlayer?: boolean; club?: ClubCard[]; sport: UtSport; onUse?: () => void; onSell: () => void; onClose: () => void; clubRecord?: { games:number; wins:number }; developed?: boolean; locked?: boolean; onLock?: () => void; /** Claude (UI reorganisation): the action bar's shortcuts */ onSquad?: () => void; onDevelop?: () => void }) {
+export function CardDetail({ cc, ownedOvr, club, sport, onUse, onSell, onClose, onTrial, openPlayer, clubRecord, developed, locked, onLock, onSquad, onDevelop }: { cc: ClubCard; ownedOvr?: number; onTrial?: () => void; openPlayer?: boolean; club?: ClubCard[]; sport: UtSport; onUse?: () => void; onSell: (quote: ClubCard) => void; onClose: () => void; clubRecord?: { games:number; wins:number }; developed?: boolean; locked?: boolean; onLock?: () => void; /** Claude (UI reorganisation): the action bar's shortcuts */ onSquad?: () => void; onDevelop?: () => void }) {
   const [mode, setMode] = useState<'card' | 'kit' | 'compare'>(openPlayer ? 'kit' : 'card');
   const [breakdown, setBreakdown] = useState(false);
-  const [selling, setSelling] = useState(false);
+  const [selling, setSelling] = useState<ClubCard | null>(null);
   const { rc, oc } = cc;
   const l = rc.line;
   const honors = seasonHonors(l);
@@ -119,7 +120,7 @@ export function CardDetail({ cc, club, sport, onUse, onSell, onClose, onTrial, o
             </div>
 
             {oc.mint && <CardSerial mint={oc.mint} cardId={oc.cardId} sport={sport} />}
-            {!oc.mint && rc.line.sport !== 'soccer' && Math.round(rc.rawOvr ?? rc.ovr) >= 90 && <p className="note ut-serial-pending">Its serial number is issued the next time you’re online.</p>}
+            {!oc.mint && !TEST_PAGE && (ownedOvr ?? 0) >= 90 && <p className="note ut-serial-pending">Its serial number is issued the next time you’re online.</p>}
             <ScoutNote rc={rc} short />
             <div className="ut-level">
               <span className="ut-level-pips" aria-hidden="true">
@@ -256,7 +257,7 @@ export function CardDetail({ cc, club, sport, onUse, onSell, onClose, onTrial, o
                   DEVELOP
                 </button>
               ) : null}
-              <button className="btn danger withicon" disabled={!!locked} onClick={() => setSelling(true)} aria-label={'QUICK SELL for ' + value.toLocaleString('en-US') + ' coins'}>
+              <button className="btn danger withicon" disabled={!!locked} onClick={() => setSelling(cc)} aria-label={'QUICK SELL for ' + value.toLocaleString('en-US') + ' coins'}>
                 <span>{locked ? 'LOCKED' : 'SELL'}</span>
                 <span className="num"><Coin size={13} />{value.toLocaleString('en-US')}</span>
               </button>
@@ -264,32 +265,32 @@ export function CardDetail({ cc, club, sport, onUse, onSell, onClose, onTrial, o
           </div>
         )}
       </Sheet>
-      {selling && (
+      {selling && !locked && (
         <Confirm
           title="Quick sell?"
           body={
-            l.name +
+            selling.rc.line.name +
             ' (' +
-            seasonText(l) +
+            seasonText(selling.rc.line) +
             ', ' +
-            rc.ovr +
+            selling.rc.ovr +
             ' overall' +
-            (oc.level > 1 ? ', level ' + oc.level : '') +
+            (selling.oc.level > 1 ? ', level ' + selling.oc.level : '') +
             ') goes for ' +
-            value.toLocaleString('en-US') +
+            quickSellValue(selling.rc).toLocaleString('en-US') +
             ' coins.' +
-            (cc.slot ? ' He leaves your squad.' : '') +
+            (selling.slot ? ' He leaves your squad.' : '') +
             ' This can’t be undone.'
           }
-          yes={'SELL · ' + value.toLocaleString('en-US')}
+          yes={'SELL · ' + quickSellValue(selling.rc).toLocaleString('en-US')}
           no="KEEP"
           tone="gold"
           onYes={() => {
-            setSelling(false);
+            setSelling(null);
             onClose();
-            onSell();
+            onSell(selling);
           }}
-          onNo={() => setSelling(false)}
+          onNo={() => setSelling(null)}
         />
       )}
     </>
