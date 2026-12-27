@@ -336,7 +336,7 @@ export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
   // What the card shows: its overall and face on the displayed UT scale (ut-scale.ts); levels add on top.
   let shownBase = special ? baseOvr : Math.max(40, cap(toDisplay(line.sport, exact)));
   let faceLift = 0;
-  const featured = line.kind === 'promo' || line.kind === 'legend';
+  const featured = line.kind === 'promo' || line.kind === 'legend' ? line.kind : undefined;
   const lv = levelAttrBonus(Math.min(MAX_LEVEL, level));
   const blockingBack = at === 'RB' && attrs.RBK != null;
   const seasonAttrs = attrs, seasonKeys = keys;
@@ -345,7 +345,7 @@ export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
     // range (UT_SCALE), ordered by the season it celebrates; the playable profile gains the edition's
     // boost once (weaknesses kept), and the face shows the season face raised to the edition's number.
     const seasonShown = shownBase;
-    shownBase = Math.max(seasonShown + (line.kind === 'promo' ? 1 : 0), editionDisplay(line.sport, line.kind, seasonShown));
+    shownBase = Math.max(seasonShown + (line.kind === 'promo' ? 1 : 0), editionDisplay(line.sport, featured, seasonShown));
     attrs = promoteSpecialist(line, at, editionAttributes(attrs, boost, 99, false), shownBase);
     baseOvr = cap(baseOvr + boost);
     faceLift = Math.max(0, shownBase - Math.round(shownFaceMean(line.sport, facePos, attrs)));
