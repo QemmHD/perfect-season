@@ -7,9 +7,9 @@
 // in the pocket, a receiver icon → the icon (a chip wins over the stick zone: the back's chip sits in
 // it on most pass plays, and a chip is drawn over the zone); the stick zone (left 48%, lower 55%) →
 // the stick until it lifts; anywhere else on the right two thirds → the slingshot (in the pocket) or the cover-ball hold
-// (carrying). Everything fires on pointerdown except holds and the slingshot's release: a receiver
-// icon throws on touch-down (an aim that starts on a chip would throw, so the slingshot starts on
-// the open field around them; the chips are only their 44 px touch areas over the heads).
+// (carrying). A name throws immediately by default. With Touch Skills, the same pointer stays
+// bound to that receiver until lift or the bullet threshold, even when his chip moves away.
+// The slingshot starts on open field around the chips, never on their 44 px targets.
 import type { PassType } from './types';
 
 /** A tap moves less than this (design px) and lasts less than TAP_MS; the slingshot starts at it. */
@@ -20,6 +20,14 @@ export const SWIPE_PX = 36;
 export const SWIPE_MS = 250;
 /** The cover-ball hold: the right thumb still (under TAP_PX) on the field this long while carrying. */
 export const COVER_MS = 300;
+/** Long enough to separate a normal tap, short enough to hit a crossing route. */
+export const BULLET_MS = 180;
+const SKILL_PX = 27;
+
+/** WebKit can report epoch time while rAF uses a monotonic clock. */
+export function gestureAt(stamp: number, now: number): number {
+  return stamp > 0 && stamp < now + 5 && stamp > now - 1200 ? stamp : now;
+}
 
 /** What the screen is doing, as far as touches go. */
 export type GestureState = 'pre' | 'pocket' | 'air' | 'carrier' | 'idle';
@@ -35,6 +43,8 @@ export interface Ctx {
   w: number;
   state: GestureState;
   zone: StickZone;
+  /** Optional one-button layout, fixed to the view at touch-down. */
+  touchView?: 'side' | 'end';
 }
 
 /** A pointerdown as Football2 sees it: where, when (ms, the event's timeStamp) and what it landed on. */
@@ -105,7 +115,9 @@ export function burstAtTouch(sprint: boolean, buttonPref: boolean): boolean | nu
 export type Gesture =
   | { kind: 'stick-down'; id: number }
   | { kind: 'stick-up'; id: number }
-  | { kind: 'icon-throw'; icon: number }
+  | { kind: 'icon-throw'; icon: number; type?: PassType }
+  | { kind: 'skill'; move: 'spin' | 'power' }
+  | { kind: 'cut'; dir: -1 | 1 }
   | { kind: 'sling-start'; id: number; x0: number; y0: number }
   | { kind: 'sling-release'; id: number }
   | { kind: 'sling-cancel'; id: number }
@@ -132,6 +144,8 @@ interface Track {
   looking: boolean;
   /** a pending A press that is waiting to see if it's a swipe */
   aPending: boolean;
+  /** A right-thumb flick or a one-button skill in Touch Skills. */
+  skillView?: 'side' | 'end';
 }
 
 /**
@@ -158,6 +172,17 @@ export class Gestures {
     return this.tracks.get(id)?.owner ?? null;
   }
 
+  /** A name held for a bullet is also the one to highlight while waiting. */
+  heldReceiver(): number | null {
+    for (const t of this.tracks.values()) if (t.owner.kind === 'icon') return t.owner.icon;
+    return null;
+  }
+
+  /** Keep a resting stick across snaps but never carry a pending throw or skill into a new play. */
+  endPlay() {
+    for (const [id, t] of this.tracks) if (t.owner.kind !== 'stick') this.tracks.delete(id);
+  }
+
   /**
    * A new touch. `pendingA` says A is waiting for a possible swipe (a carrier's JUKE with no stick
    * direction): the press resolves as a swipe, or as a plain JUKE on lift or after SWIPE_MS.
@@ -175,12 +200,15 @@ export class Gestures {
     if (owner.kind === 'stick' && this.stickId() !== null) owner = { kind: 'none' };
     // one slingshot or icon at a time
     if (owner.kind === 'sling' && [...this.tracks.values()].some((t) => t.owner.kind === 'sling')) owner = { kind: 'none' };
-    // an icon throws the moment it's touched (once: the finger then owns nothing)
-    if (owner.kind === 'icon') {
+    if (this.heldReceiver() !== null && (owner.kind === 'icon' || owner.kind === 'sling')) owner = { kind: 'none' };
+    // Default: throw on contact. Touch Skills waits for release or the hold threshold.
+    if (owner.kind === 'icon' && !c.touchView) {
       out.push({ kind: 'icon-throw', icon: owner.icon });
       owner = { kind: 'none' };
     }
-    this.tracks.set(d.id, { owner, x0: d.x, y0: d.y, t0: d.t, x: d.x, y: d.y, slinging: false, covering: false, looking: false, aPending: owner.kind === 'control' && owner.ctl === 'A' && !!opts.pendingA });
+    const aPending = owner.kind === 'control' && owner.ctl === 'A' && !!opts.pendingA;
+    const skillView = aPending || owner.kind === 'hold' ? c.touchView : undefined;
+    this.tracks.set(d.id, { owner, x0: d.x, y0: d.y, t0: d.t, x: d.x, y: d.y, slinging: false, covering: false, looking: false, aPending, skillView });
     if (owner.kind === 'stick') out.push({ kind: 'stick-down', id: d.id });
     return out;
   }
@@ -204,7 +232,15 @@ export class Gestures {
       k.covering = false;
       out.push({ kind: 'cover', on: false });
     }
-    if (k.aPending) {
+    if (k.skillView && t - k.t0 <= SWIPE_MS && px >= SKILL_PX) {
+      const across = k.skillView === 'end' ? x - k.x0 : k.y0 - y;
+      const upfield = k.skillView === 'end' ? k.y0 - y : x - k.x0;
+      if (Math.abs(across) > Math.abs(upfield)) out.push({ kind: 'cut', dir: across < 0 ? -1 : 1 });
+      else out.push({ kind: 'skill', move: upfield > 0 ? 'power' : 'spin' });
+      k.owner = { kind: 'none' };
+      k.skillView = undefined;
+      k.aPending = false;
+    } else if (k.aPending && !k.skillView) {
       const dir = swipeDir(x - k.x0, y - k.y0, t - k.t0);
       if (dir) {
         k.aPending = false;
@@ -223,7 +259,8 @@ export class Gestures {
     else if (k.slinging) out.push({ kind: 'sling-release', id });
     if (k.looking) out.push({ kind: 'look-end' });
     if (k.covering) out.push({ kind: 'cover', on: false });
-    if (k.aPending) out.push({ kind: 'a-tap' });
+    if (k.aPending) out.push(k.skillView ? { kind: 'skill', move: 'spin' } : { kind: 'a-tap' });
+    if (k.owner.kind === 'icon') out.push({ kind: 'icon-throw', icon: k.owner.icon, type: t - k.t0 < BULLET_MS ? 'lob' : 'bullet' });
     return out;
   }
 
@@ -250,7 +287,12 @@ export class Gestures {
       }
       if (k.aPending && now - k.t0 > SWIPE_MS) {
         k.aPending = false;
-        out.push({ kind: 'a-tap' });
+        out.push(k.skillView ? { kind: 'skill', move: 'spin' } : { kind: 'a-tap' });
+        k.skillView = undefined;
+      }
+      if (k.owner.kind === 'icon' && now - k.t0 >= BULLET_MS) {
+        out.push({ kind: 'icon-throw', icon: k.owner.icon, type: 'bullet' });
+        k.owner = { kind: 'none' };
       }
     }
     return out;

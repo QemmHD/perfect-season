@@ -53,9 +53,9 @@ import type { Body, Defense, Offense, PassType, Play, Pt, RunInput } from './typ
 import './rushing-controls.css';
 import { audibleTo, CarryGate, callAllowed, screenRunInput } from './controls';
 import { GameClock } from './clock';
-import { burstAtTouch, burstHeld, type Gesture, type GestureState, Gestures, nextPassType, stickZone } from './gestures';
+import { burstAtTouch, burstHeld, type Gesture, gestureAt, type GestureState, Gestures, nextPassType, stickZone } from './gestures';
 import { PauseMenu } from './PauseMenu';
-import { BURST_BUTTON, readPref, writePref } from './prefs';
+import { BURST_BUTTON, readPref, TOUCH_SKILLS, writePref } from './prefs';
 import { type IconsHandle, ReceiverIcons } from './ReceiverIcons';
 import { controlGeometry, haptic, type Insets, PauseButton, ScoreBug, Stick, type StickHandle, ToastLine, type ToastView, usePlaytime, type Vec } from './shared-v2';
 import { AUTO_KICK_AIM, AUTO_PICK, KICK_RESULT, KICK_TO_TRAY, LONG_TD_REPLAY, PUNT_TO_TRAY, REPLAY_LEAD, REPLAY_TAIL, SLOWMO, SLOWMO_RATE, TAP_SKIP, WHISTLE_TO_TRAY } from './pacing';
@@ -257,6 +257,9 @@ export function Football2({
   const iconsRef = useRef<IconsHandle>(null);
   const lastRead = useRef<number | null>(null);
   const [secure, setSecure] = useState(false);
+  const [touchSkills, setTouchSkills] = useState(() => readPref(TOUCH_SKILLS));
+  const touchRef = useRef(touchSkills);
+  touchRef.current = touchSkills;
   // the Burst-button preference: hold D to burst instead of pushing past the stick's ring
   const [burstPref, setBurstPref] = useState(() => readPref(BURST_BUTTON));
   const burstPrefRef = useRef(burstPref);
@@ -370,6 +373,7 @@ export function Football2({
     setBook(null);
     playRef.current = startChoice(g, cs[0]);
     dragRef.current = null;
+    gestures.current.endPlay();
     // (a thumb resting on the stick stays down: it's live at the next snap)
     gate.current.reset();
     runKeys.current.clear();
@@ -467,7 +471,8 @@ export function Football2({
     setUi('live');
     setPhase(p.phase);
     moveOn('live:' + p.phase);
-    if (p.call === 'pass') tip('pass', PASS_TIP);
+    if (p.call === 'pass') tip('pass', touchRef.current ? 'Tap a name to lob · hold for bullet' : PASS_TIP);
+    else if (touchRef.current) tip('run', 'Tap SKILL to spin · swipe for moves');
     else tip('run', burstPrefRef.current ? 'Stick steers · hold D to burst' : 'Stick steers · past the ring to burst');
   };
 
@@ -580,7 +585,7 @@ export function Football2({
       } else if (e === 'catch') {
         sfx.catch();
         crowd.swell(0.3);
-        tip('runafter', 'JUKE · SPIN · POWER on the right');
+        tip('runafter', touchRef.current ? 'Tap SKILL to spin · swipe for moves' : 'JUKE · SPIN · POWER on the right');
       } else if (e === 'catch-secure') {
         sfx.catch();
         crowd.swell(0.5);
@@ -1090,10 +1095,10 @@ export function Football2({
     if (playRef.current) playRef.current.passType = next;
     tapHaptic(8);
   };
-  const throwIcon = (id: number) => {
+  const throwIcon = (id: number, type?: PassType) => {
     const p = playRef.current;
     if (!p || gestureState(uiRef.current, p) !== 'pocket') return;
-    p.passType = passTypeRef.current;
+    p.passType = type ?? passTypeRef.current;
     if (throwToReceiver(p, id)) {
       tapHaptic(10);
       dragRef.current = null;
@@ -1120,7 +1125,9 @@ export function Football2({
           }
         }
       } else if (g.kind === 'sling-cancel') dragRef.current = null;
-      else if (g.kind === 'icon-throw') throwIcon(g.icon);
+      else if (g.kind === 'icon-throw') throwIcon(g.icon, g.type);
+      else if (g.kind === 'skill' && p) move3(p, g.move);
+      else if (g.kind === 'cut') juke(g.dir);
       else if (g.kind === 'cycle') cycleType();
       else if (g.kind === 'cover') {
         if (p) coverBall(p, g.on);
@@ -1136,7 +1143,12 @@ export function Football2({
       } else if (g.kind === 'look-end') lookFrom.current = lookRef.current ?? { x: 0, y: 0 };
     }
   };
-  const ctxNow = () => ({ w: wrapRef.current?.clientWidth ?? innerWidth, state: gestureState(uiRef.current, playRef.current), zone: stickZone(wrapRef.current?.clientWidth ?? innerWidth, wrapRef.current?.clientHeight ?? innerHeight) });
+  const ctxNow = () => ({
+    w: wrapRef.current?.clientWidth ?? innerWidth,
+    state: gestureState(uiRef.current, playRef.current),
+    zone: stickZone(wrapRef.current?.clientWidth ?? innerWidth, wrapRef.current?.clientHeight ?? innerHeight),
+    touchView: touchRef.current ? renderer.mode : undefined
+  });
   const down = (e: React.PointerEvent) => {
     if (autoplayHook || pausedRef.current) return;
     playtime.input();
@@ -1146,7 +1158,7 @@ export function Football2({
     const ctx = ctxNow();
     let icon: number | null = null;
     if (ctx.state === 'pocket' && p) {
-      const hits = iconsRef.current?.hits(e.clientX, e.clientY, e.timeStamp) ?? [];
+      const hits = iconsRef.current?.hits(e.clientX, e.clientY, gestureAt(e.timeStamp, performance.now())) ?? [];
       // two chips' touch areas overlap here: fan them out and throw to nobody
       if (hits.length > 1) {
         iconsRef.current?.fan(clock.now());
@@ -1162,7 +1174,7 @@ export function Football2({
       }
     }
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    applyGestures(gestures.current.down({ id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, icon }, ctx));
+    applyGestures(gestures.current.down({ id: e.pointerId, x: e.clientX, y: e.clientY, t: gestureAt(e.timeStamp, performance.now()), icon }, ctx));
   };
   const move = (e: React.PointerEvent) => {
     const d = dragRef.current;
@@ -1170,7 +1182,7 @@ export function Football2({
       d.dx = e.clientX - d.x0;
       d.dy = e.clientY - d.y0;
     }
-    applyGestures(gestures.current.move(e.pointerId, e.clientX, e.clientY, e.timeStamp));
+    applyGestures(gestures.current.move(e.pointerId, e.clientX, e.clientY, gestureAt(e.timeStamp, performance.now())));
   };
   const up = (e: React.PointerEvent) => {
     const d = dragRef.current;
@@ -1178,7 +1190,7 @@ export function Football2({
       d.dx = e.clientX - d.x0;
       d.dy = e.clientY - d.y0;
     }
-    applyGestures(gestures.current.up(e.pointerId, e.clientX, e.clientY, e.timeStamp));
+    applyGestures(gestures.current.up(e.pointerId, e.clientX, e.clientY, gestureAt(e.timeStamp, performance.now())));
   };
   /** The touch taken away (a system swipe from an edge, a call): let go of it, throw nothing. */
   const cancel = (e: React.PointerEvent) => applyGestures(gestures.current.cancel(e.pointerId));
@@ -1243,7 +1255,9 @@ export function Football2({
     let tight = false;
     let reticle: { x: number; y: number; rx: number; ry: number } | null = null;
     if (pocket) {
-      const read = passRead(p, passTypeRef.current, g0?.toGo ?? 10, lastRead.current);
+      const held = gestures.current.heldReceiver();
+      const flight = p.queuedReceiver !== undefined ? p.passType : touchRef.current ? (held === null ? 'lob' : 'bullet') : passTypeRef.current;
+      const read = passRead(p, flight, g0?.toGo ?? 10, lastRead.current, held);
       pick = lastRead.current = read?.id ?? null;
       tight = !!read?.tight;
       if (read && !dragRef.current) {
@@ -1423,7 +1437,7 @@ export function Football2({
           label={calling ? 'MOVE' : phase === 'air' && ui === 'live' ? 'HOLD TO RUN' : undefined}
           onDown={(e) => {
             playtime.input();
-            applyGestures(gestures.current.down({ id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }, ctxNow()));
+            applyGestures(gestures.current.down({ id: e.pointerId, x: e.clientX, y: e.clientY, t: gestureAt(e.timeStamp, performance.now()) }, ctxNow()));
           }}
           onMove={(_, sprint) => {
             // the ring takes effect at the touch, not at the next fixed step
@@ -1431,7 +1445,7 @@ export function Football2({
             const now = burstAtTouch(sprint, burstPrefRef.current);
             if (live && now !== null && !autoplayHook) setBurst(live, now);
           }}
-          onUp={(e) => e && applyGestures(gestures.current.up(e.pointerId, e.clientX, e.clientY, e.timeStamp))}
+          onUp={(e) => e && applyGestures(gestures.current.up(e.pointerId, e.clientX, e.clientY, gestureAt(e.timeStamp, performance.now())))}
           onKeyDown={(e) => keyRun(e, true)}
           onKeyUp={(e) => keyRun(e, false)}
         />
@@ -1520,32 +1534,35 @@ export function Football2({
           {running &&
             ctl(
               'a',
-              'JUKE',
+              touchSkills ? 'SKILL' : 'JUKE',
               (e) => {
                 // toward the stick's side; with the stick centred, a swipe off A picks the side (or he cuts away on lift)
                 const side = stickSide();
-                if (side || !('pointerId' in e)) juke(side);
+                if (!('pointerId' in e)) {
+                  if (touchSkills && p) move3(p, 'spin');
+                  else juke(side);
+                } else if (side && !touchSkills) juke(side);
                 else {
                   (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
-                  applyGestures(gestures.current.down({ id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, ctl: 'A' }, ctxNow(), { pendingA: true }));
+                  applyGestures(gestures.current.down({ id: e.pointerId, x: e.clientX, y: e.clientY, t: gestureAt(e.timeStamp, performance.now()), ctl: 'A' }, ctxNow(), { pendingA: true }));
                 }
               },
               {
-                aria: 'Juke toward the stick, or swipe left or right off this button',
-                icon: ICONS.juke,
+                aria: touchSkills ? 'Skill move. Tap to spin, swipe across the field to cut or upfield for power' : 'Juke toward the stick, or swipe left or right off this button',
+                icon: touchSkills ? ICONS.skill : ICONS.juke,
                 extra: {
-                  onPointerMove: (e) => applyGestures(gestures.current.move(e.pointerId, e.clientX, e.clientY, e.timeStamp)),
-                  onPointerUp: (e) => applyGestures(gestures.current.up(e.pointerId, e.clientX, e.clientY, e.timeStamp)),
+                  onPointerMove: (e) => applyGestures(gestures.current.move(e.pointerId, e.clientX, e.clientY, gestureAt(e.timeStamp, performance.now()))),
+                  onPointerUp: (e) => applyGestures(gestures.current.up(e.pointerId, e.clientX, e.clientY, gestureAt(e.timeStamp, performance.now()))),
                   onPointerCancel: (e) => applyGestures(gestures.current.cancel(e.pointerId))
                 }
               }
             )}
           {/* B */}
           {calling && canAudible && ctl('b', 'AUDIBLE', audible, { aria: 'Audible: switch the call between run and pass', icon: ICONS.audible })}
-          {running && !(burstPref && dMode) && ctl('b', 'SPIN', () => p && move3(p, 'spin'), { aria: 'Spin: evade a tackle', icon: ICONS.spin })}
+          {running && !touchSkills && !(burstPref && dMode) && ctl('b', 'SPIN', () => p && move3(p, 'spin'), { aria: 'Spin: evade a tackle', icon: ICONS.spin })}
           {/* C */}
-          {passing && ctl('c', passType.toUpperCase(), cycleType, { cls: 'chip', aria: 'Throw type: ' + passType + '. Tap for the next (touch, bullet, lob)', icon: ICONS[passType], extra: { 'data-type': passType } as Partial<React.ButtonHTMLAttributes<HTMLButtonElement>> })}
-          {running && ctl('c', 'POWER', () => p && move3(p, 'power'), { aria: 'Power: a truck or a stiff arm', icon: ICONS.power })}
+          {passing && ctl('c', passType.toUpperCase(), cycleType, { cls: 'chip', aria: (touchSkills ? 'Drag throw type ' : 'Throw type ') + passType + '. Tap for the next (touch, bullet, lob)', icon: ICONS[passType], extra: { 'data-type': passType } as Partial<React.ButtonHTMLAttributes<HTMLButtonElement>> })}
+          {running && !touchSkills && ctl('c', 'POWER', () => p && move3(p, 'power'), { aria: 'Power: a truck or a stiff arm', icon: ICONS.power })}
           {/* D */}
           {/* DIVE / SLIDE near the sticks: on D, or on B (in SPIN's place) with the Burst-button
               preference, so a held BURST never changes under the thumb (nfl-2 review fix) */}
@@ -1597,6 +1614,11 @@ export function Football2({
           online={online}
           burstButton={burstPref}
           onBurstButton={setBurstLayout}
+          touchSkills={touchSkills}
+          onTouchSkills={(on) => {
+            setTouchSkills(on);
+            writePref(TOUCH_SKILLS, on);
+          }}
           feedback={feedback}
           onFeedback={
             onFeedback &&
@@ -1668,6 +1690,7 @@ const svg = (d: string, fill = false) => (
 );
 const ICONS: Record<string, React.ReactNode> = {
   secure: svg('M12 3 4 6v6c0 4 3.5 7 8 9 4.5-2 8-5 8-9V6zM9 12l2 2 4-5'),
+  skill: svg('M12 3v12M8 7l4-4 4 4M3 15h18M7 11l-4 4 4 4M17 11l4 4-4 4'),
   check: svg('M4 11l5 5L20 5'),
   snap: svg('M12 4c4.5 0 8 3.6 8 8s-3.5 8-8 8-8-3.6-8-8 3.5-8 8-8zM9 10l6 4M9 14l6-4'),
   audible: svg('M4 8h13l-3-3M20 16H7l3 3'),

@@ -74,3 +74,5 @@ export function writePref<T>(pref: Pref<T>, value: T): boolean {
 
 /** nfl-2: the old hold-BURST button on D instead of burst on the stick's ring (pause → Controls). Off by default. */
 export const BURST_BUTTON = flagPref('perfect-season:fb2-burst-button', false);
+/** Tap or hold names for different throws, use one SKILL control for ball moves. */
+export const TOUCH_SKILLS = flagPref('perfect-season:fb2-touch-skills', false);

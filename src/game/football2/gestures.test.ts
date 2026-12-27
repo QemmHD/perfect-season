@@ -1,12 +1,75 @@
 // Claude (nfl-2): pointer ownership and gestures, driven with synthetic touch sequences.
 import { describe, expect, it } from 'vitest';
-import { burstHeld, COVER_MS, type Ctx, Gestures, isTap, nextPassType, ownerOf, stickZone, SWIPE_MS, SWIPE_PX, swipeDir, TAP_MS, TAP_PX } from './gestures';
+import { BULLET_MS, burstHeld, COVER_MS, type Ctx, gestureAt, Gestures, isTap, nextPassType, ownerOf, stickZone, SWIPE_MS, SWIPE_PX, swipeDir, TAP_MS, TAP_PX } from './gestures';
 
 const W = 393,
   H = 852;
 const ctx = (state: Ctx['state']): Ctx => ({ w: W, state, zone: stickZone(W, H) });
 let t = 1000;
 const at = (id: number, x: number, y: number, extra: { ctl?: string; icon?: number } = {}) => ({ id, x, y, t, ...extra });
+
+describe('Touch Skills on a phone', () => {
+  const inPocket: Ctx = { ...ctx('pocket'), touchView: 'end' };
+  const carrying: Ctx = { ...ctx('carrier'), touchView: 'end' };
+
+  it('turns a tap into a lob and a hold into one bullet, with the stick free', () => {
+    const g = new Gestures();
+    expect(g.down(at(1, 60, 715), inPocket)).toEqual([{ kind: 'stick-down', id: 1 }]);
+    expect(g.down(at(2, 91, 505, { icon: 6 }), inPocket)).toEqual([]);
+    expect(g.heldReceiver()).toBe(6);
+    expect(g.up(2, 93, 500, t + BULLET_MS - 1)).toEqual([{ kind: 'icon-throw', icon: 6, type: 'lob' }]);
+    expect(g.down(at(3, 230, 300, { icon: 9 }), inPocket)).toEqual([]);
+    expect(g.tick(t + BULLET_MS)).toEqual([{ kind: 'icon-throw', icon: 9, type: 'bullet' }]);
+    expect(g.heldReceiver()).toBeNull();
+    expect(g.tick(t + BULLET_MS + 30)).toEqual([]);
+    expect(g.up(3, 270, 325, t + BULLET_MS + 50)).toEqual([]);
+    expect(g.stickId()).toBe(1);
+  });
+
+  it('uses the lift timestamp on a delayed frame, and a cancellation never releases a throw', () => {
+    const g = new Gestures();
+    const name = at(1, 222, 250, { icon: 10 });
+    g.down(name, inPocket);
+    expect(g.up(1, 222, 250, t + BULLET_MS + 12)).toEqual([{ kind: 'icon-throw', icon: 10, type: 'bullet' }]);
+    g.down(name, inPocket);
+    g.down(at(2, 190, 400, { icon: 7 }), inPocket);
+    expect(g.heldReceiver()).toBe(10);
+    expect(g.cancel(1)).toEqual([]);
+    expect(g.tick(t + 1000)).toEqual([]);
+    expect(g.heldReceiver()).toBeNull();
+    expect(gestureAt(1700000000000, t)).toBe(t);
+    expect(gestureAt(t - 42, t)).toBe(t - 42);
+  });
+
+  it('swipes across for a juke, upfield for power, taps SKILL to spin and holds still for cover', () => {
+    const g = new Gestures();
+    const skill = at(1, 290, 690, { ctl: 'A' });
+    g.down(skill, carrying, { pendingA: true });
+    expect(g.up(1, 291, 695, t + 70)).toEqual([{ kind: 'skill', move: 'spin' }]);
+    g.down(skill, carrying, { pendingA: true });
+    expect(g.move(1, 253, 690, t + 62)).toEqual([{ kind: 'cut', dir: -1 }]);
+    expect(g.up(1, 249, 689, t + 72)).toEqual([]);
+    g.down(at(2, 265, 604), carrying);
+    expect(g.up(2, 265, 550, t + 90)).toEqual([{ kind: 'skill', move: 'power' }]);
+    g.down(at(3, 265, 604), carrying);
+    expect(g.tick(t + COVER_MS)).toEqual([{ kind: 'cover', on: true }]);
+    expect(g.up(3, 265, 604, t + COVER_MS + 33)).toEqual([{ kind: 'cover', on: false }]);
+  });
+
+  it('turns swipe axes with the camera and discards pending skills through a whistle', () => {
+    const g = new Gestures();
+    const side: Ctx = { ...carrying, touchView: 'side' };
+    g.down(at(1, 289, 460), side);
+    expect(g.up(1, 296, 425, t + 80)).toEqual([{ kind: 'cut', dir: 1 }]);
+    g.down(at(1, 289, 460), side);
+    expect(g.up(1, 333, 463, t + 90)).toEqual([{ kind: 'skill', move: 'power' }]);
+    g.down(at(1, 289, 460, { ctl: 'A' }), side, { pendingA: true });
+    g.down(at(2, 86, 627), side);
+    g.endPlay();
+    expect(g.stickId()).toBe(2);
+    expect(g.tick(t + 640)).toEqual([]);
+  });
+});
 
 describe('pointer ownership (decided on pointerdown, in order)', () => {
   it('gives the stick zone as the C15 rule: left 48%, lower 55%', () => {

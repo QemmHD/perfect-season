@@ -186,7 +186,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
   }));
   if (!show) return null;
   return (
-    <div className="fb2-icons" aria-label="Receivers: touch a name to throw to him at once, or drag back on the open field to aim">
+    <div className="fb2-icons" aria-label="Choose a receiver or drag back on open field to aim">
       <div ref={reticle} className="fb2-reticle" aria-hidden="true" />
       {receivers.map((b) => (
         <button

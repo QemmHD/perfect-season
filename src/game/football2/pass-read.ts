@@ -47,12 +47,12 @@ export function readWindow(p: Play, b: Body, type: PassType | undefined, toGo: n
 }
 
 /** Keep a visible read until another one is meaningfully better. */
-export function passRead(p: Play, type: PassType | undefined, toGo: number, previous: number | null): Read | null {
+export function passRead(p: Play, type: PassType | undefined, toGo: number, previous: number | null, held: number | null = null): Read | null {
   let best: Read | null = null;
   for (const b of p.bodies) {
     if (b.side !== 'O' || b === p.qb || isLine(b)) continue;
     const read = readWindow(p, b, type, toGo);
-    if (b.id === p.queuedReceiver) return read;
+    if (b.id === (held ?? p.queuedReceiver)) return read;
     if (read.id === previous) read.score += 0.45;
     if (!best || best.score < read.score) best = read;
   }

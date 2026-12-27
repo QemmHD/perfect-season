@@ -183,9 +183,13 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: min(64vh, 560px);
+  max-height: min(58vh, 515px);
+  max-height: max(94px, min(58dvh, 515px, calc(100dvh - 204px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))));
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.fb2-pm-controls > * {
+  flex: none;
 }
 .fb2-pm-map {
   display: flex;

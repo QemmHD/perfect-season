@@ -1,7 +1,7 @@
 // The football preferences fall back to their defaults whatever storage does: missing, garbage,
 // blocked or throwing.
 import { afterEach, describe, expect, it } from 'vitest';
-import { BURST_BUTTON, choicePref, flagPref, jsonPref, readPref, writePref } from './prefs';
+import { BURST_BUTTON, choicePref, flagPref, jsonPref, readPref, TOUCH_SKILLS, writePref } from './prefs';
 
 const layout = choicePref('perfect-season:test-layout', ['field', 'panel'] as const, 'field');
 const flag = flagPref('perfect-season:test-flag', false);
@@ -38,6 +38,15 @@ afterEach(() => {
 });
 
 describe('football preferences', () => {
+  it('keeps instant taps by default and saves Touch Skills independently of the sprint layout', () => {
+    install(memory());
+    expect(readPref(TOUCH_SKILLS)).toBe(false);
+    expect(writePref(TOUCH_SKILLS, true)).toBe(true);
+    expect(readPref(TOUCH_SKILLS)).toBe(true);
+    expect(readPref(BURST_BUTTON)).toBe(false);
+    install(memory({ throwGet: true }));
+    expect(readPref(TOUCH_SKILLS)).toBe(false);
+  });
   it('gives the default for a missing key, and the stored value once written', () => {
     install(memory());
     expect(readPref(layout)).toBe('field');
