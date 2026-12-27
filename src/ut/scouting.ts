@@ -4,6 +4,8 @@
 import { pickFor } from '../engine/sport';
 import type { CardLine, RatedCard } from './types';
 import { seasonHonors } from './season-honors';
+import { careerOf } from './cards';
+import { faceWeights, SOCCER_GK_FACE, SOCCER_OUT_FACE } from './card-face';
 import { groupOf } from '../game/football2/ratings';
 import { profileQuality, roleWeights } from './rating-quality';
 
@@ -345,6 +347,25 @@ const PITCH: Record<string, Partial<Record<string, number>>> = {
   '108390': { KIC: 75, REF: 92, HAN: 91, POS: 90, DIV: 90 }, // Courtois
   '315858': { KIC: 75, REF: 92, HAN: 85, POS: 87, DIV: 91 }, // Donnarumma
   '17259': { KIC: 92, REF: 91, HAN: 90, POS: 92, DIV: 90 },
+  // Codex (OpenAI). Additional estimates for players whose deployment hides a specialty.
+  // Sources and scope in docs/astra/SOCCER.md. IDs distinguish the two Vitinhas, among others.
+  '238223': { KIC: 96 }, // Ederson
+  '262749': { KIC: 95 }, // Raya
+  '557459': { DRI: 74, PAS: 67 }, // Van de Ven
+  '86202': { DRI: 70, PAS: 74 }, // Rüdiger
+  '204103': { SHO: 61, PAS: 68, DRI: 96, PHY: 96 }, // Adama Traoré
+  '848509': { DEF: 80, PHY: 88 }, // Tchatchoua
+  '472423': { PAC: 81, SHO: 73, PAS: 86, DEF: 84, PHY: 84 }, // James
+  '484547': { PAC: 97, DEF: 75, DRI: 85 }, // Frimpong
+  '475959': { PAC: 80, SHO: 68, DRI: 79, PAS: 80, DEF: 87 }, // Gvardiol
+  '134270': { PAC: 56, SHO: 39, DRI: 62, DEF: 86, PHY: 91 }, // Burn
+  '495666': { PAC: 79, DRI: 75, PAS: 73, DEF: 90 }, // Saliba
+  '3333': { PAC: 77, SHO: 74, PAS: 86, DRI: 80, DEF: 81, PHY: 81 }, // Milner
+  '161056': { PAC: 75, SHO: 73, PAS: 94, DRI: 85, DEF: 84 }, // Kimmich
+  '487469': { SHO: 78, PAS: 93, DRI: 94, DEF: 76, PHY: 73 }, // PSG Vitinha
+  '240306': { PAC: 71, PAS: 95, DRI: 86, DEF: 65 }, // Fernandes
+  '316264': { PAC: 70, PAS: 92, DRI: 92, DEF: 66 }, // Ødegaard
+  '451276': { SHO: 84, PAS: 88, DRI: 85, DEF: 72 }, // Szoboszlai
 };
 // End year of the season in which these players turned 29. The raw 'yrs' field
 // counts seasons in the dataset, so it cannot serve as a player's age.
@@ -353,17 +374,102 @@ const PACE_PRIME: Record<string, number> = {
   '27992': 2015, '148455': 2021, '68290': 2021, '31909': 2019, '25557': 2015,
   '132098': 2022, '200512': 2021, '3455': 2011, '50202': 2020, '39381': 2018,
   '125781': 2020, '91845': 2021, '65230': 2017, '7600': 2013, '7607': 2009,
+  '3333': 2015, '134270': 2021, '161056': 2024, '240306': 2024,
 };
-export function scoutPitch(line: CardLine, attrs: Grades): Grades {
+// League tracking plus individual scouting. [season ending year, conservative PAC floor].
+// A timed sprint is evidence of straight-line speed, not acceleration or tight control.
+// Distinguish a repeat sprinter from a single peak. Let the estimate fade outside that era.
+const SPRINT: Record<string, [number, number]> = {
+  '557459': [2024, 91], '848509': [2026, 92], '86202': [2022, 84], // Van de Ven, Tchatchoua, Rüdiger
+  '451276': [2024, 82], '601883': [2025, 86], '401320': [2024, 69], // Szoboszlai, Nunes, O'Shea
+  '485706': [2024, 75], '392591': [2024, 89], '583189': [2024, 93], // Onana, Ogbene, Elanga
+  '487465': [2024, 90], '470607': [2023, 86], '503733': [2024, 90], // Neto, Johnson, Gordon
+  '204103': [2022, 94], // Adama Traoré
+};
+
+// The imported wide midfield role also covers wing-backs. Secondary positions reflect ≥25%
+// of minutes. A neighbouring season in another role gives a weaker signal for continuity.
+// Only consult the player's raw season rows. Never re-rate recursively or depend on pool order.
+const backRole = (p: string) => p === 'FB' || p === 'CB' || p === 'DM';
+function pitchRoles(line: CardLine, a: Grades, ovr: number) {
+  const pos = line.pos[0];
+  const supports = pos === 'W' || pos === 'AM' || pos === 'CM' || pos === 'ST';
+  let penalty = supports && line.pos.some(backRole) ? 9 : Infinity;
+  let other: number[] | undefined;
+  let minutes = 0;
+  for (const l of careerOf(line) ?? []) {
+    if (l === line) continue;
+    const years = Math.abs(l.season - line.season);
+    if (years > (supports ? 3 : 1)) continue;
+    const role = l.pos[0];
+    if (role === 'GK') continue;
+    // Fade a previous or upcoming role over a few seasons. It does not grant eligibility.
+    if (supports && penalty > 9) {
+      const fade = Math.max(0, years - 1) * 9;
+      if (backRole(role)) penalty = Math.min(penalty, 13 + fade);
+      else if (l.pos.length > 1 && l.pos.some(backRole)) penalty = Math.min(penalty, 17 + fade);
+      else if (role === 'CM' && pos !== 'CM') penalty = Math.min(penalty, 21 + fade);
+    }
+    if (role === pos || years > 1 || !l.fixedFace || !l.stats.min || l.stats === line.stats) continue;
+    const weight = Math.min(2400, l.stats.min);
+    other ??= [0, 0, 0, 0, 0, 0];
+    const offset = (ovr - (l.fixedOvr ?? ovr)) * 0.7;
+    for (let i = 0; i < SOCCER_OUT_FACE.length; i++) other[i] += (l.fixedFace[i] + offset) * weight;
+    minutes += weight;
+  }
+  if (other) {
+    for (let i = 0; i < SOCCER_OUT_FACE.length; i++) {
+      const k = SOCCER_OUT_FACE[i][0];
+      const diff = other[i] / minutes - a[k];
+      // Keep output-driven shooting and assists season-specific. A role change is stronger
+      // evidence for a non-scoring attribute that the primary position does not measure.
+      if (Math.abs(diff) < 10 || (k === 'DEF' && backRole(pos))) continue;
+      const drivenBySeason = k === 'PAS' || (k === 'SHO' && pos !== 'CB' && pos !== 'FB') || (k === 'DEF' && pos === 'CM' && diff < 0);
+      a[k] = bounded(a[k] + diff * (drivenBySeason ? 0.15 : 0.34));
+    }
+  }
+  if (pos === 'W' && line.pos.includes('CM')) penalty = Math.min(penalty, 23);
+  if (!Number.isFinite(penalty)) return !!other;
+  // A goal-concession rank is partly about the team. It gets a maximum of ±2 points.
+  const cover = ((line.rk.def ?? 0.5) - 0.5) * 4;
+  a.DEF = Math.max(a.DEF, bounded(ovr - penalty + cover, penalty === 9 ? 45 : 30, 83));
+  if (penalty <= 16) a.PHY = Math.max(a.PHY, bounded(ovr - 12, 44, 80));
+  return true;
+}
+
+// The saved OVR stays fixed. Spread large residuals across other skills used in the role.
+// Leave room for future upgrades and preserve the speed of a verified sprinter.
+function balancePitch(a: Grades, raw: Grades, pos: string, ovr: number, special: boolean) {
+  const w = faceWeights('soccer', pos);
+  let gap = ovr;
+  for (const k in w) gap -= w[k] * a[k];
+  if (Math.abs(gap) <= 2) return;
+  const move = (gap - Math.sign(gap) * 1.5) / (1 - (w.PAC ?? 0));
+  for (const k in w) {
+    if (k === 'PAC') {
+      // If a fullback's role calls for more pace than the individual estimate, compromise
+      // by a few points without turning a converted centre-back into a sprinter.
+      if (pos === 'FB' && raw.PAC > a.PAC && move > 0) a.PAC = bounded(a.PAC + Math.min(4, move, raw.PAC - a.PAC));
+    } else {
+      const headroom = pos === 'FB' && k !== 'DRI' ? 5 : 2;
+      const ceiling = Math.max(a[k], Math.min(raw[k] + headroom, special ? 99 : 97));
+      a[k] = bounded(a[k] + Math.max(-5, Math.min(5, move)), 1, ceiling);
+    }
+  }
+}
+
+function pitchProfile(line: CardLine, attrs: Grades): Grades {
   const a = { ...attrs };
   const pos = line.pos[0];
   const s = line.stats;
   const minutes = Math.max(0, s.min ?? 0);
   const ovr = line.fixedOvr ?? 60;
   const special = line.kind !== 'season';
+  let checkRole = false;
   const strength = unit((ovr - 68) / 20);
   const creation = unit(((s.a ?? 0) * 90 + 120) / (minutes + 600) / 0.44);
-  const finish = unit((Math.max(0, (s.g ?? 0) - (s.pen ?? 0)) * 90 + 108) / (minutes + 600) / 0.66);
+  const goals = Math.max(0, (s.g ?? 0) - (s.pen ?? 0));
+  const finish = unit((goals * 90 + 108) / (minutes + 600) / 0.66);
   if (pos === 'GK') {
     // Sample-weighted save outcomes inform positioning, without treating team defence
     // as an individual reflex measurement.
@@ -384,14 +490,56 @@ export function scoutPitch(line: CardLine, attrs: Grades): Grades {
       a.SHO = bounded(a.SHO + volume * (finish - (pos === 'ST' ? 0.6 : 0.35)) * 6);
     }
     if (pos === 'ST' && a.PAC > 87 && height <= 182) a.DRI = bounded(a.DRI + 4 * strength);
+    if (minutes > 0) {
+      checkRole = pitchRoles(line, a, ovr);
+      // Reduce repeated ceiling passes for short spells. Keep the highest marks for genuine
+      // season-long creation. Historical multi-year spell totals have no minutes and skip this.
+      if (!special && a.PAS > 92) {
+        const sustained = unit(((s.a ?? 0) - 8) / 9) * unit(minutes / 2300);
+        a.PAS = bounded(92 + (a.PAS - 92) * (0.4 + 0.6 * sustained));
+        checkRole = true;
+      }
+      if (pos === 'W' || pos === 'ST') {
+        const prolific = unit((goals - 10) / 10) * unit((minutes - 900) / 900) * finish;
+        if (prolific > 0 && a.SHO < 82) {
+          a.SHO = bounded(a.SHO + Math.min(82 - a.SHO, 5 * prolific));
+          checkRole = true;
+        }
+      }
+    }
   }
   const anchor = PITCH[line.pid];
   if (anchor) {
+    // A lower-OVR season still carries the player's identity. Preserve age and output variation.
     for (const key in anchor) {
       if (a[key] == null) continue;
       const paceAge = key === 'PAC' ? Math.max(0, line.season - (PACE_PRIME[line.pid] ?? line.season)) * 1.55 : 0;
       const target = anchor[key]! - Math.max(0, 90 - ovr) * 0.48 - paceAge + (special ? 4 : 0);
-      a[key] = bounded(blend(a[key], target, 0.69 * strength));
+      a[key] = bounded(blend(a[key], target, 0.48 + 0.21 * strength));
+    }
+  }
+  const sprint = SPRINT[line.pid];
+  if (sprint && pos !== 'GK') {
+    const delta = line.season - sprint[0];
+    const fade = Math.max(0, Math.abs(delta) - 1) * (delta > 0 ? 2.3 : 1.5);
+    a.PAC = Math.max(a.PAC, bounded(sprint[1] - fade + (special ? 3 : 0)));
+  }
+  if (checkRole || anchor || sprint || special) balancePitch(a, attrs, pos, ovr, special);
+  return a;
+}
+
+export function scoutPitch(line: CardLine, attrs: Grades): Grades {
+  const a = pitchProfile(line, attrs);
+  // Keep the level-one floor of every upgraded skill. Both editions share the original
+  // stats object. Only the small set of built specials pays for the extra profile.
+  if (line.seasonId) {
+    const base = careerOf(line)?.find(l => l.id === line.seasonId);
+    if (base?.fixedFace?.length === 6) {
+      const raw: Grades = {};
+      const face = base.pos[0] === 'GK' ? SOCCER_GK_FACE : SOCCER_OUT_FACE;
+      for (let i = 0; i < face.length; i++) raw[face[i][0]] = base.fixedFace[i];
+      const season = pitchProfile(base, raw);
+      for (const k in a) a[k] = Math.max(a[k], season[k]);
     }
   }
   return a;

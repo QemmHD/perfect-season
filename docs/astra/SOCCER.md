@@ -31,6 +31,57 @@ Grades above 99 retain the existing bounded bonus. Missing attributes still defa
 
 **Protocol bump needed.** The seeded match results change with the engine and the revised player grades. Astra uses soccer rule version 4 in [Draft](../../src/net/match.ts) and [Ultimate Team](../../src/ut/Match.tsx). Both players need compatible clients. [aiProgressFor](../../src/game/soccer2/arcade.ts) adjusts only the solo opponent's skill and defensive context. Online, each phone still simulates both directions with matching inputs. On Rookie the previous rules also gave the rival’s offense an easier route. The solo adjustment fixes that. No account migration or new storage namespace is involved.
 
+## Ultimate Team scouting
+
+Codex (OpenAI) reviewed all 30,352 base catalog entries on 27 December 2026. The following work affects Ultimate Team in [scouting.ts](../../src/ut/scouting.ts). Draft has a separate adapter. No new data download, command, account migration, currency change or revised pack table is required.
+
+- [The builder](../../scripts/build_soccer_cards.py) groups wide midfielders and wide forwards together. An alternate position takes at least 25% of minutes. A winger who also plays fullback, center back or defensive midfield now gets credit for covering that role. The team's record when he played contributes at most two points to that estimate.
+- [The existing player index](../../src/ut/cards.ts) provides the same player's raw seasons. A different assignment within one year informs large skill differences, with less weight on goals and assists. Evidence of defensive work fades over three years. This changes his skills without granting an extra squad position. The lookup uses player IDs, so the PSG midfielder Vitinha and the striker Vitinha keep distinct profiles.
+- In the league tracking sample, a low overall sometimes obscured exceptional running speed. Thirteen individual pace estimates now follow the season of the measured run and taper further from it. A timed sprint helps estimate PAC. Height and DRI still matter for turning. Seventeen additional player profiles cover roles including goalkeeper distribution, creating from deep and carrying the ball out of defense. Individual estimates retain some weight during lower-rated seasons.
+- Passing above 92 on ordinary measured seasons depends more on sustained assists and minutes. A sustained run of non-penalty goals can improve a low finishing grade by up to five points. Historical peak spells without minutes skip both checks. A limited adjustment uses [position weights](../../src/ut/card-face.ts) to keep the face close to its saved overall. A promo or legend also retains at least its season card's grade in each skill.
+
+### Examples at level one
+
+| Player and season | Earlier Astra build | Revised | Effect |
+| --- | --- | --- | --- |
+| Reece James, Chelsea 2021–22 | DEF 35 | DEF 76 | His W card can recover and challenge. His listed position stays W. |
+| Jeremie Frimpong, Leverkusen 2022–23 | DEF 37 | DEF 71 | Both listed W and FB assignments use the same attributes. |
+| Micky van de Ven, Tottenham 2024–25 | PAC 54 | PAC 91 | A 71 OVR defender can catch a fast winger. His DRI remains 58. |
+| Jackson Tchatchoua, Wolves 2025–26 | PAC 76, DEF 34 | PAC 92, DEF 62 | A quick wingback with room to grow in defense. |
+| William Saliba, Arsenal 2025–26 | PAS 56, DRI 56, DEF 96 | PAS 67, DRI 68, DEF 91 | A stronger option to play the ball out. |
+| Vitinha, PSG 2024–25 | PAS 78, DRI 80, DEF 89 | PAS 85, DRI 86, DEF 79 | Better first touch and distribution under pressure. |
+| Alfred Finnbogason, Heerenveen 2013–14 | SHO 77 | SHO 80 | His 19 non-penalty league goals count toward finishing. |
+| Ederson, Manchester City 2024–25 | KIC 82 | KIC 89 | More accurate keeper distribution when used. The current attacking-chance format offers few such passes. |
+
+### Catalog checks
+
+The baseline is the earlier Astra pipeline before this follow-up. It is reproducible from the parent revision of the soccer scouting commit. The comparison uses [the same built catalog](../../src/data/cards-soccer.json) and level-one ratings throughout. The 29,943 season rows include 121 historical peak spells without minutes. The 277 promos and 132 legends each retain at least one strictly higher skill than their paired season card and none lower. All 30,352 IDs and OVRs are unchanged. The skills changed on 5,364 entries.
+
+| Check | Before | After |
+| --- | ---: | ---: |
+| W cards with another listed FB, CB or DM role and DEF under 45, out of 376 | 375 | 0 |
+| Consecutive years with a primary position change and any skill shift of 20+, out of 560 pairs | 196 | 9 |
+| Same test with unchanged primary position, out of 3,055 pairs | 24 | 24 |
+| Measured season rows at 99 PAS | 38 | 8 |
+| Position-weighted face at least three points away from OVR | 71 | 5 |
+| Position-weighted face at least five points away from OVR | 13 | 0 |
+
+The adjacent-year comparison uses the same player ID, both years at 75+ OVR and overall differences of four or less, excluding goalkeepers. Transfer stints can yield multiple pairs. Restricting to the same club still gives 154 → 7 large changes out of 449 pairs with a new role. Across eight positions, every skill's mean changed by less than half a point except W defending, up 4.30. The mean absolute weighted-face difference rose slightly from 0.294 to 0.334 as more cards gained distinct skills. The largest residual is 4.95 on the 2022–23 fullback version of Dan Burn. His pace is kept low despite that position's high pace weight.
+
+The [soccer catalog tests](../../src/ut/ratings-soccer-astra.test.ts) check positioning, pace and agility in the match adapter, keeper distribution, secondary roles, position-wide averages, old level reconstruction, and every promo and legend. Run them from the project root.
+
+~~~sh
+PS_SPORT=soccer npx vitest run --maxWorkers 1 --minWorkers 1 src/ut/ratings-soccer-astra.test.ts
+~~~
+
+### Rating evidence and limits
+
+The FC Mobile gameplay notes below informed how distinct skills should feel. These are original estimates. The public EA player profiles linked here come from the console game. They provide secondary comparisons, with no claim of exact historical FC Mobile attributes. The external research sampled outliers. The whole catalog was checked programmatically.
+
+- [Premier League sprint tracking](https://www.premierleague.com/en/news/3884168), [updated speed leaders](https://www.premierleague.com/en/news/4573557/the-fastest-premier-league-players-ever-include-micky-van-de-ven-kyle-walker-mohamed-salah-adama-traore), [Bundesliga on Van de Ven](https://www.bundesliga.com/en/bundesliga/news/micky-van-de-ven-who-is-wolfsburg-s-lightning-fast-dutch-defender-23943), [Wolves on Tchatchoua](https://www.wolves.co.uk/news/mens-first-team/20250819-scout-report-jackson-tchatchoua/) and [Wolves on Traoré](https://www.wolves.co.uk/news/club/20230603-wolves-studios-the-holy-month/) informed pace and physical style. Compare [Van de Ven](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/micky-van-de-ven/264453), [Tchatchoua](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/jackson-tchatchoua/262937) and [O'Shea](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/dara-o-shea/235405) for different relationships between acceleration and sprint speed.
+- [Chelsea on James](https://www.chelseafc.com/en/news/article/end-of-term-report--reece-james-s-2021-22), [Liverpool on Milner](https://www.liverpoolfc.com/james-milner), [Manchester City on Gvardiol](https://www.mancity.com/news/mens/josko-gvardiol-etihad-player-of-the-season-2024-25-63884984) and [Newcastle on Burn](https://www.newcastleunited.com/en/teams/mens-team/dan-burn) informed role changes. Compare [Saliba](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/william-saliba/243715), [Frimpong](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/jeremie-frimpong/253149), [Gvardiol](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/josko-gvardiol/251517) and [Kimmich](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/joshua-kimmich/212622).
+- [UEFA on Vitinha](https://www.uefa.com/uefachampionsleague/news/02a0-1f65c82bbbf8-d1b7b89aaf71-1000--champions-league-performance-insights-vitinha-s-magic-under/), [the Premier League on Fernandes](https://www.premierleague.com/en/news/4615664/fernandes-breaks-premier-league-record-with-21st-assist-of-the-season), [UEFA on Finnbogason](https://www.uefa.com/uefaeuropaleague/news/0217-0e8b30b3b266-4073ccceba08-1000--finnbogason-set-for-real-sociedad-switch/) and [Manchester City on Ederson](https://www.mancity.com/news/mens/goalkeepers-review-2024-25-ederson-ortega-moreno-63887430) informed passing and finishing. Compare [Vitinha](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/vitinha/255253), [Fernandes](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/bruno-fernandes/212198), [Ødegaard](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/martin-degaard/222665), [Ederson](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/ederson/210257) and [Raya](https://www.ea.com/games/ea-sports-fc/ratings/player-ratings/david-raya/220901).
+
 ## Public gameplay references
 
 The primary reference was EA SPORTS FC Mobile. These are design comparisons. Perfect Season keeps its own pitch, controls, timing, formulas and assets.
