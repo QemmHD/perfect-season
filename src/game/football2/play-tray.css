@@ -177,6 +177,7 @@
   overflow-y: hidden;
   overscroll-behavior-x: contain;
   scroll-snap-type: x proximity;
+  overflow-anchor: none;
   touch-action: pan-x;
   scrollbar-width: none;
 }

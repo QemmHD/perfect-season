@@ -136,7 +136,7 @@ async function checkScreen({ png, tray, receivers }) {
     for (const card of cards) {
       const r = rect(card);
       check(r.width>=43.5 && r.height>=43.5 && r.left>=edge.left-1 && r.right<=edge.right+1 &&
-        card.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)), 'Hidden tray item ' + label(card));
+        card.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)), 'Hidden tray item ' + label(card) + ' ' + JSON.stringify([r.left,r.right,edge.left,edge.right,strip.scrollLeft]));
     }
   }
 
@@ -252,6 +252,10 @@ async function test(browser, viewport, run) {
     assert.equal(run ? called.run : called.concept, run ? 'option' : 'slants');
     assert.match(await strip.locator('[aria-checked=true]').getAttribute('aria-label'), new RegExp(name));
     if (run) await capture('tray');
+    else assert.ok(await strip.locator('[aria-checked=true]').evaluate(el => {
+      const b=el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));
+    }), 'Selected pass outside viewport');
     await tap(page, snap);
 
     if (run) {

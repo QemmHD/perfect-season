@@ -6,7 +6,7 @@
 // one line: the down and distance, then whatever the toast line has to say before the snap, or the
 // LAST PLAY (tap it for the breakdown). Dragging the field to look around collapses it to a 44 px
 // bar; a tap brings it back. SNAP and AUDIBLE stay on A and B.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { PlayFeedback } from '../play-feedback';
 import { CONCEPT_NAMES, keeperLane, RUN_NAMES } from './engine';
 import type { ToastView } from './shared-v2';
@@ -83,11 +83,19 @@ export function PlayTray({
 }) {
   const [open, setOpen] = useState(false);
   const strip = useRef<HTMLDivElement>(null);
-  // a new down: the strip back at its start, the breakdown closed
-  useEffect(() => {
-    setOpen(false);
-    if (strip.current) strip.current.scrollLeft = 0;
-  }, [down]);
+  // Codex (OpenAI) · A play promoted out of the book becomes the first
+  // suggestion. A snapped browser may otherwise keep the *previous* play
+  // pinned at the left edge and leave the selected one offscreen.
+  const first = suggested[0] ? keyOf(suggested[0].choice) : null;
+  useLayoutEffect(() => { setOpen(false); }, [down]);
+  useLayoutEffect(() => {
+    const row = strip.current;
+    if (!row) return;
+    // Changing the first card can re-anchor after layout. Resolve that
+    // layout before scrolling to the new leading edge, without animation.
+    void row.scrollWidth;
+    row.scrollLeft = 0;
+  }, [down, first, collapsed, picked]);
   const stop = (e: React.PointerEvent) => {
     e.stopPropagation();
     onInput();
