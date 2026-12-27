@@ -12,6 +12,8 @@ import { PackArt } from './Hub';
 import { IconInfo } from './icons';
 import { curveOdds, FLOORS, GOLD_CURVE, isFloorKind, type Odds, type PackDef, knownPack, packName, positionChoices, FEATURED_STANDOUT, type SlotTier } from './packs';
 import { TIER_NAMES } from './rate';
+import { DEFENSE_FLOOR, LOCKDOWN, MATCH_PACKS, isMatchPack } from './match-packs';
+import { HOLO_CHANCE } from './variants';
 import { fcToDisplay } from './fc-scale';
 import type { PendingPack, UtState } from './state';
 import type { UtSport } from './types';
@@ -64,12 +66,14 @@ const slotName = (t: SlotTier, sport: UtSport) => (t === 'rare' || t === 'g78' ?
 
 /** What a pack holds, slot by slot, and the chance of a promo or a legend in the whole pack. */
 function OddsSheet({ def, sport, onClose }: { def: PackDef; sport: UtSport; onClose: () => void }) {
-  const rows = new Map<string, { o: Odds; n: number }>();
-  for (const o of def.slots) {
-    const k = JSON.stringify(o);
+  const match = isMatchPack(def.kind);
+  const rows = new Map<string, { o: Odds; n: number; role?: string }>();
+  for (const [i, o] of def.slots.entries()) {
+    const role = def.kind === 'lockdown' ? LOCKDOWN[sport][i].label : undefined;
+    const k = JSON.stringify(o) + (role ?? '');
     const r = rows.get(k);
     if (r) r.n++;
-    else rows.set(k, { o, n: 1 });
+    else rows.set(k, { o, n: 1, role });
   }
   const any = (t: SlotTier) => 1 - def.slots.reduce((a, o) => a * (1 - (o[t] ?? 0)), 1);
   const pick = def.kind === 'scout';
@@ -80,10 +84,11 @@ function OddsSheet({ def, sport, onClose }: { def: PackDef; sport: UtSport; onCl
           <h2 className="disp">{def.name}</h2>
           <p>{def.blurb.replace(/\.+$/, '')}.</p>
           <div className="ut-odds-rows">
-            {Array.from(rows.values()).map(({ o, n }, i) => (
+            {Array.from(rows.values()).map(({ o, n, role }, i) => (
               <div key={i} className="ut-odds-row">
                 <b className="num">{n}×</b>
                 <span>
+                  {role && <small className="ut-role">{role} {DEFENSE_FLOOR}+</small>}
                   {SLOT_ORDER.filter((t) => (o[t] ?? 0) > 0).map((t) => (
                     <i key={t} className={'ut-tierchip t-' + (isFloorKind(t) || t === 'rare' ? 'gold' : t)}>
                       {slotName(t, sport)} {pct(o[t]!)}
@@ -100,28 +105,39 @@ function OddsSheet({ def, sport, onClose }: { def: PackDef; sport: UtSport; onCl
               each pack; no guaranteed GOAT after 2,000 packs. Special editions are chosen uniformly within their tier.
             </p>
           )}
-          {!pick && (any('legend') > 0 || any('standout') > 0 || any('promo') > 0) && (
+          {!pick && !match && (any('legend') > 0 || any('standout') > 0 || any('promo') > 0) && (
             <p className="note">
               In this pack: {any('standout') > 0 ? 'a Weekly Standout ' + pct(any('standout')) : ''}
               {any('promo') > 0 ? (any('standout') > 0 ? ', ' : '') + 'a Hot Season ' + pct(any('promo')) : ''}
               {any('legend') > 0 ? ', a Legend ' + pct(any('legend')) + ' (about 1 in ' + Math.round(1 / any('legend')) + ')' : ''}.
             </p>
           )}
-          {any('standout') > 0 && (
+          {def.kind === 'primetime' && (
+            <p className="note">
+              The special has a {pct(HOLO_CHANCE)} chance to be holographic. A Weekly Standout comes from the week you open it. The first draw has a {pct(FEATURED_STANDOUT)} chance
+              to be Featured. If you own that edition, you get a random missing Standout while any remain.
+            </p>
+          )}
+          {match && (
+            <p className="note">
+              Each card is a different player. Golds use the usual overall curve from each listed minimum. Unowned editions at that rating or higher get priority. No GOAT, Spotlight or Legend cards.
+            </p>
+          )}
+          {!match && any('standout') > 0 && (
             <p className="note">
               A Standout is one of this week’s Weekly Standouts: the Featured Standout {pct(FEATURED_STANDOUT)} of the time, otherwise any of the others equally. Owned Standouts keep their week
               forever.
             </p>
           )}
           {any('program') > 0 && <p className="note">A program card is one of this program’s cards released so far, all equally likely. The program’s cards are the same for everyone.</p>}
-          {def.kind !== 'spotlight' && (
+          {!match && def.kind !== 'spotlight' && (
             <p className="note">
               Every gold follows one overall curve. A slot that can be any gold lands {fcToDisplay(75, sport)}–{fcToDisplay(79, sport)} {pct(goldBand(75, 80))}, {fcToDisplay(80, sport)}–
               {fcToDisplay(82, sport)} {pct(goldBand(80, 83))}, {fcToDisplay(83, sport)}–{fcToDisplay(85, sport)} {pct(goldBand(83, 86))} and {fcToDisplay(86, sport)}+{' '}
               {pct(goldBand(86, 100))}; a “Gold 78+” slot uses the same curve from 78 up. Rare golds are a shimmer on the top 35% at each position, not a slot.
             </p>
           )}
-          {def.prefer && <p className="note">Golds in this pack prefer players you don’t own yet, at the overall drawn or higher, never lower, so these odds are the least you get.</p>}
+          {!match && def.prefer && <p className="note">Golds in this pack prefer players you don’t own yet, at the overall drawn or higher, never lower, so these odds are the least you get.</p>}
           <button className="btn" onClick={() => close()}>
             CLOSE
           </button>
@@ -305,6 +321,10 @@ export function Store(props: {
             </>
           )}
           <DailyDrop ut={props.ut} day={props.day} sport={props.sport} onClaim={() => props.onBuy('daily', 0)} />
+          <SectionHead title="Game changers" />
+          <div className="ut-shop">
+            {MATCH_PACKS.map(k => item(k, limitNote(k), left(k) ? undefined : 'limit'))}
+          </div>
           {STUDIO_PACKS.some(k=>catalogOf(props.sport)[k].enabled)&&<><SectionHead title="Club Collection"/><div className="ut-shop">{STUDIO_PACKS.map(k=>item(k))}</div></>}
           {(() => {
             // Claude wave 3: this season's program packs (Live Calendar)

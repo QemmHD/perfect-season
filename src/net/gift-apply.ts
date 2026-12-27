@@ -7,8 +7,10 @@ import { newId, type Profile } from '../lib/profile';
 import { snapshotPack } from '../admin/catalog';
 import { awardXp } from '../ut/state';
 import { GIFT_PACKS, type GiftContent, type GiftPack } from './gifts';
+import { MATCH_NAMES } from '../ut/match-packs';
 
 export const PACK_NAME: Record<GiftPack, string> = {
+  ...MATCH_NAMES,
   bronze: "Bronze",
   silver: "Silver",
   gold: "Gold",

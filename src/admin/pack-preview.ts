@@ -2,19 +2,19 @@
 // signing key, award API, live pack nonce, registry call or real copy identifier.
 import type { Opening } from '../ut/UltimateTeam';
 import type { Pool } from '../ut/pool';
-import { openPack, packRand, registeredPack } from '../ut/packs';
+import { openPack, packName, packRand, registeredPack } from '../ut/packs';
+import type { MatchPack } from '../ut/match-packs';
 import catalog from '../../supabase/functions/card-registry/catalog.json';
 import { chaseTier } from '../../supabase/functions/card-registry/contract';
 import { encodeRecipe, type StudioKind, type StudioPack } from './catalog';
 
 export type TestProduct =
   | { kind: StudioKind; pack: StudioPack }
-  | { kind: 'admin-goat' | 'admin-icon' | 'spotlight' };
+  | { kind: 'admin-goat' | 'admin-icon' | 'spotlight' | MatchPack };
 
 export function testOpening(pool: Pool, src: TestProduct, seed: string): Opening {
   const kind = 'pack' in src ? encodeRecipe(src.kind,src.pack) : src.kind;
-  const title = 'pack' in src ? src.pack.name :
-    src.kind === 'admin-goat' ? 'GOAT Pack' : src.kind === 'admin-icon' ? 'Icon Pack' : 'Spotlight Pack';
+  const title = 'pack' in src ? src.pack.name : packName(pool.sport, kind);
   const id = 'preview/' + seed;
   // Sample the shared, read-only promo contract locally, including all common
   // slots. Use a different stream for the chase so its roll cannot choose the golds.

@@ -3,6 +3,7 @@ import { testOpening, type TestProduct } from "./pack-preview";
 import { PackOpening } from "../ut/PackOpening";
 import type { Opening } from "../ut/UltimateTeam";
 import { PackArt } from "../ut/PackArt";
+import { MATCH_PACKS, matchPackDefs, type MatchPack } from "../ut/match-packs";
 import { IconClub, IconStore, IconSquad } from "../ut/icons";
 import { Coin } from "../ui/icons";
 // Codex (OpenAI): owner tools use the existing identity, gifts and exact owned-copy IDs.
@@ -99,10 +100,12 @@ export function PackStudio({
   sk,
   onToast,
   active,
+  onGift,
 }: {
   active: boolean;
   sk: Uint8Array;
   onToast: (s: string) => void;
+  onGift: (kind: MatchPack) => void;
 }) {
   useCatalog();
   const [draft, setDraft] = useState<Catalog>(() =>
@@ -114,6 +117,7 @@ export function PackStudio({
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   const [preview, setPreview] = useState<Opening | null>(null);
+  const offers = matchPackDefs(SPORT);
   const [trying, setTrying] = useState(false);
   const request = React.useRef(0);
   // Keep the unsaved recipe across tabs. Discard a pending rehearsal when
@@ -239,6 +243,21 @@ export function PackStudio({
           <p className="adm-note">
             Choose a pack to edit its contents, price and availability.
           </p>
+          <div className="adm-match-offers">
+            <span className="eyebrow">GAME CHANGERS · FIXED PACKS</span>
+            {MATCH_PACKS.map((kind) => (
+              <div className={'adm-match-offer s-' + kind} key={kind}>
+                <PackArt kind={kind} label={offers[kind].name.toUpperCase()} sport={SPORT} small />
+                <div>
+                  <b>{offers[kind].name}</b>
+                  <small>{offers[kind].blurb}</small>
+                </div>
+                <button className="btn" disabled={trying} aria-label={"Preview " + offers[kind].name} onClick={() => tryPack({ kind })}>PREVIEW</button>
+                <button className="btn" disabled={trying} aria-label={"Gift " + offers[kind].name} onClick={() => onGift(kind)}>GIFT</button>
+              </div>
+            ))}
+            <small>Preview for free or choose a recipient and review a gift.</small>
+          </div>
           <div className="adm-test">
             <span className="eyebrow">TEST A SPECIAL PACK</span>
             <div>

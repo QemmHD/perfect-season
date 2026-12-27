@@ -2,6 +2,7 @@ import { BOOSTERS } from "../engine/types";
 import type { Booster } from "../engine/types";
 import { snapshotPack, readPackSnapshot } from "../admin/catalog";
 import { SPORT } from "../engine/sport";
+import { isMatchPack, MATCH_PACKS, type MatchPack } from "../ut/match-packs";
 // Gifts from the game's admin: coins and packs for one player, a few, or everyone, sent over the
 // relays and signed with the admin's key. The key comes from the admin password (the panel in
 // Settings), so only someone with the password can sign one; every game checks a gift's signature
@@ -36,6 +37,7 @@ const STUDIO_ALL = "ps1-gift-studio-all" + NS_SUFFIX;
 const KEEP_S = 14 * 86400;
 
 export type GiftPack =
+  | MatchPack
   | "bronze"
   | "silver"
   | "gold"
@@ -65,6 +67,7 @@ export const GIFT_PACKS: GiftPack[] = [
   "icon",
   "squad",
   "iconteam",
+  ...MATCH_PACKS,
 ];
 export const MAX_GIFT_COINS = 10_000_000;
 export const MAX_GIFT_PACKS = 50;
@@ -90,6 +93,19 @@ export interface Gift extends GiftContent {
 }
 
 const nowS = () => Math.floor(Date.now() / 1000);
+
+// An older client must see a completely empty gift, never a partially
+// claimable one. Its next subscription after updating replays the same id.
+function hasMatchPack(g: GiftContent): boolean {
+  return MATCH_PACKS.some((kind) => !!g.packs[kind]);
+}
+
+function directMatchGift(g: GiftContent, to: string[] | "all"): boolean {
+  return to !== "all" && to.length === 1 && /^[a-f0-9]{64}$/.test(to[0]) &&
+    !g.coins && !g.xp && !g.cardXp && !g.player && !g.goatCardId &&
+    !Object.keys(g.boosters ?? {}).length &&
+    GIFT_PACKS.every((k) => !g.packs[k] || isMatchPack(k));
+}
 
 /** The admin's key from the password (with or without its full stop), or null when it isn't the password. */
 export async function adminKey(password: string): Promise<Uint8Array | null> {
@@ -218,7 +234,11 @@ export function giftOf(e: Event, admin = ADMIN_PUBKEY): Gift | null {
   const id = (c as { id?: unknown })?.id;
   if (typeof id !== "string" || !/^[\w-]{6,64}$/.test(id)) return null;
   const g = contentOf(c);
-  if ((g?.packs.goat || g?.player) && (c as { sport?: string }).sport !== SPORT)
+  if (g && hasMatchPack(g) &&
+      (!directMatchGift(g, e.tags.filter((t) => t[0] === "p").map((t) => t[1])) ||
+       e.tags.some((t) => t[0] === "t" && (t[1] === ALL || t[1] === STUDIO_ALL))))
+    return null;
+  if (g && (g.packs.goat || g.player || hasMatchPack(g)) && (c as { sport?: string }).sport !== SPORT)
     return null;
   // Claude review 2026-11-08: frozen Club Collection recipes come from the sender's sport catalog
   // (NFL doubles silver/gold). In another sport the receiver's own recipe is frozen on collection.
@@ -243,6 +263,8 @@ export function giftEvent(
   g: GiftContent,
   id: string,
 ): Event {
+  if (hasMatchPack(g) && !directMatchGift(g, to))
+    throw Error("Send Game Changers separately to one player.");
   const upgraded =
     !!(
       g.xp ||
@@ -281,7 +303,7 @@ export function giftEvent(
 }
 
 /** Send a gift; resolves to how many relays took it (0: it didn't go out). */
-export function sendGift(
+export async function sendGift(
   sk: Uint8Array,
   to: string[] | "all",
   g: GiftContent,
@@ -306,7 +328,9 @@ export function watchGifts(onGift: (g: Gift) => void): () => void {
     ],
     (e) => {
       const g = giftOf(e);
-      if (g) onGift(g);
+      if (!g) return;
+      if (hasMatchPack(g) && !e.tags.some((t) => t[0] === "p" && t[1] === myPubkey())) return;
+      onGift(g);
     },
   );
   return () => sub.close();
