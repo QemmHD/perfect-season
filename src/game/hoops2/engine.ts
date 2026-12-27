@@ -313,12 +313,9 @@ export function contestOf(p: Possession, s: Body): Contest {
   // Codex. The extra reach of a leaper requires a real contest off the
   // floor. A defender who bought the fake has already missed that window.
   const leap = d.h > 1 && !baited ? 0.6 + clamp((d.p.vrt - s.p.vrt) / 30, -0.6, 0.7) : 0;
-  const reach = (d.p.ht - s.p.ht) / 12 + (d.p.vrt - s.p.vrt) / 120 + leap;
   // Use a paint defender's interior rating near the cup. Blend through
   // the lane so a single step across a boundary cannot flip a matchup.
   const inside = clamp((14 - dist(s, RIM)) / 8, 0, 1);
-  const skill = lerp(d.p.prd, d.p.ind, inside);
-  const clampDef = lerp(0.6 * badgeMult(d.p, 'clamps'), 0.45 * badgeMult(d.p, 'rim-protector'), inside);
   const toward = unit({ cx: RIM.cx - s.cx, cz: RIM.cz - s.cz });
   const behind = (d.cx - s.cx) * toward.cx + (d.cz - s.cz) * toward.cz < -0.7;
   // A defender on the side of a pull-up contests less than a defender
@@ -327,12 +324,21 @@ export function contestOf(p: Possession, s: Body): Contest {
   const shoulder = behind ? 1.95 : 1.06 * lateral * lateral * (1 - inside);
   const gather = p.meter?.style;
   const square = gather !== 'pullup' || s.idx !== p.handler ? 0 : 0.55 * rate(s.p.hnd, 68, 96);
+  const grade = gradeAt(s, d, r, inside, shoulder, square, leap);
+  return baited ? CONTESTS[Math.max(0, CONTESTS.indexOf(grade) - 1)] : grade;
+}
+
+// The same pressure and reach grade both a real contest and an
+// estimated one. The preview supplies a projected separation only.
+function gradeAt(s: Body, d: Body, r: number, inside: number, shoulder: number, square: number, leap: number): Contest {
+  const reach = (d.p.ht - s.p.ht) / 12 + (d.p.vrt - s.p.vrt) / 120 + leap;
+  const skill = lerp(d.p.prd, d.p.ind, inside);
+  const clampDef = lerp(0.6 * badgeMult(d.p, 'clamps'), 0.45 * badgeMult(d.p, 'rim-protector'), inside);
   // A strong body also squeezes the release at close range. Fade the
   // leverage out over the last step and outside the paint.
   const pressure = clamp((d.p.str - s.p.str) / 32, -0.42, 0.64) * clamp((3.6 - r) / 1.55, 0, 1) * inside;
   const eff = r - pressure - reach * 0.7 - clampDef - (skill - 70) / 30 + shoulder + square;
-  const grade: Contest = eff >= 4.2 ? 'open' : eff >= 2.6 ? 'light' : eff >= 1.0 ? 'heavy' : 'smothered';
-  return baited ? CONTESTS[Math.max(0, CONTESTS.indexOf(grade) - 1)] : grade;
+  return eff >= 4.2 ? 'open' : eff >= 2.6 ? 'light' : eff >= 1.0 ? 'heavy' : 'smothered';
 }
 
 const CONTESTS: Contest[] = ['open', 'light', 'heavy', 'smothered'];
@@ -455,7 +461,7 @@ export function greenWindow(p: Possession, b: Body, kind: ShotKind, contest: Con
 
 /** Continuous timing response: being one frame outside green is not a sudden 60% penalty.
  * This is our arcade model, inspired by published 2K timing/contest principles, not its proprietary formula. */
-export function releaseProbability(p: Possession, b: Body, kind: ShotKind, contest: Contest, off: number, green: number): number {
+export function releaseProbability(p: Possession, b: Body, kind: ShotKind, contest: Contest, off: number, green: number, previewFade?: number): number {
   const rim = kind === 'layup';
   const perfect = perfectCap(b, kind, contest);
   const cm = (rim ? RIM_MAKE : CONTEST_MAKE)[contest];
@@ -469,7 +475,7 @@ export function releaseProbability(p: Possession, b: Body, kind: ShotKind, conte
   // Timing a retreat is learnable. A perfectly timed jumper still earns
   // the full make chance. Fading before the feet are set punishes misses
   // more than a planted shot, especially with a weak handle.
-  const fade = p.handler === b.idx && p.meter?.kind === kind ? p.meter.retreat ?? 0 : 0;
+  const fade = previewFade ?? (p.handler === b.idx && p.meter?.kind === kind ? p.meter.retreat ?? 0 : 0);
   const leaning = fade * (1 - touch);
   const probability = (base + (perfect - base) * (touch + touchBonus)) * latePenalty * (1 - leaning);
   return clamp(probability * (p.fire === b.idx && missBy > 0 ? 1.05 : 1), 0.01, perfect);
@@ -509,32 +515,128 @@ function canLaunch(b: Body, distance: number, forward: number) {
   return distance < 11.5 && forward > 6 && b.p.ddk >= 68 + 3.25 * Math.max(distance - 6, 0);
 }
 
+// Codex (OpenAI) · The read at the player's feet and the actual gather
+// share the finish rules. Only a committed attempt draws a random number.
+function atBasket(d: number, speed: number, toward: number) {
+  return d < 6 || (d < 11.5 && toward > 0.45 && speed > 5);
+}
+
+function finishForm(b: Body, d: number, speed: number, toward: number, inWay: boolean): ShotKind {
+  const pp = b.p;
+  if (canLaunch(b, d, speed * toward) && (!inWay || pp.ddk >= 75)) return 'dunk';
+  if (d < 5.5 && pp.sdk >= 72 && speed < 7) return 'standdunk';
+  return 'layup';
+}
+
+function wallStrength(p: Possession, def: Body, pp: Hooper) {
+  let helpers = 0;
+  for (const o of p.bodies) if (o.side === 'D' && o !== def && p.t >= o.stunUntil && dist(o, RIM) < 8) helpers++;
+  return 0.5 * def.p.blk + 0.5 * def.p.ind + (def.p.ht - pp.ht) * 3 + (def.p.vrt - pp.vrt) / 4 + helpers * 5;
+}
+
 /** The same with the contest given (a pass target's, as it will be once his man closes out). */
 export function shotChanceWith(p: Possession, b: Body, contest: Contest): number {
   const d = dist(b, RIM);
   const speed = Math.hypot(b.vx, b.vz);
   const toward = speed > 0.5 ? (b.vx * (RIM.cx - b.cx) + b.vz * (RIM.cz - b.cz)) / (speed * Math.max(d, 0.01)) : 0;
-  if (d < 6 || (d < 11 && toward > 0.35 && speed > 6)) {
-    const pp = b.p;
-    let pm: number;
-    if (canLaunch(b, d, speed * toward) || (d < 5.5 && pp.sdk >= 72 && speed < 7))
-      pm = lerp(0.78, 0.97, rate(Math.max(pp.ddk, pp.sdk), 60, 99)) * (contest === 'smothered' ? 0.8 : contest === 'heavy' ? 0.9 : 1);
-    else {
-      pm = ordinaryReleaseChance(p, b, 'layup', contest);
+  const { d: def, r } = closest(p, b);
+  if (atBasket(d, speed, toward)) {
+    const inWay = r < 4.2 && p.t >= def.stunUntil;
+    let kind = finishForm(b, d, speed, toward, inWay);
+    let layup = kind === 'layup' ? 1 : 0;
+    if (inWay && !layup) {
+      // Average the wall's ±6 variation. A preview must never sample p.rand.
+      if (has(b.p, 'posterizer')) kind = 'contact';
+      else layup = clamp((wallStrength(p, def, b.p) - b.p.ddk + 10) / 12, 0, 1);
     }
-    const { d: cd, r: cr } = closest(p, b);
-    const block = cr < 3.2 && p.t >= cd.stunUntil ? clamp((cd.p.blk - 50) / 250, 0, 0.3) * ((3.2 - cr) / 3.2) : 0;
-    return clamp(pm * (1 - block), 0.02, 0.99);
+    return finishRead(p, b, kind, contest, def, r, d, layup);
   }
   const kind = shotKindAt(b);
-  return ordinaryReleaseChance(p, b, kind, contest);
+  const shot = p.handler === b.idx ? closeoutRead(p, b, def, r, d, speed, contest) : contest;
+  const block = r < 3.5 ? jumperBlock(b, def, shot, kind) : 0;
+  return ordinaryReleaseChance(p, b, kind, contest, shot, speed) * (1 - block);
 }
 
-function ordinaryReleaseChance(p: Possession, b: Body, kind: ShotKind, contest: Contest): number {
-  const green = greenWindow(p, b, kind, contest);
+// The timing window belongs to the gather. Coverage can change by
+// release. Reuse both halves of the same symmetric ±70 ms thumb model.
+function ordinaryReleaseChance(p: Possession, b: Body, kind: ShotKind, gather: Contest, shot: Contest, speed = 0): number {
+  let green = greenWindow(p, b, kind, gather);
+  let fade = 0;
+  if (kind !== 'layup' && b.act === 'stepback' && speed > 6) {
+    const balance = retreatBalance(b, kind);
+    const drift = retreatDrift(b);
+    fade = retreatPenalty(balance, drift);
+    green *= retreatWidth(balance, drift);
+  }
   let sum = 0;
-  for (let i = 0; i < 7; i++) sum += releaseProbability(p, b, kind, contest, ((i + 0.5) / 7) * 2 * THUMB - THUMB, green);
-  return sum / 7;
+  for (let i = 0; i < 4; i++) sum += releaseProbability(p, b, kind, shot, (i + 0.5) * (THUMB / 4), green, fade);
+  return sum / 4;
+}
+
+function jumperStyle(p: Possession, b: Body, speed: number): 'catch' | 'pullup' | 'set' {
+  return b.lastCatchAt !== undefined && p.t - b.lastCatchAt < 0.85 && speed < 4 ? 'catch' : speed > 6 ? 'pullup' : 'set';
+}
+
+// One-step estimate for a thumb release.
+// A late or off-balance defender cannot erase the shooter's space.
+function closeoutRead(p: Possession, b: Body, def: Body, r: number, d: number, speed: number, now: Contest): Contest {
+  if (r >= 6.25) return 'open';
+  if (p.t < def.stunUntil || def.h > 0.2 || d < 0.01) return now;
+  const dx = def.cx - b.cx, dz = def.cz - b.cz;
+  const nx = (RIM.cx - b.cx) / d, nz = (RIM.cz - b.cz) / d;
+  const front = dx * nx + dz * nz;
+  if (front < 0 || flyByTime(def, dx, dz, r)) return now;
+  const style = jumperStyle(p, b, speed);
+  const time = releaseTempo(b.p, style) - GATHER_S;
+  const into = -(dx * def.vx + dz * def.vz) / Math.max(0.1, r);
+  const cover = Math.min(topSpeed(def, false), into + 0.5 * accelOf(def) * time) * time;
+  const drift = (b.vx * nx + b.vz * nz) * GATHER_S;
+  const side = Math.abs(dx * nz - dz * nx) / Math.max(0.1, r);
+  if (front - drift < 0.4 || side > 0.74 || r - drift - cover > 3.2) return now;
+  // A balanced closeout can get to arm's length. Preserve the real
+  // cap on late closeouts and the shooter's pull-up skill.
+  const separation = Math.max(2, r - drift - cover);
+  const inside = clamp((14 - d) / 8, 0, 1);
+  const grade = gradeAt(b, def, separation, inside, 0, style === 'pullup' ? 0.55 * rate(b.p.hnd, 68, 96) : 0, 0);
+  return closeoutCap(CONTESTS[Math.max(CONTESTS.indexOf(now), CONTESTS.indexOf(grade))], r);
+}
+
+function finishRead(p: Possession, b: Body, kind: ShotKind, now: Contest, cd: Body, cr: number, d: number, layup: number) {
+  // At speed the nearest man to the dribbler can be trailing him. A
+  // second defender already at the basket will challenge the finish.
+  let shot = now;
+  if (d > 1 && (now === 'open' || now === 'light')) {
+    let guard: Body | null = null;
+    let gap = 5;
+    for (const o of p.bodies) {
+      if (o.side !== 'D' || p.t < o.stunUntil || (o.beatenAt !== undefined && p.t - o.beatenAt < 0.6)) continue;
+      const r = dist(o, RIM);
+      if (r < gap && r < d + 1) {
+        guard = o;
+        gap = r;
+      }
+    }
+    if (guard) {
+      cd = guard;
+      cr = Math.max(1.7, gap - 1.8);
+      shot = gradeAt(b, cd, cr, 1, 0, 0, 0);
+    }
+  }
+  const anchor = paintAnchor(p, cd, cr);
+  const spacing = crowdEstimate(rimCrowd(p, b, cd));
+  let pm = 0;
+  if (layup < 1) {
+    const dunk = dunkChance(b, kind, shot, cd);
+    const block = finishBlock(b, kind, cd, cr, anchor, false);
+    pm += (1 - layup) * (1 - block) * finishChance(b, kind, shot, cd, anchor, spacing, dunk, false);
+  }
+  if (layup > 0) {
+    const touch = ordinaryReleaseChance(p, b, 'layup', now, shot);
+    const green = greenWindow(p, b, 'layup', now);
+    const block = lerp(finishBlock(b, 'layup', cd, cr, anchor, false), finishBlock(b, 'layup', cd, cr, anchor, true), green / THUMB);
+    pm += layup * (1 - block) * finishChance(b, 'layup', shot, cd, anchor, spacing, touch, false);
+  }
+  return pm;
 }
 
 /** the chance a normal variable is above z */
@@ -564,21 +666,17 @@ export function pressShoot(p: Possession, opts: { at?: number; provisional?: boo
   const speed = Math.hypot(b.vx, b.vz);
   const toward = speed > 0.5 ? (b.vx * (RIM.cx - b.cx) + b.vz * (RIM.cz - b.cz)) / (speed * Math.max(d, 0.01)) : 0;
   // at the rim, or running at it from the edge of the paint on: a finish, never a jumper
-  if (d < 6 || (d < 11.5 && toward > 0.45 && speed > 5)) {
+  if (atBasket(d, speed, toward)) {
     const { d: def, r } = closest(p, b);
     const inWay = r < 4.2 && p.t >= def.stunUntil;
     const pp = b.p;
-    let kind: ShotKind = 'layup';
-    if (d < 5.5 && pp.sdk >= 72 && speed < 7) kind = 'standdunk';
-    // a driving dunk with a man in the way takes a real dunker (75+); a lesser one needs an open rim
-    if (canLaunch(b, d, speed * toward) && (!inWay || pp.ddk >= 75)) kind = 'dunk';
+    let kind = finishForm(b, d, speed, toward, inWay);
     if (kind !== 'layup' && inWay) {
       // a man set in the way: an elite dunker goes up through him, an ordinary one lays it in around
       // him (shot blocking, interior defense, size and bounce against the dunk rating). Before, any
       // 75 dunker threw it down over an even defender, so 60% of AI rim attempts were 93% dunks.
       // (a second man in the paint makes it harder still; and it's a read, not a certainty)
-      const helpers = p.bodies.filter((o) => o.side === 'D' && o !== def && p.t >= o.stunUntil && dist(o, RIM) < 8).length;
-      const wall = 0.5 * def.p.blk + 0.5 * def.p.ind + (def.p.ht - pp.ht) * 3 + (def.p.vrt - pp.vrt) / 4 + helpers * 5 + (p.rand() - 0.5) * 12 > pp.ddk - 4;
+      const wall = wallStrength(p, def, pp) + (p.rand() - 0.5) * 12 > pp.ddk - 4;
       kind = has(pp, 'posterizer') ? 'contact' : wall ? 'layup' : kind;
     }
     // from further out he takes a step or two more before he goes up, from about 7 feet
@@ -591,7 +689,7 @@ export function pressShoot(p: Possession, opts: { at?: number; provisional?: boo
   }
   const kind = shotKindAt(b);
   const contest = contestOf(p, b);
-  const style = b.lastCatchAt !== undefined && p.t - b.lastCatchAt < 0.85 && speed < 4 ? 'catch' : speed > 6 ? 'pullup' : 'set';
+  const style = jumperStyle(p, b, speed);
   const top = releaseTempo(b.p, style);
   b.shotTempo = JUMPER_TOP / top;
   b.loadTime = 0;
@@ -606,11 +704,20 @@ export function pressShoot(p: Possession, opts: { at?: number; provisional?: boo
   rise(p, b);
 }
 
+function retreatBalance(b: Body, kind: ShotKind) {
+  return rate((b.p.hnd + shotRating(b, kind)) / 2, 62, 98);
+}
+function retreatDrift(b: Body) {
+  return clamp(Math.sqrt(b.vx * b.vx + b.vz * b.vz) / 15, 0, 1);
+}
+const retreatPenalty = (balance: number, drift: number) => drift * (0.84 - 0.52 * balance);
+const retreatWidth = (balance: number, drift: number) => 1 - (0.45 - 0.3 * balance) * drift;
+
 function setRetreat(m: Meter, b: Body) {
-  const balance = rate((b.p.hnd + shotRating(b, m.kind)) / 2, 62, 98);
-  const drift = clamp(Math.sqrt(b.vx * b.vx + b.vz * b.vz) / 15, 0, 1);
-  m.retreat = drift * (0.84 - 0.52 * balance);
-  m.green *= 1 - (0.45 - 0.3 * balance) * drift;
+  const balance = retreatBalance(b, m.kind);
+  const drift = retreatDrift(b);
+  m.retreat = retreatPenalty(balance, drift);
+  m.green *= retreatWidth(balance, drift);
 }
 
 /** A person's SHOOT stays a gather this long before he goes up (the tap / swipe window, 120 ms + a frame's grace). */
@@ -831,14 +938,18 @@ export function releaseShoot(p: Possession, lag = 0) {
   shoot(p, b, m.kind, m.greened, off, m.green);
 }
 
+// A hand on the release can block a smothered shot, even with excellent timing.
+function jumperBlock(b: Body, cd: Body, contest: Contest, kind: ShotKind) {
+  return contest === 'smothered' && kind !== 'layup' ? clamp(0.04 + (cd.p.blk - 60) / 250 + (cd.p.ht - b.p.ht) / 120, 0.02, 0.22) : 0;
+}
+
 function shoot(p: Possession, b: Body, kind: ShotKind, greened: boolean, off: number, green: number) {
   const r = p.rand;
   const contest = closeoutCap(contestOf(p, b), p.meter?.room);
   const { d: cd, r: cr } = closest(p, b);
   const d = dist(b, RIM);
   const pm = releaseProbability(p, b, kind, contest, off, green);
-  // A hand on the release can block a smothered shot, even with excellent timing.
-  const blockP = contest === 'smothered' && kind !== 'layup' ? clamp(0.04 + (cd.p.blk - 60) / 250 + (cd.p.ht - b.p.ht) / 120, 0.02, 0.22) : 0;
+  const blockP = jumperBlock(b, cd, contest, kind);
   if (r() < blockP && cr < 3.5) {
     act(cd, 'block', p.t);
     // swatted: he comes down off balance
@@ -886,6 +997,58 @@ function fgaEvent(b: Body, kind: ShotKind, points: number): string {
   return 'fga:' + b.idx + ':' + kind + ':' + points;
 }
 
+// A beaten defender needs time to recover. The anchor also affects
+// the finish if the shooter avoids the block.
+function paintAnchor(p: Possession, cd: Body, cr: number) {
+  const set = p.t >= cd.stunUntil && !(cd.beatenAt !== undefined && p.t - cd.beatenAt < 0.6);
+  return cr < 3.5 && set ? rate(cd.p.ind, 50, 99) : null;
+}
+
+function finishBlock(b: Body, kind: ShotKind, cd: Body, cr: number, anchor: number | null, greened: boolean) {
+  const reach = (cd.p.ht - b.p.ht) / 12 + (cd.p.vrt - b.p.vrt) / (cd.h > 1 ? 28 : 100);
+  const protector = 0.08 * badgeMult(cd.p, 'rim-protector');
+  let blockP = cr < 3.2 && anchor !== null ? clamp((cd.p.blk - 50) / 250 + reach * 0.05 + protector, 0, 0.3) * ((3.2 - cr) / 3.2) : 0;
+  if (kind === 'layup' && greened) blockP *= 0.65;
+  if (kind === 'dunk' || kind === 'standdunk') blockP *= 0.45;
+  if (kind === 'contact') blockP *= 0.3 * lerp(1.3, 0.6, rate(b.p.ddk, 80, 99));
+  if (kind === 'oop') blockP *= 0.3;
+  if (anchor !== null) blockP = clamp(blockP + (cd.p.ind - 60) / 320, 0, 0.35);
+  return blockP;
+}
+
+function dunkChance(b: Body, kind: ShotKind, contest: Contest, cd: Body) {
+  if (kind === 'contact') return lerp(0.64, 0.91, rate(b.p.ddk, 80, 99)) * (0.8 + 0.2 * badgeMult(b.p, 'posterizer')) * (contest === 'smothered' ? lerp(0.65, 0.9, rate(b.p.str - cd.p.str, -25, 25)) : 1);
+  if (kind === 'oop') return lerp(0.82, 0.96, rate(b.p.ddk, 60, 99)) + (has(b.p, 'lob-city') ? 0.06 : 0);
+  return lerp(0.78, 0.97, rate(kind === 'standdunk' ? b.p.sdk : b.p.ddk, 60, 99)) * (contest === 'smothered' ? 0.8 : contest === 'heavy' ? 0.9 : 1);
+}
+
+// The spacing read includes nearby help plus the defenders who can
+// leave non-shooters. It is measured again at the actual finish.
+function rimCrowd(p: Possession, b: Body, cd: Body): number {
+  let crowd = 0;
+  for (const o of p.bodies) if (o.side === 'D' && o !== cd && p.t >= o.stunUntil && dist(o, b) < 6) crowd++;
+  return crowd + spacingHelp(p, b);
+}
+
+// Interpolate the 10% penalty between whole defenders for a quick
+// on-screen estimate. The scored play keeps the exact curve below.
+function crowdEstimate(count: number) {
+  let factor = 1;
+  while (count >= 1) {
+    factor *= 0.9;
+    count--;
+  }
+  return factor * (1 - 0.1 * count);
+}
+
+function finishChance(b: Body, kind: ShotKind, contest: Contest, cd: Body, anchor: number | null, spacing: number, pm: number, greened: boolean) {
+  if (anchor !== null && kind !== 'oop') pm *= lerp(1.06, 0.8, anchor);
+  if (kind !== 'oop') pm *= spacing;
+  // Strength matters through contact as well as on the initial drive.
+  if ((contest === 'heavy' || contest === 'smothered') && kind !== 'oop' && kind !== 'contact') pm *= clamp(1 + (b.p.str - cd.p.str) / 250, 0.9, 1.1);
+  return clamp(pm, 0.02, greened && contest === 'open' ? 1 : 0.99);
+}
+
 /** the finish at the rim, at the top of his jump */
 function finishNow(p: Possession, b: Body, kind: ShotKind) {
   // Codex: preserve measured layup timing for the HUD; the accuracy calculation below is unchanged.
@@ -894,19 +1057,8 @@ function finishNow(p: Possession, b: Body, kind: ShotKind) {
   const r = p.rand;
   const contest = contestOf(p, b);
   const { d: cd, r: cr } = closest(p, b);
-  const reach = (cd.p.ht - b.p.ht) / 12 + (cd.p.vrt - b.p.vrt) / (cd.h > 1 ? 28 : 100);
-  const protector = 0.08 * badgeMult(cd.p, 'rim-protector');
-  // blocks: the closer, the longer and the better a shot blocker he is, and only a man who's set
-  // (not stumbling, not beaten a moment ago). Timing cannot erase a physically set rim protector.
-  const set = p.t >= cd.stunUntil && !(cd.beatenAt !== undefined && p.t - cd.beatenAt < 0.6);
-  let blockP = cr < 3.2 && set ? clamp((cd.p.blk - 50) / 250 + reach * 0.05 + protector, 0, 0.3) * ((3.2 - cr) / 3.2) : 0;
-  if (kind === 'layup' && p.meter?.greened) blockP *= 0.65;
-  if (kind === 'dunk' || kind === 'standdunk') blockP *= 0.45;
-  if (kind === 'contact') blockP *= 0.3 * lerp(1.3, 0.6, rate(b.p.ddk, 80, 99));
-  if (kind === 'oop') blockP *= 0.3;
-  // interior defense at the rim: a set big within 3.5 feet blocks more and makes every finish harder
-  const anchor = cr < 3.5 && set ? rate(cd.p.ind, 50, 99) : null;
-  if (anchor !== null) blockP = clamp(blockP + (cd.p.ind - 60) / 320, 0, 0.35);
+  const anchor = paintAnchor(p, cd, cr);
+  const blockP = finishBlock(b, kind, cd, cr, anchor, releaseGreened);
   if (r() < blockP) {
     badgeEvent(p, cd, 'rim-protector');
     act(cd, 'block', p.t);
@@ -926,21 +1078,9 @@ function finishNow(p: Possession, b: Body, kind: ShotKind) {
     const off = m?.off !== undefined ? m.off * 0.25 : 0.2;
     greened = !!m?.greened;
     pm = releaseProbability(p, b, 'layup', contest, off, m?.green ?? 0.05);
-  } else if (kind === 'contact')
-    pm = lerp(0.64, 0.91, rate(b.p.ddk, 80, 99)) * (0.8 + 0.2 * badgeMult(b.p, 'posterizer')) * (contest === 'smothered' ? lerp(0.65, 0.9, rate(b.p.str - cd.p.str, -25, 25)) : 1);
-  else if (kind === 'oop') pm = lerp(0.82, 0.96, rate(b.p.ddk, 60, 99)) + (has(b.p, 'lob-city') ? 0.06 : 0);
-  else pm = lerp(0.78, 0.97, rate(kind === 'standdunk' ? b.p.sdk : b.p.ddk, 60, 99)) * (contest === 'smothered' ? 0.8 : contest === 'heavy' ? 0.9 : 1);
-  if (anchor !== null && kind !== 'oop') pm *= lerp(1.06, 0.8, anchor);
-  // a crowded paint: every other set defender within six feet of him makes it harder (a packed
-  // paint against a team that can't shoot is a wall; spacing pays)
-  const crowd = p.bodies.filter((o) => o.side === 'D' && o !== cd && p.t >= o.stunUntil && dist(o, b) < 6).length;
-  // and spacing: the men guarding his teammates who can't shoot are free to sink in and help
-  // (each non-shooter on the floor is part of a man in the paint), so a five that can't shoot finishes
-  // into a crowd and shooters open the lane
-  if (kind !== 'oop') pm *= Math.pow(0.9, crowd + spacingHelp(p, b));
-  // finishing through a hand and a body: strength against strength (Claude 2026-11-01)
-  if ((contest === 'heavy' || contest === 'smothered') && kind !== 'oop' && kind !== 'contact') pm *= clamp(1 + (b.p.str - cd.p.str) / 250, 0.9, 1.1);
-  pm = clamp(pm, 0.02, greened && contest === 'open' ? 1 : 0.99);
+  } else pm = dunkChance(b, kind, contest, cd);
+  const spacing = kind === 'oop' ? 1 : Math.pow(0.9, rimCrowd(p, b, cd));
+  pm = finishChance(b, kind, contest, cd, anchor, spacing, pm, greened);
   const make = r() < pm;
   // an and-one: contact on the way up, more often the stronger he is; then he has to make the free
   // throw (FT rating: 45% for a 40, 92% for a 97)
