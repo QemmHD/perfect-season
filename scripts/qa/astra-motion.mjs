@@ -111,6 +111,17 @@ async function run(sport, [width,height,insets]) {
     const moved = await sample(page,sport);
     const distance = Math.hypot(moved.x-start.x,moved.y-start.y);
     assert.ok(moved.i===start.i && distance>0.25,id+' stick '+JSON.stringify({start,moved,stick}));
+    if (sport === 'nba') {
+      const vis = await page.evaluate(() => {
+        const game = window.__hg2;
+        const pos = game.possession();
+        const b = pos.bodies[pos.handler];
+        const head = game.screenOf(b.cx, b.cz, 7.5);
+        const feet = game.screenOf(b.cx, b.cz, 0);
+        return { ...game.geometry(), top: head.y * game.zoom(), bottom: feet.y * game.zoom() };
+      });
+      assert.ok(vis.top >= vis.safeTop - 1 && vis.bottom <= vis.safeBottom + 1, id+' framing '+JSON.stringify(vis));
+    }
     await shot(page,id);
     const shoot = { ...(await center(page,action[sport])), id:2 };
     await send('touchStart',[drive,shoot]);

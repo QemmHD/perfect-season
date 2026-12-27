@@ -286,7 +286,7 @@ export function camTarget(st: CamState, fr: Frame): Target {
     // clearance from the HUD above both: on the smallest phones, with a man near half court, his
     // feet may dip under the box rather than the rim slide under the score bug
     const f = dot(sub.at, c.fwd);
-    const feet = f - rowOffset(c, box.safeBottom - CAM.pad, 0);
+    const feet = f - rowOffset(c, box.safeBottom - CAM.pad - ((box.land || fr.mode === 'close') ? H * CAM.shotTilt : 0), 0);
     const head = f - rowOffset(c, box.safeTop + CAM.pad, CAM.head);
     bHi = Math.max(Math.min(bHi, feet), bLo);
     bLo = Math.max(bLo, Math.min(head, bHi));
@@ -314,7 +314,10 @@ export function camTarget(st: CamState, fr: Frame): Target {
   };
   keep(at, 0, CAM.edge);
   if (sub.flying && !sub.shot) keep(sub.ball, 0, CAM.edge * 0.55);
-  keep(fr.rim, fr.rim.h, CAM.rimEdge);
+  keep(fr.rim, fr.rim.h, Math.min(CAM.rimEdge, Math.max(35, W * 0.087)));
+  // Across the corners, allow the far edge of the glass to go before
+  // taking the player's head out of view.
+  keep(at, CAM.head, 24);
   // Prefer a view with the complete passing lane. Minor pans are cheap. A
   // distant man in the opposite corner should never pull the handler off centre.
   if (sub.outlets?.length && !sub.locked) {
@@ -333,6 +336,49 @@ export function camTarget(st: CamState, fr: Frame): Target {
   return { a, b, tilt, aLo, aHi, bLo, bHi };
 }
 
+/** Width and depth fitting for the two action anchors. At fixed yaw the
+ * rowOffset equation is affine in the distance to the floor, D. Solve the
+ * closest view that fits the rim and the handler's shoes, with room for the
+ * release tilt. Pan alone cannot solve this from the far wing in Close.
+ * A replay has its own camera and a reverse view does not use this pin. */
+function fitZoom(fr: Frame, yaw: number, zoom: number): number {
+  const at = fr.subject.at;
+  if (!at || fr.spot || Math.cos(yaw) < 0 || fr.box.safeBottom <= fr.box.safeTop) return zoom;
+  const { W, H, box, rim } = fr;
+  const cam = makeCam(W, H, box, yaw, 1, 0, 0);
+  const dx = rim.cx - at.cx, dz = rim.cz - at.cz;
+  const front = dx * cam.fwd.cx + dz * cam.fwd.cz;
+  const side = Math.abs(dx * cam.across.cx + dz * cam.across.cz);
+  const top = Math.max(box.safeTop + CAM.pad, (box.hudBottom ?? box.safeTop) + CAM.rimPad);
+  const bottom = box.safeBottom - CAM.pad - ((box.land || fr.mode === 'close') ? H * CAM.shotTilt : 0);
+  const cs = Math.cos(cam.pitch), sn = Math.sin(cam.pitch);
+  const slope = (y: number) => (cam.hy - y) / (cam.f * sn - (cam.hy - y) * cs);
+  const k0 = slope(top), k1 = slope(bottom);
+  const reach = k0 - k1;
+  if (!(reach > 0)) return zoom;
+  const atRim = rim.h * (cs + k0) / sn;
+  const depth = (front + atRim) / reach;
+  const arm = Math.max(1, W / 2 - 25), glass = Math.max(1, W / 2 - 31);
+  // Width follows the basket, on the far side of the action. Pinning
+  // its row also fixes its projected depth in terms of camera distance.
+  const pin = box.safeTop + (box.safeBottom - box.safeTop) * CAM.rimRow;
+  const kw = slope(Math.max(top, box.land ? pin : pin + 8));
+  const width = (side * cam.f + arm * (CAM.head * sn + front * cs) + glass * rim.h * sn +
+    (arm + glass) * rim.h * (cs + kw) / sn * cs) / ((arm + glass) * (1 + kw * cs));
+  return Math.min(zoom, cam.D / Math.max(1, depth, width));
+}
+
+// The release tilt moves the whole image down. Fade only the part we have
+// no room for, including residual tilt when an outlet is caught at midcourt.
+function holdShoes(st: CamState, fr: Frame): CamState {
+  const at = fr.subject.at;
+  if (!at || fr.spot || st.tilt <= 1e-6 || fr.H <= 0) return st;
+  const c = makeCam(fr.W, fr.H, fr.box, st.yaw, st.zoom, st.a, st.b);
+  const space = fr.box.safeBottom - CAM.pad - project(c, at.cx, at.cz, 0).y;
+  if (space >= st.tilt * fr.H) return st;
+  return { ...st, tilt: Math.max(0, space / fr.H) };
+}
+
 /** One frame of the follow: time-based damping (1 − e^(−k·dt)), the same end at 30 or 60 fps;
  * then held inside the frame's bounds. */
 export function camStep(st: CamState, fr: Frame, dt: number, reduced = false): CamState {
@@ -346,9 +392,9 @@ export function camStep(st: CamState, fr: Frame, dt: number, reduced = false): C
   }
   const clampTo = (t: Target, a: number, b: number) => ({ a: Math.min(Math.max(a, t.aLo), t.aHi), b: Math.min(Math.max(b, t.bLo), t.bHi) });
   if (!st.ready) {
-    const zoom = fr.zoom * farZoom(fr);
+    const zoom = fitZoom(fr, fr.yaw, fr.zoom * farZoom(fr));
     const t = camTarget({ ...st, yaw: fr.yaw, zoom }, { ...fr, zoom });
-    return { a: t.a, b: t.b, yaw: fr.yaw, zoom, tilt: fixed ? 0 : t.tilt, ready: true };
+    return holdShoes({ a: t.a, b: t.b, yaw: fr.yaw, zoom, tilt: fixed ? 0 : t.tilt, ready: true }, fr);
   }
   const k = reduced ? 2 : 1;
   const ease = (rate: number) => 1 - Math.exp(-rate * k * Math.max(0, Math.min(0.25, dt)));
@@ -356,14 +402,14 @@ export function camStep(st: CamState, fr: Frame, dt: number, reduced = false): C
   // sideways in a single frame. Stop changing orientation on a release.
   const maxTurn = Math.max(0, Math.min(0.1, dt)) * 0.82;
   const yaw = st.yaw + Math.min(maxTurn, Math.max(-maxTurn, (fr.yaw - st.yaw) * ease(CAM.kYaw)));
-  const zoom = st.zoom + (fr.zoom * farZoom(fr) - st.zoom) * ease(CAM.kZoom);
+  const zoom = fitZoom(fr, yaw, st.zoom + (fr.zoom * farZoom(fr) - st.zoom) * ease(CAM.kZoom));
   // a turn of the yaw orbits the camera round the rim: the rim keeps its place on screen (and its
   // size), so a turn never reads as a pan or a zoom
   const o = orbit(st, yaw, fr.rim);
   const t = camTarget({ ...st, ...o, yaw, zoom }, { ...fr, yaw, zoom });
   const track = fr.subject.flying && !fr.subject.shot ? 10 : fr.mode === 'close' ? 6 : CAM.kA;
   const held = clampTo(t, o.a + (t.a - o.a) * ease(track), o.b + (t.b - o.b) * ease(CAM.kB));
-  return { ...held, yaw, zoom, tilt: st.tilt + ((fixed ? 0 : t.tilt) - st.tilt) * ease(CAM.kB), ready: true };
+  return holdShoes({ ...held, yaw, zoom, tilt: st.tilt + ((fixed ? 0 : t.tilt) - st.tilt) * ease(CAM.kB), ready: true }, fr);
 }
 
 /** The zoom for how far out the play is: 1 within CAM.fixedWithin of the rim (the ball's distance

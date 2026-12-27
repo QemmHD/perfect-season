@@ -95,11 +95,11 @@ const TONE = { good: 'teal', bad: 'red', big: 'gold', green: 'gold', plain: 'pla
 type Tone = keyof typeof TONE;
 /** The one-line hints, once per device (prefs hints.nba bits). */
 const HINTS: [number, string][] = [
-  [0, 'Move with your left thumb · push to sprint'],
-  [1, 'Hold SHOOT · tap to fake · swipe to move'],
-  [2, 'Hold PASS to lob · tap a teammate to pass'],
+  [0, 'Left stick · push farther to sprint'],
+  [1, 'Hold SHOOT · tap to fake · slide to step'],
+  [2, 'Tap a player · hold PASS for a lob'],
   [3, 'Slide CALL to SCREEN, CUT or ISO'],
-  [5, 'At the rim · hold SHOOT then slide to PASS']
+  [5, 'At the rim · slide SHOOT to PASS']
 ];
 const BOARD_HINT = 4;
 
@@ -524,7 +524,7 @@ export function Hoops2({
         say('BIT ON THE FAKE · ' + p.bodies[Number(e.slice(9))].p.tag + ' IS IN THE AIR', 'good', 900);
       } else if (e === 'rim' || e === 'loose') {
         setBoarding(true);
-        if (!autoplayHook && firstTime('nba', BOARD_HINT)) say('Move to the ball · tap BOARD to jump', 'plain', 1600, 0);
+        if (!autoplayHook && firstTime('nba', BOARD_HINT)) say('Chase the ball · tap BOARD to jump', 'plain', 1600, 0);
         if (e === 'rim') sfx.rim();
         else sfx.squeak();
       } else if (e === 'board-jump') sfx.squeak();

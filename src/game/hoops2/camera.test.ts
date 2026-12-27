@@ -371,3 +371,35 @@ describe('the broadcast camera (V2 B.1.3)', () => {
     expect(facingIndex(makeCam(393, 852, BOXES["393"].box, 0, 1, 0, 0), 0, 16)).toBe(12);
   });
 });
+
+// Codex (OpenAI). A tall screen hid the edge case at midcourt. Close needs
+// both depth and width to keep shoes and glass visible on a short phone.
+describe('Astra · court framing at both extremes', () => {
+  for (const mode of ['live', 'wide', 'close'] as const) {
+    it('keeps the full handler and basket clear on long carries in ' + mode, () => {
+      for (const [size, { W, H, box }] of Object.entries(BOXES)) {
+        let margin = Infinity;
+        for (const yaw of [-CAM.yaw, CAM.yaw]) {
+          for (const cz of [-24, -12, 0, 12, 24]) {
+            for (const zoom of [1, 1.06]) {
+              let st = camStart();
+              for (let i = 0; i <= 184; i++) {
+                const at = { cx: 46 - Math.abs(i * 0.5 - 46), cz };
+                const subject = { at, ball: at, flying: false, shot: false };
+                st = camStep(st, { W, H, box, rim, subject, yaw, zoom, mode }, DT);
+                const camera = camOf(st, W, H, box);
+                const head = project(camera, at.cx, cz, CAM.head);
+                const feet = project(camera, at.cx, cz, 0);
+                const hoop = project(camera, rim.cx, rim.cz, rim.h);
+                margin = Math.min(margin, feet.x - 12, W - feet.x - 12, head.x - 12,
+                  W - head.x - 12, head.y - box.safeTop, box.safeBottom - feet.y,
+                  hoop.x - 16, W - hoop.x - 16, hoop.y - box.safeTop, box.safeBottom - hoop.y);
+              }
+            }
+          }
+        }
+        expect(margin, size).toBeGreaterThanOrEqual(-0.001);
+      }
+    });
+  }
+});

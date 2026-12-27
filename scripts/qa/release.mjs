@@ -53,9 +53,8 @@ try {
   await server.close();
   if (process.env.PS_QA_INLINE === '1' || (review && process.env.GITHUB_HEAD_REF === 'feature/astra')) {
     const { reviewImages } = await import('./report.mjs');
-    await reviewImages(artifacts, [
-      ...['320x568','844x390'].flatMap(size =>
-        ['tray','keeper','pass','catch','keeper-failure','pass-failure'].map(k=>'astra-nfl-'+size+'-'+k))
-    ]);
+    await reviewImages(artifacts, ['touch-nba-320', 'touch-nba-393', 'touch-nba-852', 'touch-nba-393-charge',
+      'touch-nba-320-error', 'touch-nba-393-error', 'touch-nba-852-error', 'touch-soccer-393', 'touch-soccer-852',
+      'touch-soccer-393-charge', 'touch-nba-393-pause']);
   }
 }

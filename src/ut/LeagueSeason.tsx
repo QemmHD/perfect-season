@@ -3,7 +3,6 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HQArrow } from './Clubhouse';
 import { LEVELS, LEVEL_NAME, type Level } from './battles';
 import {
-  leagueBoost,
   leagueOpponent,
   leagueOverall,
   leagueRequest,
