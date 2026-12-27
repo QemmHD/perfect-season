@@ -46,6 +46,10 @@ The paired simulation uses ten pairs of 78-rated Squad Battles teams and 36 game
 
 The 40-game shot selection fixture measured 1.058 points per possession for equal 75-rated attributes, 1.150 for shooters with 92 three and 90 midrange, and 1.455 for high-speed slashers. The corresponding three-point shares were 26.8%, 68.3% and 14.7%. The 60-game shooting fixture yielded 0.941, 1.059 and 1.190 points per possession at 60, 75 and 90 shooting. The checks use the same synthetic teams and seeds as [ratings-matter.test.ts](../../src/game/hoops2/ratings-matter.test.ts). They evaluate gameplay response, with no edits to the ratings fingerprint or card collection.
 
+A separate Pro comparison used 35 games per strategy, or 560 possessions each. From the first touch update (`4d18622`) to the final footwork pass (`aa0c98b`), crowded frames in the mixed strategy dropped from 4.5% to 0.7%. Taking a step-back every trip dropped from 1.584 to 1.345 points per possession. This tactic still outscores the scripted mixed strategy, which makes it worth watching against real opponents.
+
+In isolated touch checks with defenders moved clear, Chromium at 393 × 852 and WebKit at 320 × 568 both recognized a sideways swipe delivered on lift. Queuing SHOOT 173 ms and 157 ms before the catch respectively started both meters on the exact catch step. Both browsers recorded a three-point attempt without a page error. These were simulated mobile viewports.
+
 Run from the repository root.
 
 ```sh
