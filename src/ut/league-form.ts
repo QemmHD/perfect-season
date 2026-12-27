@@ -15,7 +15,11 @@ export function withLeagueForm(rc: RatedCard, boost: number): RatedCard {
     Math.min(
       110,
       Math.round(rc.ovr + delta),
-      Math.round(profileQuality(rc.line.sport, rc.pos, attrs) + 10)
+      // Soccer's calibrated cards are already on the match scale. The
+      // generic quality fallback uses basketball keys that a keeper lacks.
+      rc.line.sport === 'soccer'
+        ? 110
+        : Math.round(profileQuality(rc.line.sport, rc.pos, attrs) + 10)
     )
   );
   return {
@@ -27,6 +31,10 @@ export function withLeagueForm(rc: RatedCard, boost: number): RatedCard {
     formDelta: (rc.formDelta ?? 0) + delta,
     rawOvr: Math.max(1, Math.min(110, Math.round((rc.rawOvr ?? rc.ovr) + delta))),
     key: rc.key.map(([code, label]) => [code, label, attrs[code] ?? ovr]),
-    face: rc.face?.map(([code, label, v]) => [code, label, Math.max(1, Math.min(110, v + (ovr - rc.ovr)))])
+    face: rc.face?.map(([code, label, v]) => [
+      code,
+      label,
+      rc.line.sport === 'soccer' ? attrs[code] ?? v : Math.max(1, Math.min(110, v + (ovr - rc.ovr)))
+    ])
   };
 }
