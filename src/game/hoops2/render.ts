@@ -18,7 +18,7 @@ import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import * as P from '../pixel/poses';
 import { timingLabel } from './timing';
 import { drawWall, meterView, wallAt, type MeterView } from './shot-read';
-import type { Pose } from '../pixel/rig';
+import { blend, type Pose } from '../pixel/rig';
 import { AT_RIM, type Anim, animOf, dribbleArm, hangOf, lookFor, type Memo, spins360 } from '../pixel/select-nba';
 import { heaviness, leanForward, sprintLean, widen } from '../pixel/style';
 import { type Juice, squashStretch } from '../juice';
@@ -32,6 +32,7 @@ import { ArenaTrial } from '../pixel/arena-wasm';
 import { COURT_FONT, drawChip, foldName, type LabelReq, layoutLabels } from './labels';
 import { drawWings, wings, wingAt, type Wing } from './outlets';
 import type { Body, Contest, Possession } from './types';
+import type { Guard } from './guard';
 
 /** moved to pixel/select-nba.ts (players-2); re-exported for the screens and tools that import them here */
 export { dunkStyle, spins360 } from '../pixel/select-nba';
@@ -59,6 +60,54 @@ export interface Fx {
 
 const CONTEST_COLOR: Record<Contest, string> = { open: '#3ee08f', light: '#f4d03f', heavy: '#ff8c3a', smothered: '#ff4d5e' };
 const CONTEST_TEXT: Record<Contest, string> = { open: 'OPEN', light: 'LIGHT', heavy: 'HEAVY', smothered: 'SMOTHERED' };
+
+/** Render a local defensive action on the existing rig. Simulation owns
+ * the jump arc. 3D follows continuous game time and classic uses finite
+ * animation keys within its existing raster budget. */
+export function defensivePose(state: Guard, body: Body, t: number, smooth: boolean): { key: string; pose: Pose } | undefined {
+  if (state.secured === body.idx) return { key: 'won', pose: P.secureBoard(0.78) };
+  const move = state.gesture;
+  if (!move || move.idx !== body.idx || body.act === 'fall') return;
+  const age = t - move.at;
+  const phase = (x: number) => {
+    const v = Math.max(0, Math.min(1, x));
+    return smooth ? v : Math.round(v * 8) / 8;
+  };
+  const ease = (x: number) => x * x * (3 - 2 * x);
+  if (move.kind === 'swat') {
+    if (body.act !== 'contest' && body.act !== 'block') return;
+    if (body.act === 'contest' && body.actAt > move.at) return;
+    // Let a hand meet the ball at 300 ms. The landing follows the
+    // engine's vertical speed, including an already airborne contest.
+    const up = phase(Math.max(age / 0.27, body.h * 0.38));
+    // At floor contact gravity resets velocity to zero before the action
+    // changes. Keep the hands down through that final recovery step.
+    const down = !body.h ? 1 : phase(Math.max((-body.vh - 3) / 11, body.vh < 0 ? 1 - body.h / 0.55 : 0));
+    const high = P.contest(0.35 + 0.4 * ease(up));
+    return { key: 'swat' + up + '/' + down, pose: blend(high, P.defend(0, 0), ease(down)) };
+  }
+  if (body.h > 0.05) return;
+  if (move.kind === 'seal') {
+    // Keep the stride until he actually plants his feet.
+    if (body.vx * body.vx + body.vz * body.vz > 24) return;
+    const amount = phase(age / 0.15);
+    const ready = P.defend(0, 0);
+    const low = { ...ready, spread: 0.39, lean: 0.29, crouch: 0.115, kneeL: 1.06, kneeR: 1.04,
+      hipL: 0.53, hipR: 0.5, abL: 1.15, abR: 1.15, shL: -0.36, shR: -0.36, elL: 0.7, elR: 0.7 };
+    return { key: 'seal' + amount, pose: blend(ready, low, ease(amount)) };
+  }
+  const pass = move.kind === 'pick';
+  const peak = pass ? 0.13 : 0.10;
+  const strength = phase(age < peak ? age / peak : 1 - (age - peak) / 0.18);
+  if (!strength) return;
+  const ready = P.defend(0, 0);
+  const pitch = pass ? 1.27 : 0.43;
+  const arm = move.side > 0 ? { shR: pitch, abR: -0.10, elR: 0.2, abL: 1.1 }
+    : { shL: pitch, abL: -0.10, elL: 0.2, abR: 1.1 };
+  const lunge = { ...ready, ...arm, lean: pass ? 0.31 : 0.5, twist: move.side * 0.49, side: move.side * 0.07,
+    crouch: pass ? 0.05 : 0.105, hipR: 0.52, hipL: 0.44, kneeR: 0.87, kneeL: 0.9 };
+  return { key: move.kind + move.side + '/' + strength, pose: blend(ready, lunge, ease(strength)) };
+}
 
 export class HoopsRenderer {
   private readonly models = new ModelAtlas();
@@ -126,7 +175,7 @@ export class HoopsRenderer {
     this.memos.clear();
   }
   /** Selected player in a local defensive series. The offense HUD is untouched. */
-  defense?: { selected: number; pressing: boolean; stealWindow(p: Possession): boolean };
+  defense?: Guard;
   private budget = new SpriteBudget();
   private looks = new Map<string, Look>();
   private memos = new Map<string, Memo>();
@@ -201,7 +250,9 @@ export class HoopsRenderer {
     }
     const ref = p.ball?.kind === 'shot' ? p.ball.who : p.handler;
     const man = ref !== null ? p.bodies[ref] : null;
-    const yaw = this.replay ? this.cs.yaw : man ? yawFor(man, guard ?? guardOf(p, man.idx), this.cs.yaw) : this.cs.yaw;
+    const yaw = this.replay || !man ? this.cs.yaw : guard
+      ? 1.5 * yawFor(man, guard, this.cs.yaw)
+      : yawFor(man, guardOf(p, man.idx), this.cs.yaw);
     const zoom = this.replay ? CAM.replay : guard ? 0.92 : this.clutch && !this.reduced ? CAM.clutch : 1;
     this.cs = camStep(this.cs, { W: this.W, H: this.H, box: this.box, rim: { ...RIM, h: RIM_H }, subject: sub, mode: cameraMode('nba'), yaw, zoom, spot: this.replay }, dt, this.reduced);
     this.c3 = camOf(this.cs, this.W, this.H, this.box);
@@ -262,7 +313,7 @@ export class HoopsRenderer {
     if (!spr) {
       // a few new drawings a frame (the man with the ball always gets his): the rest keep last frame's
       const last = this.last.get(who);
-      if (!this.budget.take(who, !last || carrying) && last) return { spr: last, ownLift: this.lastLift.get(who) ?? false };
+      if (!this.budget.take(who, !last || carrying, this.defense?.selected === b.idx) && last) return { spr: last, ownLift: this.lastLift.get(who) ?? false };
       const view = { facing: (fb / dirs) * Math.PI * 2, pitch };
       const make = () => {
         if (!an.clip) return drawBody(look, { ...an.pose, lift: 0 }, view, px, mirror);
@@ -513,9 +564,10 @@ export class HoopsRenderer {
     const d = p.bodies[state.selected];
     const f = this.at(d.cx, d.cz);
     const h = this.at(d.cx, d.cz, d.h + d.p.ht / 12);
-    const target = p.ball?.kind === 'loose' ? p.ball.to : p.handler !== null ? p.bodies[p.handler] : p.ball?.to;
+    const target = p.end ? undefined : p.ball?.kind === 'loose' ? p.ball.to : p.handler !== null ? p.bodies[p.handler] : p.ball?.to;
     const r = Math.max(10, Math.min(29, f.s * 1.65));
     const color = d.stunUntil > p.t || d.winded ? '#ff9d57' : state.pressing ? '#ffdc89' : MARK_COLOR.you;
+    const reach = !p.end && (state.stealWindow(p) || state.pickWindow(p));
     const aspect = Math.max(0.42, Math.sin(pitchAt(this.c3, d.cx, d.cz)));
     ctx.save();
     ctx.translate(f.x, f.y);
@@ -531,10 +583,17 @@ export class HoopsRenderer {
     if (target) {
       const aim = this.at(target.cx, target.cz);
       ctx.rotate(Math.atan2((aim.y - f.y) / aspect, aim.x - f.x));
-      const reach = state.stealWindow(p);
       if (reach) {
+        // Players can mask the pointer when the defender is directly
+        // behind the ball. Keep a short echo on the exposed side.
         ctx.beginPath();
-        ctx.arc(0, 0, r + 3, -0.94, 0.94);
+        ctx.arc(0, 0, r + 4, -1.14, 1.14);
+        ctx.moveTo((r + 4) * Math.cos(Math.PI - 0.72), (r + 4) * Math.sin(Math.PI - 0.72));
+        ctx.arc(0, 0, r + 4, Math.PI - 0.72, Math.PI + 0.72);
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#041b28';
+        ctx.lineWidth = 5;
+        ctx.stroke();
         ctx.strokeStyle = MARK_COLOR.target;
         ctx.lineWidth = 3;
         ctx.stroke();
@@ -617,7 +676,9 @@ export class HoopsRenderer {
       }
     }
     // the ball's shadow
-    const bsh = this.at(bp.cx, bp.cz);
+    const won = this.defense?.secured ?? -1;
+    const shadow = won >= 0 ? p.bodies[won] : bp;
+    const bsh = this.at(shadow.cx, shadow.cz);
     ctx.fillStyle = 'rgba(30,14,6,0.35)';
     ctx.beginPath();
     ctx.ellipse(Math.round(bsh.x), Math.round(bsh.y), Math.max(2, bsh.s * 0.4), Math.max(1, bsh.s * 0.18), 0, 0, Math.PI * 2);
@@ -628,11 +689,13 @@ export class HoopsRenderer {
     const headOf: Record<number, { x: number; y: number; right: number }> = {};
     this.models.begin(this.art.option === 'C');
     for (const b of p.bodies) {
-      const carrying = p.handler === b.idx;
+      const carrying = (won >= 0 ? won : p.handler) === b.idx;
       // a rim hang after a big slam: render only, the engine's man is already coming down
       const hang = hangOf(p, b);
       const f0 = this.at(b.cx, b.cz, hang !== null ? Math.max(b.h, hang.h) : b.h);
-      const { spr: s, ownLift } = this.sprite(b, t, carrying, this.kits[b.side === 'O' ? 0 : 1], f0.s, p.ball, hang ? { key: 'hang' + hang.ph, pose: P.dunk(hang.ph, 'hang') } : undefined);
+      const action = hang ? { key: 'hang' + hang.ph, pose: P.dunk(hang.ph, 'hang') }
+        : this.defense && b.side === 'D' ? defensivePose(this.defense, b, t, this.models.active) : undefined;
+      const { spr: s, ownLift } = this.sprite(b, t, carrying, this.kits[b.side === 'O' ? 0 : 1], f0.s, p.ball, action);
       // a recorded jump is in the drawing itself: then he stands on the floor spot
       const f = ownLift ? this.at(b.cx, b.cz) : f0;
       items.push({
@@ -664,10 +727,11 @@ export class HoopsRenderer {
     items.sort((a, b) => b.depth - a.depth);
     for (const it of items) it.draw();
     // the ball: in a flight, on the dribble, or in his hands
-    const fire = p.fire >= 0 && (p.handler === p.fire || p.ball?.who === p.fire);
+    const fire = won < 0 && p.fire >= 0 && (p.handler === p.fire || p.ball?.who === p.fire);
     let ball: { x: number; y: number; s: number };
     const hs = handSpot as { x: number; y: number; s: number } | null;
-    if (p.ball) ball = this.at(bp.cx, bp.cz, bp.h);
+    if (won >= 0 && hs) ball = hs;
+    else if (p.ball) ball = this.at(bp.cx, bp.cz, bp.h);
     else if (hs && p.handler !== null) {
       const h = p.bodies[p.handler];
       if (h.act === 'dribble' && !p.meter && !p.finish) {
@@ -678,7 +742,7 @@ export class HoopsRenderer {
     } else ball = this.at(bp.cx, bp.cz, bp.h);
     // squash as it meets the floor on the dribble, stretch along a fast flight
     let squash = 0;
-    if (!p.ball && hs && p.handler !== null && p.bodies[p.handler].act === 'dribble' && !p.meter && !p.finish) {
+    if (won < 0 && !p.ball && hs && p.handler !== null && p.bodies[p.handler].act === 'dribble' && !p.meter && !p.finish) {
       const floorY = this.at(p.bodies[p.handler].cx, p.bodies[p.handler].cz).y;
       squash = Math.max(0, 1 - Math.abs(floorY - ball.y) / Math.max(2, ball.s * 0.6));
     }
@@ -704,7 +768,8 @@ export class HoopsRenderer {
     if (!this.defense) this.drawMeter(ctx, p, real, headOf);
     else if ((p.meter || p.finish) && p.handler !== null) {
       const head = headOf[p.handler];
-      const grade = closeoutCap(contestOf(p, p.bodies[p.handler]), p.meter?.room);
+      const live = contestOf(p, p.bodies[p.handler]);
+      const grade = p.finish ? live : closeoutCap(live, p.meter?.room);
       if (head) this.chip(CONTEST_TEXT[grade], head.x, head.y - 20, grade === 'open' ? '#ff735d' : grade === 'light' ? '#ffd579' : MARK_COLOR.target, 5);
     }
     // the pass target (NBA-16): a teal ring at his feet, his name and his shot as it will be when the

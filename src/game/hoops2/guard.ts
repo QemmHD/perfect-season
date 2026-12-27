@@ -2,13 +2,17 @@
 // This controller never runs in autoplay, replays or online offense.
 import type { StopInput, StopView } from '../stops/types';
 import { ballPos, dist, reboundJump, RIM } from './engine';
-import type { Body, Possession, Pt } from './types';
+import type { BallFlight, Body, Possession, Pt } from './types';
 
 const limit = (x: number) => Math.max(0, Math.min(1, x));
 const scale = (rating: number) => limit((rating - 38) / 62);
 const size = (x: number, z: number) => Math.sqrt(x * x + z * z);
 const DT = 1 / 60;
 const COOL = 1.85;
+// Some low bounces last just seven ticks. Cover touch delivery and one or
+// two slow frames, while still requiring the same defender in reach.
+const TOUCH_GRACE = 11 * DT;
+const PICK_SEC = 0.21;
 
 function assignment(p: Possession): number {
   return p.handler ?? (p.ball?.kind === 'pass' || p.ball?.kind === 'lob' ? p.ball.who : -1);
@@ -48,6 +52,23 @@ function canReach(b: Body, h: Body) {
   const dx = b.cx - h.cx, dz = b.cz - h.cz;
   const front = dx * (RIM.cx - h.cx) + dz * (RIM.cz - h.cz);
   return front > -0.6 * dist(h, RIM) && size(dx, dz) < 2.55 + 0.52 * scale(b.p.stl);
+}
+
+/** Read a point along the live pass near the defender's current stride.
+ * Only lead as far as this reach can last. A lob can still sail over him. */
+function lanePoint(ball: BallFlight, d: Body, now: number, until: number) {
+  const span = Math.max(DT, ball.t1 - ball.t0);
+  const dx = ball.to.cx - ball.from.cx, dz = ball.to.cz - ball.from.cz;
+  const ahead = Math.min(0.12, Math.max(0, until - now));
+  const x = d.cx - ball.from.cx + ahead * d.vx;
+  const z = d.cz - ball.from.cz + ahead * d.vz;
+  const closest = (x * dx + z * dz) / Math.max(0.01, dx * dx + dz * dz);
+  const k = limit(Math.max(0.15, (now - ball.t0) / span, Math.min(closest, (until - ball.t0) / span)));
+  return {
+    cx: ball.from.cx + dx * k, cz: ball.from.cz + dz * k,
+    h: ball.from.h + (ball.to.h - ball.from.h) * k + 4 * ball.arc * k * (1 - k),
+    seconds: Math.max(0, ball.t0 + span * k - now),
+  };
 }
 
 function canSwat(p: Possession, d: Body) {
@@ -109,6 +130,10 @@ function direct(p: Possession, d: Body, stick: Pt, mag: number, press: boolean) 
 export class Guard {
   selected = 5;
   pressing = false;
+  // Fixed-step action times are for the renderer. Reading them cannot
+  // consume a random draw or change the possession.
+  secured = -1;
+  gesture?: { idx: number; at: number; kind: 'swipe' | 'pick' | 'seal' | 'swat'; side: number };
   private mark = 0;
   private looseAt = -1;
   private shotAt = -1;
@@ -117,6 +142,9 @@ export class Guard {
   private activeUntil = 0;
   private readyAt = 0;
   private nextSteal = 0;
+  private lowAt = -1;
+  private lowDef = -1;
+  private lowMan = -1;
   private cooldown = 0.5;
   private note = '';
   private until = 0;
@@ -140,14 +168,24 @@ export class Guard {
     if (loose) this.looseAt = p.ball!.t0;
     if (p.t >= this.manualUntil && ((mark >= 0 && mark !== this.mark) || loose || shot)) this.selected = bestGuard(p);
     this.mark = mark;
+    if (this.stealWindow(p)) {
+      this.lowAt = p.t;
+      this.lowDef = this.selected;
+      this.lowMan = mark;
+    } else if (this.lowMan !== mark || this.lowDef !== this.selected || p.ball || p.finish || p.meter) this.lowAt = -1;
     if (p.events.some((event) => event.startsWith('blocked:'))) this.flash(p, 'Block! Get the board', 0.58);
     else if (p.events.includes('body-up') && p.bodies[this.selected].contactAt === p.t) this.flash(p, 'Drive stopped');
+    if (p.end) {
+      const won = p.events.find(e => e.startsWith('drb:') || e.startsWith('stl:') || e.startsWith('int:'));
+      if (won) this.selected = this.secured = Number(won.slice(4));
+    }
   }
 
   select(p: Possession, input: StopInput, tap: number | null) {
     if (tap !== null && p.bodies[tap]?.side === 'D') this.selected = tap;
     else if (input.pressC) this.selected = bestGuard(p, this.selected);
     else return;
+    if (this.lowDef !== this.selected) this.lowAt = -1;
     this.manualUntil = p.t + 0.85;
   }
 
@@ -168,14 +206,17 @@ export class Guard {
       if (body.burst <= 0.04) body.winded = true;
       else if (body.winded && body.burst >= 0.28) body.winded = false;
     }
-    if (p.ball?.kind === 'shot' && input.pressA && d.h === 0 && p.t >= d.stunUntil) {
+    if (p.ball?.kind === 'shot' && input.pressA && d.h === 0 && p.t >= d.stunUntil && !this.boxing) {
       this.boxing = { ball: p.ball, idx: d.idx };
+      this.gesture = { idx: d.idx, at: p.t, kind: 'seal', side: 0 };
     }
     if (this.boxing) {
-      if (this.boxing.ball !== p.ball || this.boxing.idx !== this.selected || move) this.boxing = undefined;
-      else p.guard = boxOut(p, d);
+      if (this.boxing.ball !== p.ball || this.boxing.idx !== this.selected || move) {
+        this.boxing = undefined;
+        this.gesture = undefined;
+      } else p.guard = boxOut(p, d);
     }
-    if (this.pick) this.tryPick(p);
+    if (this.pick) this.tryPick(p, move);
     if (!input.pressA || this.pick || p.end || p.t < this.readyAt || (d.h > 0 && !canSwat(p, d)) || p.t < d.stunUntil) return;
     const kind = action(p);
     if (kind === 'BOX OUT') return;
@@ -192,6 +233,7 @@ export class Guard {
     }
     if (kind === 'BLOCK' && p.handler !== null) {
       this.recover(p, 0.72);
+      this.gesture = { idx: d.idx, at: p.t, kind: 'swat', side: 0 };
       if (d.h > 0) d.challengeAt = p.t; // swat during an assisted jump, no second launch
       else launch(p, d, p.bodies[p.handler]);
       this.flash(p, 'Hands up');
@@ -204,8 +246,9 @@ export class Guard {
       if (tried.includes(d.idx)) return;
       tried.push(d.idx);
       this.recover(p, 0.64);
-      this.pick = { ball: p.ball, idx: d.idx, until: p.t + 0.17 };
-      this.tryPick(p);
+      this.gesture = { idx: d.idx, at: p.t, kind: 'pick', side: p.ball.to.cz > d.cz ? -1 : 1 };
+      this.pick = { ball: p.ball, idx: d.idx, until: p.t + PICK_SEC };
+      this.tryPick(p, move);
       return;
     }
     if (p.handler === null || p.t < this.nextSteal) return;
@@ -214,7 +257,10 @@ export class Guard {
     this.recover(p, 0.56);
     this.nextSteal = p.t + COOL;
     const h = p.bodies[p.handler];
-    const timing = exposed(p, h);
+    this.gesture = { idx: d.idx, at: p.t, kind: 'swipe', side: h.cz > d.cz ? -1 : 1 };
+    const same = this.lowDef === d.idx && this.lowMan === h.idx && (h.act === 'dribble' || h.act === 'cross');
+    const timing = exposed(p, h) || (same && p.t - this.lowAt <= TOUCH_GRACE + 1e-9);
+    this.lowAt = -1;
     const close = timing && canReach(d, h);
     if (close) {
       const chance = Math.max(0.045, Math.min(0.42, 0.112 + (d.p.stl - h.p.hnd) * 0.003 + 0.04 * scale(d.p.prd)));
@@ -226,7 +272,7 @@ export class Guard {
     this.miss(p, d, close ? 'Ball protected' : 'Reach missed', close);
   }
 
-  private tryPick(p: Possession) {
+  private tryPick(p: Possession, move: boolean) {
     const play = this.pick!;
     const d = p.bodies[play.idx];
     const ball = p.ball;
@@ -235,11 +281,19 @@ export class Guard {
       this.miss(p, d, 'Missed the lane');
       return;
     }
+    if (!move && this.selected === d.idx) {
+      const lane = lanePoint(ball, d, p.t, play.until);
+      p.guard = { idx: d.idx, pace: d.winded ? 0.8 : 1.1, target: lane };
+    }
     const at = ballPos(p);
     if (p.t - ball.t0 < (ball.t1 - ball.t0) * 0.15 || at.h > d.p.ht / 12 + 1.6 || dist(d, at) > 1.9 + scale(d.p.stl)) return;
     this.pick = undefined;
-    if (p.t >= d.stunUntil && p.rand() < 0.32 + 0.44 * scale(d.p.stl)) this.win(p, d, 'int', ball.who);
-    else this.miss(p, d, 'Late reach');
+    const pass = ball.passer === undefined ? 0.6 : scale(p.bodies[ball.passer].p.pas);
+    const chance = 0.32 + 0.44 * scale(d.p.stl) + 0.2 * (0.6 - pass);
+    if (p.t >= d.stunUntil && p.rand() < chance) this.win(p, d, 'int', ball.who);
+    // Reaching the ball in time and losing to a good pass costs energy.
+    // An empty lunge costs position too.
+    else this.miss(p, d, 'Pass got through', true);
   }
 
   private win(p: Possession, d: Body, kind: 'steal' | 'int', who: number) {
@@ -265,6 +319,17 @@ export class Guard {
     return d.h === 0 && p.t >= d.stunUntil && exposed(p, h) && canReach(d, h);
   }
 
+  /** Same teal cue as a low dribble, shown before the ball reaches the lane. */
+  pickWindow(p: Possession): boolean {
+    const b = p.ball;
+    if (!b || (b.kind !== 'pass' && b.kind !== 'lob') || this.pick || p.t < this.readyAt) return false;
+    const d = p.bodies[this.selected];
+    if (d.h > 0 || p.t < d.stunUntil || b.tried?.includes(d.idx)) return false;
+    const at = lanePoint(b, d, p.t, p.t + 0.17 + PICK_SEC);
+    const reach = 1.9 + scale(d.p.stl);
+    return at.h <= d.p.ht / 12 + 1.6 && dist(d, at) < reach + (d.winded ? 4 : 7) * at.seconds;
+  }
+
   view(p: Possession): StopView {
     const d = p.bodies[this.selected];
     const h = p.handler === null ? null : p.bodies[p.handler];
@@ -274,7 +339,7 @@ export class Guard {
       : a === 'PICK' && p.ball?.tried?.includes(d.idx) ? 0 : recovering;
     let cue = 'Hold PRESS · shade with stick';
     if (a === 'BLOCK') cue = p.finish && p.t < p.finish.tUp - 0.06 ? 'Stay down · wait for lift' : 'Block on the rise';
-    else if (a === 'PICK') cue = 'Step into the passing lane';
+    else if (a === 'PICK') cue = this.pickWindow(p) ? 'Cut into the lane · PICK' : 'Read the pass · stay close';
     else if (a === 'BOX OUT') cue = this.boxing ? 'Seal your man · watch the rim' : 'Box out for the rebound';
     else if (a === 'BOARD') cue = 'Chase the bounce · jump';
     else if (d.winded) cue = 'Release PRESS to recover';
