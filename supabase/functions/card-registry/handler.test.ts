@@ -43,3 +43,66 @@ describe('Codex registry HTTP compatibility',()=>{
   expect((await handler(post({...base,kind:'admin-goat',voucher:{event:{content:JSON.stringify({goatCardId:'nba:goat:no-such-edition'})},index:0}}))).status).toBe(400);expect(fetchDb).not.toHaveBeenCalled();
  });
 });
+
+describe('Astra registry · Codex (OpenAI)', () => {
+ const soccer='soccer:promo:2013:22068:FCB', late='soccer:season:1962:151263:BOT';
+ const copy=(cardId:string,level=1,reason?:string)=>({uid:'copy-'+cardId,cardId,level,reason});
+ const send=(copies:unknown[],sport='soccer',v=2)=>handler(post({v,op:'copies',namespace:'inspect',sport,copies}));
+ it('uses one ordered service call for signed copies and keeps the original IDs',async()=>{
+  const raw=[copy(soccer),copy('holo~'+soccer),copy(late,3,'sbc')];
+  fetchDb.mockResolvedValue(new Response(JSON.stringify(raw)));
+  const r=await send(raw);
+  expect(await r.json()).toEqual({copies:raw});
+  expect(fetchDb).toHaveBeenCalledOnce();
+  const [url,req]=fetchDb.mock.lastCall!;
+  expect(url).toContain('/rpc/ps_registry_batch');
+  const sent=JSON.parse(req.body);
+  expect(sent.p_actor).toMatch(/^[a-f0-9]{64}$/);
+  expect(sent).toEqual({p_actor:sent.p_actor,p_namespace:'inspect',p_sport:'soccer',
+   p_copies:raw.map(({uid,cardId,reason})=>({uid,cardId,reason:reason??null}))});
+ });
+ it('rejects missing thresholds, crossover IDs, mislabelled foils, invalid levels and non-sale reasons',async()=>{
+  for(const invalid of [copy(late,2),copy('nba:season:1988:jordami01:CHI'),copy('holo~'+late,5),
+    copy('soccer:promo:2025:fake:FCB',5),copy('constructor',1),copy(soccer,6),copy(soccer,2,'gift')]) {
+   const r=await send([copy(soccer),invalid]);
+   expect(r.status).toBe(400);expect((await r.json()).retryIndividually).toBe(true);
+  }
+  for(const items of [[],Array(26).fill(copy(soccer))]) expect((await send(items)).status).toBe(400);
+  expect((await send([copy(soccer)],'soccer',1)).status).toBe(400);
+  expect(fetchDb).not.toHaveBeenCalled();
+ });
+ it('preserves weekly and rerun promo keys in the signed payload',async()=>{
+  const weekly='nba:standout:2026-W44:1960:chambwi01:GSW';
+  const repeat='holo~nba:live:s10-camp-battles-y12:1986:barklch01:PHI';
+  fetchDb.mockResolvedValue(new Response('[]'));
+  expect((await send([copy(weekly),copy(repeat)],'nba')).status).toBe(200);
+  expect(JSON.parse(fetchDb.mock.lastCall![1].body).p_copies.map((c:{cardId:string})=>c.cardId)).toEqual([weekly,repeat]);
+  expect((await send([copy(weekly.replace('W44','W55'))],'nba')).status).toBe(400);
+ });
+ it('honors old versions and allows legacy retirements without issuing those editions to new clubs',async()=>{
+  const id='nba:season:1960:hagancl01:ATL';
+  fetchDb.mockImplementation(async()=>new Response('{}'));
+  expect((await send([copy(id,2)],'nba',1)).status).toBe(200);
+  expect(fetchDb.mock.lastCall![0]).toContain('/rpc/ps_registry_copy');
+  expect((await send([copy(id,2)],'nba')).status).toBe(400);
+  expect((await send([copy(id,2,'sold')],'nba')).status).toBe(200);
+  expect(fetchDb.mock.lastCall![0]).toContain('/rpc/ps_registry_batch');
+  expect(fetchDb).toHaveBeenCalledTimes(2);
+ });
+ it('distinguishes a bad individual copy from a temporary outage or a daily limit',async()=>{
+  for(const [message,status] of [['Copy edition mismatch',400],['offline',503],['Registry copy limit reached.',429]] as const){
+   fetchDb.mockResolvedValueOnce(new Response(JSON.stringify({message}),{status:400}));
+   const r=await send([copy(soccer)]);
+   expect(r.status).toBe(status);expect(Boolean((await r.json()).retryIndividually)).toBe(status===400);
+  }
+ });
+ it('reads only the requested soccer and foil editions', async()=>{
+  const u=new URL(endpoint);u.searchParams.set('sport','soccer');
+  u.searchParams.set('ids',JSON.stringify([soccer,'holo~'+soccer]));
+  fetchDb.mockResolvedValue(new Response(JSON.stringify([{card_id:soccer,total:33,active_total:31,revision:35}])));
+  const r=await handler(new Request(u));expect(r.status).toBe(200);
+  expect(await r.json()).toEqual({counts:{[soccer]:33},activeCounts:{[soccer]:31},versions:{[soccer]:35}});
+  expect(new URL(fetchDb.mock.lastCall![0]).searchParams.get('card_id')).toBe('in.("'+soccer+'","holo~'+soccer+'")');
+  u.searchParams.set('ids',JSON.stringify(['nba:goat:test']));expect((await handler(new Request(u))).status).toBe(400);
+ });
+});

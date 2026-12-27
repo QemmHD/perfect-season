@@ -4,6 +4,11 @@ import catalog from './catalog.json' with { type: 'json' };
 import numbered from './numbered.json' with { type: 'json' };
 import { chaseTier, EVENT_IDS } from './contract.ts';
 
+// Codex (OpenAI) · Astra numbering. The pack and voucher contract stays at v1.
+import { registrySport, cardKey, firstLevel, type Thresholds } from './eligibility.ts';
+import thresholds from './thresholds.json' with { type: 'json' };
+
+class RefusedCopy extends Error {}
 const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'apikey,content-type,authorization',
@@ -30,6 +35,9 @@ async function database(path: string, body?: unknown) {
   });
   if (!r.ok) {
     const problem = await r.json().catch(() => ({}));
+    if (path === 'rpc/ps_registry_batch' &&
+        ['Copy edition mismatch', 'Numbered chase receipt required', 'Invalid copy request'].includes(problem?.message))
+      throw new RefusedCopy();
     throw new Error(problem.message?.includes('limit reached') ? problem.message : 'The card registry is unavailable. Your pack can be retried.');
   }
   return r.json();
@@ -41,9 +49,9 @@ Deno.serve(async (req: Request) => {
     if (req.method === 'GET') {
       const sport = url.searchParams.get('sport'),
         ns = url.searchParams.get('ns') ?? '';
-      if (!['nba', 'nfl'].includes(sport ?? '') || !/^[a-z0-9]{0,16}$/.test(ns)) return answer({ error: 'Invalid count query' }, 400);
+      if (!registrySport(sport) || !/^[a-z0-9]{0,16}$/.test(ns)) return answer({ error: 'Invalid count query' }, 400);
       const ids = url.searchParams.has('ids') ? JSON.parse(url.searchParams.get('ids')!) : null;
-      if (ids && (!Array.isArray(ids) || ids.length > 40 || ids.some((id: unknown) => typeof id !== 'string' || id.length > 180 || !id.startsWith(sport + ':')))) return answer({ error: 'Invalid edition query' }, 400);
+      if (ids && (!Array.isArray(ids) || ids.length > 40 || ids.some((id: unknown) => !cardKey(sport, id)))) return answer({ error: 'Invalid edition query' }, 400);
       const params = new URLSearchParams({ select: 'card_id,total,active_total,revision', sport: 'eq.' + sport, namespace: 'eq.' + ns });
       if (ids?.length) params.set('card_id', 'in.(' + ids.map((id: string) => JSON.stringify(id)).join(',') + ')');
       const rows = await database('ps_card_totals?' + params);
@@ -64,11 +72,34 @@ Deno.serve(async (req: Request) => {
       return answer({ error: 'Invalid player signature' }, 401);
     const p = JSON.parse(event.content);
     if (p.op === 'copies') {
-      if (p.v !== 1 || !['nba','nfl'].includes(p.sport) || typeof p.namespace !== 'string' || !/^[a-z0-9]{0,16}$/.test(p.namespace) || !Array.isArray(p.copies) || p.copies.length < 1 || p.copies.length > 25) return answer({ error: 'Invalid copy batch' }, 400);
-      const eligible = numbered[p.sport as 'nba' | 'nfl'] as Record<string, number>;
-      for (const c of p.copies) if (!c || typeof c.uid !== 'string' || c.uid.length < 1 || c.uid.length > 200 || typeof c.cardId !== 'string' || !Number.isInteger(c.level) || c.level < (eligible[c.cardId] ?? 99) || c.level > 5 || (c.reason !== undefined && !['sold','sbc'].includes(c.reason))) return answer({ error: 'Copy is not eligible for 90+ numbering' }, 400);
+      const sport = p.sport;
+      if ((p.v !== 1 && p.v !== 2) || !registrySport(sport) || (p.v === 1 && sport === 'soccer') ||
+          typeof p.namespace !== 'string' || !/^[a-z0-9]{0,16}$/.test(p.namespace) ||
+          !Array.isArray(p.copies) || p.copies.length < 1 || p.copies.length > 25)
+        return answer({ error: 'Invalid copy batch' }, 400);
+      const old: Thresholds = sport === 'soccer' ? {} : numbered[sport];
+      const items: { uid: string; cardId: string; reason: string | null }[] = [];
+      for (const c of p.copies) {
+        if (!c || typeof c.uid !== 'string' || c.uid.length < 1 || c.uid.length > 200 || c.uid.includes('\u0000') ||
+            !cardKey(sport, c.cardId) || !Number.isInteger(c.level) || c.level < 1 || c.level > 5 ||
+            (c.reason !== undefined && !['sold', 'sbc'].includes(c.reason))) throw new RefusedCopy();
+        // Keep the v1 catalog for installed versions. A legacy 90+ minted
+        // before the rating change can still leave circulation through v2.
+        const legacy = Object.prototype.hasOwnProperty.call(old, c.cardId) ? old[c.cardId] : 99;
+        const current = firstLevel(thresholds[sport], sport, c.cardId) ?? 99;
+        const minimum = p.v === 1 ? legacy : c.reason ? Math.min(legacy, current) : current;
+        if (c.level < minimum) throw new RefusedCopy();
+        items.push({ uid: c.uid, cardId: c.cardId, reason: c.reason ?? null });
+      }
+      const actor = { p_actor: event.pubkey, p_namespace: p.namespace, p_sport: sport };
+      if (p.v === 2) {
+        const copies = await database('rpc/ps_registry_batch', { ...actor, p_copies: items });
+        return answer({ copies });
+      }
       const copies = [];
-      for (const c of p.copies) copies.push(await database('rpc/ps_registry_copy', { p_actor: event.pubkey, p_namespace: p.namespace, p_sport: p.sport, p_uid: c.uid, p_card: c.cardId, p_reason: c.reason ?? null }));
+      for (const c of items) copies.push(await database('rpc/ps_registry_copy', {
+        ...actor, p_uid: c.uid, p_card: c.cardId, p_reason: c.reason,
+      }));
       return answer({ copies });
     }
     if (
@@ -103,6 +134,7 @@ Deno.serve(async (req: Request) => {
     });
     return answer(admin ? {...receipt,kind:'admin-goat'} : receipt);
   } catch (e) {
+    if (e instanceof RefusedCopy) return answer({ error: 'Copy is not eligible for 90+ numbering', retryIndividually: true }, 400);
     const message = e instanceof Error ? e.message : 'Invalid request';
     return answer({ error: message }, message.includes('limit reached') ? 429 : 503);
   }

@@ -14,7 +14,8 @@
     "audit:ratings": "vite-node scripts/audit_ut_ratings.ts",
     "data:numbered": "vite-node scripts/build_numbered_catalog.ts",
     "qa:phone": "node scripts/qa/release.mjs",
-    "pretest": "node scripts/qa/release.mjs --review"
+    "pretest": "node scripts/qa/release.mjs --review",
+    "data:astra-registry": "vite-node scripts/build_astra_registry.ts --"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.118.0",
