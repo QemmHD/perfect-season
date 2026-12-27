@@ -309,7 +309,10 @@ export function contestOf(p: Possession, s: Body): Contest {
   // lighter than he would have standing in the same spot (nba-2)
   const baited = d.baitedAt !== undefined && d.h > 0.2 && p.t - d.baitedAt < 1.2;
   if (p.t < d.stunUntil && !baited) return r < 3 ? 'light' : 'open';
-  const reach = (d.p.ht - s.p.ht) / 12 + (d.p.vrt - s.p.vrt) / 120 + (d.h > 1 && !baited ? 0.6 : 0);
+  // Codex. The extra reach of a leaper requires a real contest off the
+  // floor. A defender who bought the fake has already missed that window.
+  const leap = d.h > 1 && !baited ? 0.6 + clamp((d.p.vrt - s.p.vrt) / 30, -0.6, 0.7) : 0;
+  const reach = (d.p.ht - s.p.ht) / 12 + (d.p.vrt - s.p.vrt) / 120 + leap;
   // Use a paint defender's interior rating near the cup. Blend through
   // the lane so a single step across a boundary cannot flip a matchup.
   const inside = clamp((14 - dist(s, RIM)) / 8, 0, 1);
@@ -323,7 +326,10 @@ export function contestOf(p: Possession, s: Body): Contest {
   const shoulder = behind ? 1.95 : 1.06 * lateral * lateral * (1 - inside);
   const gather = p.meter?.style;
   const square = gather !== 'pullup' || s.idx !== p.handler ? 0 : 0.55 * rate(s.p.hnd, 68, 96);
-  const eff = r - reach * 0.7 - clampDef - (skill - 70) / 30 + shoulder + square;
+  // A strong body also squeezes the release at close range. Fade the
+  // leverage out over the last step and outside the paint.
+  const pressure = clamp((d.p.str - s.p.str) / 32, -0.42, 0.64) * clamp((3.6 - r) / 1.55, 0, 1) * inside;
+  const eff = r - pressure - reach * 0.7 - clampDef - (skill - 70) / 30 + shoulder + square;
   const grade: Contest = eff >= 4.2 ? 'open' : eff >= 2.6 ? 'light' : eff >= 1.0 ? 'heavy' : 'smothered';
   return baited ? CONTESTS[Math.max(0, CONTESTS.indexOf(grade) - 1)] : grade;
 }
@@ -883,7 +889,7 @@ function finishNow(p: Possession, b: Body, kind: ShotKind) {
   const r = p.rand;
   const contest = contestOf(p, b);
   const { d: cd, r: cr } = closest(p, b);
-  const reach = (cd.p.ht - b.p.ht) / 12 + (cd.p.vrt - b.p.vrt) / 100;
+  const reach = (cd.p.ht - b.p.ht) / 12 + (cd.p.vrt - b.p.vrt) / (cd.h > 1 ? 28 : 100);
   const protector = 0.08 * badgeMult(cd.p, 'rim-protector');
   // blocks: the closer, the longer and the better a shot blocker he is, and only a man who's set
   // (not stumbling, not beaten a moment ago). Timing cannot erase a physically set rim protector.
@@ -1269,10 +1275,11 @@ export function callPlay(p: Possession, kind: 'screen' | 'cut' | 'space' | 'iso'
 /**
  * The chance a set defender stonewalls a driver who runs into him: even men about half the time;
  * strength counts most (30 points of STR is about 40%), then weight, then his perimeter defense
- * against the handle.
+ * against the handle. On a scouting read before the drive, the ball
+ * handler can still change the angle and avoid full contact.
  */
-export function stonewallChance(d: Hooper, o: Hooper): number {
-  return clamp(0.5 + (d.str - o.str) / 70 + (d.wt - o.wt) / 250 + (d.prd - o.hnd) / 200, 0.05, 0.9);
+export function stonewallChance(d: Hooper, o: Hooper, contact = 1): number {
+  return clamp(0.5 + (d.str - o.str) * contact / 70 + (d.wt - o.wt) / 250 + (d.prd - o.hnd) / 200, 0.05, 0.9);
 }
 
 /** A badge that just made a difference: the HUD pops it over his head (badge:<id>:<body>:<tier>). */

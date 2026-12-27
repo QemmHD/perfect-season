@@ -360,6 +360,27 @@ describe('Astra player tendencies', () => {
     }
   });
 
+  it('respects contact in the paint and the actual jump on a closeout', () => {
+    const p = possession(), s = p.bodies[0], d = p.bodies[5];
+    for (const o of p.bodies.slice(6)) Object.assign(o, { cx: 0, cz: 22 });
+    Object.assign(s.p, { str: 75, vrt: 75 });
+    Object.assign(d.p, { prd: 75, ind: 75 });
+    const grade = (feet: number, gap: number, strength: number, vertical: number, height: number) => {
+      Object.assign(s, { cx: RIM.cx - feet, cz: 0 });
+      Object.assign(d, { cx: s.cx + gap, cz: 0, h: height });
+      Object.assign(d.p, { str: strength, vrt: vertical });
+      return contestOf(p, s);
+    };
+    expect(grade(5, 1.7, 75, 75, 0)).toBe('heavy');
+    expect(grade(5, 1.7, 95, 75, 0)).toBe('smothered');
+    expect(grade(24, 1.7, 95, 75, 0)).toBe('heavy');
+    expect(grade(24, 3.4, 75, 95, 0)).toBe('light');
+    expect(grade(24, 3.4, 75, 75, 1.6)).toBe('light');
+    expect(grade(24, 3.4, 75, 95, 1.6)).toBe('heavy');
+    d.baitedAt = p.t;
+    expect(grade(24, 3.4, 75, 95, 1.6)).toBe('open');
+  });
+
   it('uses interior defense around the rim and perimeter defense in space', () => {
     const p = possession();
     const s = p.bodies[0], d = p.bodies[5];

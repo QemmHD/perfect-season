@@ -82,12 +82,14 @@ export function attackValue(p: Possession, h: Body): number {
     if (ahead < -0.5) by = 0.92;
     else if (d < 12) {
       // on the block: a post-up, backing him down by strength and size
-      by = clamp(0.45 + (a.str - man.p.str) / 80 + (a.ht - man.p.ht) / 24, 0.15, 0.88);
+      by = clamp(0.45 + (a.str - man.p.str) * 0.6 / 80 + (a.ht - man.p.ht) / 24, 0.15, 0.88);
       contested = true;
     } else if (ahead > 0.8 && lateral < 2.6) {
       // square in front of him: a straight drive is a bump, through it only by strength (or a quick
       // first step on a man playing off him); beating him takes a move first
-      by = clamp((1 - stonewallChance(man.p, a)) * 0.75 + (quick(a) - quick(man.p)) / 120 + (room - 3) * 0.05, 0.05, 0.75);
+      // Read the chance of a clean shoulder as well as a square collision.
+      // The engine still uses the full strength gap when contact happens.
+      by = clamp((1 - stonewallChance(man.p, a, 0.6)) * 0.75 + (quick(a) - quick(man.p)) / 120 + (room - 3) * 0.05, 0.05, 0.75);
       contested = true;
     } else {
       // a shoulder on him: a lane to turn the corner, by quickness and handle against his feet

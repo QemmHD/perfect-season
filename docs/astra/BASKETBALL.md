@@ -44,6 +44,23 @@ In [footwork.test.ts](../../src/game/hoops2/footwork.test.ts), the same defender
 
 Local pointer tests used WebKit at 320 × 568 and Chromium at 393 × 852. Both accepted the swipe and simultaneous stick movement, turned both ways and covered more ground toward the basket with the stick held up. Defenders were moved clear to isolate the input. These checks used simulated viewports. Test the sound, haptics and thumb reach on a physical iPhone.
 
+## Contact and airborne contests
+
+Codex (OpenAI) reviewed the defense against the Pro attack in [ratings-matter.test.ts](../../src/game/hoops2/ratings-matter.test.ts). The same five 75-rated players faced identical opposition in 60 seeded games of 16 possessions. Only the named defensive skill changed to 90. Each row is points conceded per possession, so lower is better.
+
+| Test set | Even teams | Strength 90 | Vertical 90 | All nine defensive attributes 90 |
+| --- | ---: | ---: | ---: | ---: |
+| Before this fix, `7fde4b0` | 1.020 | 1.107 | 1.096 | 0.576 |
+| After this fix, same seeds | 1.020 | 0.996 | 1.004 | 0.569 |
+
+Two things were happening. First, strength already stopped more drives. The AI treated that strength as decisive before physical contact, giving up on too many drives. The number of possessions ending with a three as their final shot rose from 252 to 342 against stronger opponents. Now [autopilot.ts](../../src/game/hoops2/autopilot.ts) uses 60% of the strength difference when choosing a route. The collision itself still uses the full difference. [engine.ts](../../src/game/hoops2/engine.ts) also takes size and strength into account through the release in tight paint coverage. The added strength effect fades out by 3.6 feet from a defender or 14 feet from the basket. Three-point shots against the stronger team fell to 311.
+
+Second, all defenders more than a foot off the ground used to have the same jump adjustment. A leaper challenging a shot can now close more of the release window and reach more finishes. A late fly-by or a jump on the fake does not earn that extra contest. [gameplay.test.ts](../../src/game/hoops2/gameplay.test.ts) checks both changes in controlled matchups, including equal strength out on the perimeter.
+
+A separate 60-game check used game seeds `test-set:0` through `test-set:59` with pilot seeds `tmp-set:0` through `tmp-set:59`. After the fix the even teams conceded 1.101 per trip, strength 90 conceded 0.934 and vertical 90 conceded 0.964. Scores vary across samples. These measurements are from the game simulation running in V8. These synthetic matchups do not predict player win rates. The original 60-game seeds still show small reversals for perimeter defense (+0.049) and blocks (+0.045), inside the existing 0.05 tolerance. Continue checking those two on new seeds.
+
+The revised contact and closeout outcomes required recording the two exact-score fixtures again for the **unreleased** Astra NBA rule 12. The two rule numbers, collectible rating code, shot curve, timing windows, saves and all acceptance limits are unchanged. Recheck both fixtures with the gameplay tests before release.
+
 ## Repeatable checks
 
 The crossover simulation used the same saved set of ten pairs of 78-rated Squad Battles squads at every level. Each strategy played 36 games per difficulty, or 576 possessions. Running the audit against a newer card pool can draw different squads. The mixed strategy varies release error around the correct time. Skilled play repeats the same strategy with 35 ms timing deviation in place of 50 ms. A tie counts as half a win. These are seeded simulation results, so they do not predict a particular person's win rate.
