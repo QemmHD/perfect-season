@@ -1,5 +1,5 @@
 // Codex (OpenAI) · local, isolated Playwright coverage for match framing, owner
-// previews and two signed clients. npm run qa:phone [-- fit touch gallery admin online].
+// previews and two signed clients. npm run qa:phone [-- fit touch football gallery admin online].
 // In the existing Review build, exercise this before merging. Normal npm test,
 // release builds and Pages have no dependency on a system browser.
 import { spawn } from 'node:child_process';
@@ -18,7 +18,7 @@ const artifacts = review || !process.env.PS_QA_ARTIFACTS ?
 const env = { ...process.env, PS_QA_FIXTURES: path.join(artifacts, 'fixtures'), PS_QA_ARTIFACTS: artifacts };
 delete env.PS_QA_BUILD_ROOT;
 const want = args.filter(key => !key.startsWith('--'));
-const cases = ['fit', 'touch', 'gallery', 'admin', 'online'];
+const cases = ['fit', 'touch', 'football', 'gallery', 'admin', 'online'];
 if (want.some(name => !cases.includes(name))) throw Error('Choose from ' + cases.join(', '));
 const selected = key => !want.length || want.includes(key);
 async function run(script, params = [], overrides = {}) {
@@ -40,6 +40,7 @@ try {
   await server.listen();
   env.PS_QA_URL = 'http://' + host + ':' + server.httpServer.address().port + '/';
   console.log('Local phone QA artifacts', artifacts);
+  if (selected('football')) await run('scripts/qa/astra-football.mjs');
   if (selected('touch')) await run('scripts/qa/astra-motion.mjs');
   if (selected('fit')) await run('scripts/qa/screen-fit.mjs', [], { PS_MATCH_ONLY: '1' });
   if (selected('admin') || selected('gallery')) await run('scripts/qa/fixtures.mjs', ['make', '--profiles', 'standard']);
@@ -53,8 +54,8 @@ try {
   if (process.env.PS_QA_INLINE === '1' || (review && process.env.GITHUB_HEAD_REF === 'feature/astra')) {
     const { reviewImages } = await import('./report.mjs');
     await reviewImages(artifacts, [
-      ...['nba','soccer'].flatMap(s => [393,852,320].flatMap(w =>
-        ['','-error',...(w===393?['-pause','-charge']:[])].map(end=>'touch-'+s+'-'+w+end)))
+      ...['320x568','844x390'].flatMap(size =>
+        ['tray','keeper','pass','catch','keeper-failure','pass-failure'].map(k=>'astra-nfl-'+size+'-'+k))
     ]);
   }
 }
