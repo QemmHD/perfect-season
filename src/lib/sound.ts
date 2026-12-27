@@ -12,25 +12,98 @@ import { pick } from '../engine/sport';
 let ctx: AudioContext | null = null;
 let soundOn = true;
 let hapticsOn = true;
+let leaving = false;
+const hidden = () => leaving || (typeof document !== 'undefined' && document.hidden);
+
+// Codex (OpenAI) · A whistle, the follow-up of a tackle and synthesized
+// cues used to keep playing after mute or fire on returning to the PWA.
+// Loops and pack cues have their own lifetimes. Bound only short effects.
+const foreground = new Set<AudioScheduledSourceNode>();
+const MAX_VOICES = 24;
+function track(node: AudioScheduledSourceNode) {
+  if (foreground.size >= MAX_VOICES) {
+    const oldest = foreground.values().next().value;
+    if (oldest) {
+      foreground.delete(oldest);
+      try { oldest.stop(); } catch { /* ended */ }
+    }
+  }
+  foreground.add(node);
+  node.onended = () => { foreground.delete(node); };
+}
+
+let whistleAt = -1;
+let heavyAt = -1;
+function quietEffects() {
+  for (const node of foreground) {
+    try { node.stop(); } catch { /* ended */ }
+  }
+  foreground.clear();
+  lastReaction = null;
+  reactAt = -9;
+  reactSize = 0;
+  whistleAt = heavyAt = -1;
+}
+
+// The final fader catches the tail of a fading crowd and the compressor's
+// output. Neither can be cut by stopping its original source alone.
+let fader: GainNode | undefined;
+function output(c: AudioContext) {
+  if (!fader || fader.context !== c) {
+    fader = c.createGain();
+    fader.gain.value = 1;
+    fader.connect(c.destination);
+  }
+  return fader;
+}
+function syncOutput() {
+  if (fader) fader.gain.value = soundOn && !hidden() ? 1 : 0;
+}
 
 export function setFeedback(sound: boolean, haptics: boolean) {
   soundOn = sound;
   hapticsOn = haptics;
-  if (!sound) crowd.stop();
+  syncOutput();
+  if (!haptics) pendingTick = -1e9;
+  if (!sound) {
+    quietEffects();
+    silencePackCues();
+    const resume = wantedVenue;
+    crowd.stop(0);
+    wantedVenue = resume;
+  } else if (!bed && wantedVenue) crowd.start(crowdLevel, wantedVenue);
   syncMusic();
-  if (!sound) silencePackCues();
 }
 
-// a hidden page (another app, a locked phone) goes quiet, and picks up where it was when it's back
-if (typeof document !== 'undefined')
-  document.addEventListener('visibilitychange', () => {
-    if (!ctx) return;
-    if (document.hidden) void ctx.suspend().catch(() => {});
-    else if (soundOn) void ctx.resume().catch(() => {});
-  });
+// An online match can keep advancing while hidden. Discard one-shots
+// there and suspend loops. Include Safari's back-forward cache transition.
+function visibility() {
+  syncOutput();
+  if (hidden()) {
+    pendingTick = -1e9;
+    lastGesture = -1e9;
+    quietEffects();
+    silencePackCues();
+    if (bed) crowd.level(crowdLevel);
+    if (ctx) void ctx.suspend().catch(() => {});
+  } else if (soundOn) {
+    if (ctx) void ctx.resume().catch(() => {});
+    if (wantedVenue && !bed) crowd.start(crowdLevel, wantedVenue);
+    if (bed && !bed.recorded) {
+      const file = filesOf('crowd', bed.venue)[0];
+      if (buffers.has(file)) loaded(file);
+    }
+    syncMusic();
+  }
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', visibility);
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', () => { leaving = true; visibility(); });
+  window.addEventListener('pageshow', () => { leaving = false; visibility(); });
+}
 
 function ac(): AudioContext | null {
-  if (!soundOn) return null;
+  if (!soundOn || hidden()) return null;
   try {
     if (!ctx) {
       const C = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -58,28 +131,36 @@ function tone(freq: number, dur: number, opts: { type?: OscillatorType; gain?: n
   g.gain.setValueAtTime(0.0001, t0);
   g.gain.exponentialRampToValueAtTime(peak, t0 + 0.008);
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  o.connect(g).connect(c.destination);
+  o.connect(g).connect(output(c));
   o.start(t0);
   o.stop(t0 + dur + 0.02);
+  track(o);
 }
 
+// One mono noise strip for procedural impacts. Pick a different starting
+// point for each strike and let Web Audio shape the decay off the UI thread.
+let strip: AudioBuffer | undefined;
 function noise(dur: number, opts: { gain?: number; at?: number; freq?: number } = {}) {
   const c = ac();
   if (!c) return;
   const t0 = c.currentTime + (opts.at ?? 0);
-  const len = Math.floor(c.sampleRate * dur);
-  const buf = c.createBuffer(1, len, c.sampleRate);
-  const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  if (!strip) {
+    strip = c.createBuffer(1, c.sampleRate * 2, c.sampleRate);
+    const data = strip.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  }
   const src = c.createBufferSource();
-  src.buffer = buf;
+  src.buffer = strip;
   const f = c.createBiquadFilter();
   f.type = 'bandpass';
   f.frequency.value = opts.freq ?? 1200;
   const g = c.createGain();
-  g.gain.value = opts.gain ?? 0.12;
-  src.connect(f).connect(g).connect(c.destination);
-  src.start(t0);
+  g.gain.setValueAtTime(opts.gain ?? 0.12, t0);
+  if (typeof g.gain.linearRampToValueAtTime === 'function') g.gain.linearRampToValueAtTime(0, t0 + dur);
+  else g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(f).connect(g).connect(output(c));
+  src.start(t0, Math.random() * Math.max(0, strip.duration - dur), dur);
+  track(src);
 }
 
 const IOS = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
@@ -131,7 +212,7 @@ if (typeof window !== 'undefined' && IOS) {
 }
 
 export function vibrate(pattern: number | number[]) {
-  if (!hapticsOn) return;
+  if (!hapticsOn || hidden()) return;
   try {
     if (typeof navigator.vibrate === 'function' && !IOS) {
       navigator.vibrate(pattern);
@@ -214,7 +295,8 @@ export function filesOf(name: SampleName, v: Venue = venue): string[] {
   return Array.isArray(f) ? f : f[v];
 }
 
-let venue: Venue = pick<Venue>({ nba: 'arena', nfl: 'stadium', soccer: 'pitch' });
+const defaultVenue = pick<Venue>({ nba: 'arena', nfl: 'stadium', soccer: 'pitch' });
+let venue: Venue = defaultVenue;
 const buffers = new Map<string, AudioBuffer>();
 const pending = new Map<string, Promise<void>>();
 // a file that wouldn't load (offline before it was cached) is tried again after a while
@@ -294,7 +376,7 @@ function busOf(c: AudioContext): AudioNode {
     comp.release.value = 0.25;
     bus = c.createGain();
     bus.gain.value = REC_GAIN;
-    bus.connect(comp).connect(c.destination);
+    bus.connect(comp).connect(output(c));
   }
   return bus;
 }
@@ -336,6 +418,7 @@ export function sample(name: SampleName, opts: { gain?: number; rate?: number; a
     g.gain.value = Math.max(0, d.gain * (opts.gain ?? 1) * (1 + (Math.random() * 2 - 1) * v));
     src.connect(g).connect(busOf(c));
     src.start(c.currentTime + (opts.at ?? 0), opts.offset ?? 0);
+    if (name !== 'unseal' && name !== 'arrival') track(src);
     return { src, gain: g };
   } catch {
     return null;
@@ -346,19 +429,38 @@ export function sample(name: SampleName, opts: { gain?: number; rate?: number; a
    another only plays if it's bigger, so a score that both cheers and swells the crowd cheers once. */
 let reactAt = -9;
 let reactSize = 0;
-const reactions = new Set<{ src: AudioBufferSourceNode; gain: GainNode }>();
+let lastReaction: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+function fadeReaction(c: AudioContext, fade: number) {
+  const old = lastReaction;
+  lastReaction = null;
+  if (!old) return;
+  try {
+    const t = c.currentTime;
+    old.gain.gain.cancelScheduledValues(t);
+    old.gain.gain.setTargetAtTime(0, t, Math.max(0.001, fade / 4));
+    old.src.stop(t + fade);
+  } catch { /* ended */ }
+}
 
 function react(name: 'cheer' | 'roar' | 'ooh' | 'groan', size: number, gain = 1, hold = 0): boolean {
   const c = ac();
   if (!c) return false;
   const now = c.currentTime;
   if (now - reactAt < 0.7 && size < reactSize + 0.4) return true;
-  const n = sample(name, { gain });
-  if (!n) return false;
+  // The same spacing rule applies to synthesized stand-ins, including
+  // during the first play before recordings have decoded. Give the ball
+  // and body contact the first instant, then let the stands answer.
   reactAt = now;
   reactSize = size;
-  reactions.add(n);
-  n.src.onended = () => reactions.delete(n);
+  const lag = name === 'cheer' ? 0.09 : name === 'roar' ? 0.065 : 0.035;
+  const n = sample(name, { gain, at: lag });
+  if (!n) return false;
+  fadeReaction(c, 0.18);
+  lastReaction = n;
+  n.src.onended = () => {
+    foreground.delete(n.src);
+    if (lastReaction === n) lastReaction = null;
+  };
   if (hold) {
     // a short one: the crowd settles before the recording would
     n.gain.gain.setTargetAtTime(0.0001, now + hold, 0.35);
@@ -457,7 +559,13 @@ export const sfx = {
     noise(0.12, { gain: 0.1, freq: 600 });
     vibrate(24);
   },
-  whoosh: () => noise(0.22, { gain: 0.05, freq: 1800 }),
+  whoosh: () => {
+    // Leave space for a short throw to arrive in the receiver's hands.
+    if (bed?.venue === 'stadium') {
+      noise(0.14, { gain: 0.047, freq: 1450 });
+      tone(480, 0.12, { gain: 0.014, slide: 0.52 });
+    } else noise(0.22, { gain: 0.05, freq: 1800 });
+  },
   /** a value adding onto the team rating: each one a step higher */
   count: (i: number) => tone(523 * Math.pow(2, i / 6), 0.09, { type: 'triangle', gain: 0.07 }),
 
@@ -485,24 +593,29 @@ export const sfx = {
   },
   /** soccer's full time: the long whistle (the short one where it isn't loaded) */
   fulltime: () => {
-    if (sample('fulltime')) return;
-    sfx.whistle();
+    const long = sample('fulltime');
+    if (long) whistleAt = long.src.context.currentTime;
+    else sfx.whistle();
   },
   /** soccer: the ball off the turf */
   bounce: (at = 0) => {
-    sample('bounce', { at });
+    if (!sample('bounce', { at }) && venue === 'pitch') tone(152, 0.072, { at, slide: 0.67, gain: 0.09 });
   },
   /** the game is on: a referee's whistle */
   whistle: () => {
+    const c = ac();
+    if (!c || c.currentTime - whistleAt < 0.32) return;
+    // Flags and offsides both have an immediate and an end-of-play call.
+    whistleAt = c.currentTime;
     if (sample('whistle')) return;
     tone(2900, 0.28, { type: 'sine', gain: 0.05 });
     tone(2960, 0.28, { type: 'sine', gain: 0.04 });
   },
   /** we scored: a quick rising sting and the crowd */
   scoreUs: (big = false) => {
-    tone(784, 0.08, { type: 'triangle', gain: 0.07 });
-    tone(1175, 0.12, { type: 'triangle', gain: 0.07, at: 0.06 });
-    if (!cheer(big ? 0.9 : 0.5)) noise(big ? 0.9 : 0.45, { gain: big ? 0.07 : 0.04, freq: 900 });
+    tone(784, 0.08, { type: 'triangle', gain: 0.055, at: 0.035 });
+    tone(1175, 0.12, { type: 'triangle', gain: 0.055, at: 0.095 });
+    if (!cheer(big ? 0.9 : 0.5)) noise(big ? 0.9 : 0.45, { gain: big ? 0.07 : 0.04, freq: 900, at: 0.09 });
     if (big) vibrate([18, 40, 18]);
   },
   /** they scored: a low thud */
@@ -514,8 +627,8 @@ export const sfx = {
   /** a stadium on its feet */
   roar: () => {
     if (!react('roar', 1.5)) {
-      noise(1.6, { gain: 0.09, freq: 700 });
-      noise(1.2, { gain: 0.05, freq: 1600, at: 0.1 });
+      noise(1.6, { gain: 0.09, freq: 700, at: 0.065 });
+      noise(1.2, { gain: 0.05, freq: 1600, at: 0.165 });
     }
     vibrate([30, 50, 30, 50, 60]);
   },
@@ -528,7 +641,7 @@ export const sfx = {
 
   /** the crowd cheers a play: 0.35 a nice one .. 1 a big one (quieter plays only lift the crowd) */
   cheer: (x = 0.7) => {
-    if (!cheer(x) && x >= 0.35) noise(0.5 + x * 0.4, { gain: 0.03 + x * 0.04, freq: 900 });
+    if (!cheer(x) && x >= 0.35) noise(0.5 + x * 0.4, { gain: 0.03 + x * 0.04, freq: 900, at: 0.09 });
   },
   /** the crowd's "oooh": a block, a broken ankle, a near thing */
   ooh: () => {
@@ -589,15 +702,28 @@ export const sfx = {
   },
   /** the ball into hands */
   catch: () => {
-    if (!sample('catch')) noise(0.04, { gain: 0.09, freq: 1600 });
+    // The same two samples serve three sports. Keep a basketball catch
+    // sharp, add a glove snap in football and soften a first touch on grass.
+    const pitch = bed?.venue === 'pitch';
+    if (!sample('catch', pitch ? { rate: 0.88, gain: 0.63 } : {})) noise(0.04, { gain: 0.09, freq: pitch ? 1150 : 1600 });
+    if (pitch) tone(213, 0.074, { gain: 0.046, slide: 0.63 });
+    if (bed?.venue === 'stadium') noise(0.029, { gain: 0.055, freq: 2600 });
+    spaceForContact();
     vibrate(10);
   },
   /** pads and helmets: strength 0 (a wrap-up) .. 1 (a big hit) */
   hit: (strength = 0.5) => {
     const s = Math.max(0, Math.min(1, strength));
-    if (!sample('hit', { variant: s < 0.35 ? 0 : s < 0.75 ? 1 : 2, gain: 0.75 + s * 0.4 })) {
+    const c = ac();
+    if (c && s >= 0.75) heavyAt = c.currentTime;
+    if (s >= 0.5) spaceForContact();
+    const snap = bed?.venue === 'stadium' && s < 0.25;
+    if (!sample('hit', { variant: s < 0.35 ? 0 : s < 0.75 ? 1 : 2, gain: snap ? 0.62 : 0.75 + s * 0.4, rate: snap ? 1.16 : 1 })) {
       tone(140, 0.12, { type: 'triangle', gain: 0.18 + s * 0.08, slide: 0.6 });
       noise(0.06, { gain: 0.05 + s * 0.03, freq: 2500 });
+    } else if (s >= 0.75) {
+      // A little low-mid weight still comes through small phone speakers.
+      tone(194, 0.12, { type: 'triangle', gain: 0.065, slide: 0.5 });
     }
     vibrate(Math.round(12 + s * 24));
   },
@@ -607,12 +733,21 @@ export const sfx = {
   },
   /** a tackle: the hit, then both of them on the ground */
   tackle: (strength = 0.5) => {
+    // The NFL engine emits both bighit and tackle on the same frame.
+    // The first already scheduled a stronger strike and landing.
+    if (bed?.venue === 'stadium' && ctx && strength < 0.75 && ctx.currentTime - heavyAt < 0.07) return;
     sfx.hit(strength);
     sfx.thud(0.16 + Math.random() * 0.06);
   },
   /** boot on ball (at: seconds from now, for the leg to come through) */
   kick: (at = 0) => {
-    if (!sample('kick', { at })) tone(110, 0.1, { type: 'sine', gain: 0.25, slide: 0.6, at });
+    if (!sample('kick', { at })) {
+      tone(173, 0.095, { type: 'triangle', gain: 0.17, slide: 0.57, at });
+      noise(0.027, { gain: 0.053, freq: 2400, at });
+    } else if (bed?.venue === 'pitch') {
+      tone(208, 0.083, { gain: 0.044, slide: 0.61, at });
+    }
+    if (!at) spaceForContact();
   },
   /** the stadium horn */
   horn: () => {
@@ -622,11 +757,13 @@ export const sfx = {
   },
   /** six points: the horn and the stadium (the sting stands in until the horn's loaded) */
   touchdown: () => {
-    if (!sample('horn')) {
+    spaceForContact();
+    if (!sample('horn', { at: 0.045, gain: 0.88 })) {
       tone(784, 0.08, { type: 'triangle', gain: 0.07 });
       tone(1175, 0.12, { type: 'triangle', gain: 0.07, at: 0.06 });
     }
-    if (!react('roar', 1.5)) noise(0.9, { gain: 0.07, freq: 900 });
+    tone(186, 0.17, { type: 'triangle', gain: 0.078, slide: 0.49 });
+    if (!react('roar', 1.5)) noise(0.9, { gain: 0.07, freq: 900, at: 0.065 });
     vibrate([18, 40, 18]);
   },
 };
@@ -638,6 +775,7 @@ export const sfx = {
 
 interface Bed {
   out: GainNode;
+  focus: GainNode;
   nodes: AudioScheduledSourceNode[];
   /** gain at level 1 */
   max: number;
@@ -646,14 +784,55 @@ interface Bed {
 }
 
 let bed: Bed | null = null;
+let wantedVenue: Venue | null = null;
 let crowdLevel = 0.3;
+
+/** Let an impact speak before the crowd rises. The match's own crowd
+ * automation still controls the level underneath this short 4 dB dip. */
+function spaceForContact() {
+  if (!bed || !ctx || !soundOn || hidden()) return;
+  const gain = bed.focus.gain;
+  const t = ctx.currentTime;
+  gain.cancelScheduledValues(t);
+  gain.setTargetAtTime(0.63, t, 0.008);
+  gain.setTargetAtTime(1, t + 0.062, 0.09);
+}
+
+/** Two quiet early reflections give the existing mono recordings width
+ * on headphones. Keep most of the sound centered for phone speakers.
+ * A single crowd loop uses this graph for the entire match. */
+function stands(c: AudioContext, out: GainNode, v: Venue): GainNode {
+  const focus = c.createGain();
+  focus.gain.value = 1;
+  const master = busOf(c);
+  out.connect(focus).connect(master);
+  if (typeof c.createDelay !== 'function' || typeof c.createChannelMerger !== 'function') return focus;
+  try {
+    const wet = c.createGain();
+    wet.gain.value = 0.085;
+    const channels = c.createChannelMerger(2);
+    const left = c.createDelay(0.08), right = c.createDelay(0.08);
+    const times = { arena: [0.017, 0.029], stadium: [0.037, 0.057], pitch: [0.03, 0.047] }[v];
+    left.delayTime.value = times[0];
+    right.delayTime.value = times[1];
+    focus.connect(left).connect(channels, 0, 0);
+    focus.connect(right).connect(channels, 0, 1);
+    channels.connect(wet).connect(master);
+  } catch { /* The direct path also works on older WebKit. */ }
+  return focus;
+}
+
 const CROWD_MAX = 0.11;
 const CROWD_REC_MAX = 0.42;
 // the loop files are 10 s of crowd, then their first 0.6 s again: loop 0.3 .. 10.3 s
 const LOOP_FROM = 0.3;
 const LOOP_LEN = 10;
 
-function synthBed(c: AudioContext, v: Venue): Bed {
+// Reuse the stereo noise until the venue decodes. Pause and resume on
+// an offline phone should not have to synthesize 288,000 samples again.
+let murmurBuffer: AudioBuffer | null = null;
+function standbyCrowd(c: AudioContext) {
+  if (murmurBuffer) return murmurBuffer;
   const len = c.sampleRate * 3;
   const buf = c.createBuffer(2, len, c.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
@@ -674,8 +853,13 @@ function synthBed(c: AudioContext, v: Venue): Bed {
       d[len - 1 - i] *= k;
     }
   }
+  murmurBuffer = buf;
+  return buf;
+}
+
+function synthBed(c: AudioContext, v: Venue): Bed {
   const src = c.createBufferSource();
-  src.buffer = buf;
+  src.buffer = standbyCrowd(c);
   src.loop = true;
   const lo = c.createBiquadFilter();
   lo.type = 'bandpass';
@@ -698,13 +882,16 @@ function synthBed(c: AudioContext, v: Venue): Bed {
   out.gain.value = 0.0001;
   src.connect(lo).connect(murmur);
   src.connect(hi).connect(hiGain).connect(murmur);
-  murmur.connect(out).connect(c.destination);
+  const focus = c.createGain();
+  focus.gain.value = 1;
+  murmur.connect(out).connect(focus).connect(output(c));
   src.start();
   lfo.start();
-  return { out, nodes: [src, lfo], max: CROWD_MAX, recorded: false, venue: v };
+  return { out, focus, nodes: [src, lfo], max: CROWD_MAX, recorded: false, venue: v };
 }
 
 function recordedBed(c: AudioContext, buf: AudioBuffer, v: Venue): Bed {
+  murmurBuffer = null;
   const src = c.createBufferSource();
   src.buffer = buf;
   src.loop = true;
@@ -712,10 +899,11 @@ function recordedBed(c: AudioContext, buf: AudioBuffer, v: Venue): Bed {
   src.loopEnd = Math.min(buf.duration, LOOP_FROM + LOOP_LEN);
   const out = c.createGain();
   out.gain.value = 0.0001;
-  src.connect(out).connect(busOf(c));
+  src.connect(out);
+  const focus = stands(c, out, v);
   // start somewhere in the loop, so it isn't the same crowd every game
   src.start(c.currentTime, LOOP_FROM + Math.random() * (src.loopEnd - LOOP_FROM));
-  return { out, nodes: [src], max: CROWD_REC_MAX, recorded: true, venue: v };
+  return { out, focus, nodes: [src], max: CROWD_REC_MAX, recorded: true, venue: v };
 }
 
 function newBed(c: AudioContext, v: Venue): Bed | null {
@@ -734,8 +922,9 @@ function fadeOut(b: Bed, c: AudioContext, fade: number) {
   const t = c.currentTime;
   try {
     b.out.gain.cancelScheduledValues(t);
-    b.out.gain.setTargetAtTime(0.0001, t, fade / 3);
-    for (const n of b.nodes) n.stop(t + fade + 0.2);
+    if (fade > 0) b.out.gain.setTargetAtTime(0.0001, t, fade / 3);
+    else b.out.gain.setValueAtTime(0, t);
+    for (const n of b.nodes) n.stop(fade > 0 ? t + fade + 0.2 : t);
   } catch {
     // already stopped
   }
@@ -745,7 +934,7 @@ function fadeOut(b: Bed, c: AudioContext, fade: number) {
 function loaded(file: string) {
   if (file === 'menu') syncMusic();
   const c = ctx;
-  if (!c || !bed || bed.recorded || filesOf('crowd', bed.venue)[0] !== file) return;
+  if (!c || hidden() || !bed || bed.recorded || filesOf('crowd', bed.venue)[0] !== file) return;
   const old = bed;
   const next = newBed(c, old.venue);
   if (!next) return;
@@ -757,14 +946,15 @@ function loaded(file: string) {
 export const crowd = {
   /** the crowd comes in (level 0-1), the arena's for basketball, the stadium's for football */
   start(level = 0.3, v: Venue = venue) {
+    if (bed && bed.venue !== v) crowd.stop(0.5);
+    wantedVenue = venue = v;
+    crowdLevel = level;
     const c = ac();
     if (!c) return;
-    crowdLevel = level;
-    if (bed && bed.venue === v) {
+    if (bed) {
       crowd.level(level);
       return;
     }
-    if (bed) crowd.stop(0.5);
     bed = newBed(c, v);
     if (bed) bed.out.gain.exponentialRampToValueAtTime(Math.max(0.0002, level * bed.max), c.currentTime + 1.2);
   },
@@ -776,34 +966,33 @@ export const crowd = {
     g.cancelScheduledValues(ctx.currentTime);
     g.setTargetAtTime(Math.max(0.0002, crowdLevel * bed.max), ctx.currentTime, 0.5);
   },
-  /** a play: the crowd jumps up (and cheers it), then settles back */
+  /** The crowd rises with play and settles back. Reserve automatic cheers for highlights. */
   swell(x = 1) {
-    if (!bed || !ctx) return;
+    if (!bed || !ctx || hidden()) return;
     const g = bed.out.gain;
     const t = ctx.currentTime;
     const peak = Math.max(crowdLevel, Math.min(1.6, crowdLevel + x)) * bed.max;
     g.cancelScheduledValues(t);
     g.setTargetAtTime(peak, t, 0.06);
     g.setTargetAtTime(Math.max(0.0002, crowdLevel * bed.max), t + 0.5 + x * 0.6, 0.7);
-    cheer(x);
+    // A shot (0.5), contested catch (0.7) and gather or block (0.8)
+    // build anticipation. Their result has its own reaction. A huge
+    // collision draws surprise even when the ball carrier goes down.
+    if (x >= 0.9) {
+      if (bed.venue === 'stadium' && t - heavyAt < 0.07) sfx.ooh();
+      else sfx.cheer(x);
+    }
   },
   stop(fade = 0.8) {
+    wantedVenue = null;
     const b = bed;
     bed = null;
     if (!ctx) return;
     if (b) fadeOut(b, ctx, fade);
-    // and the cheers still ringing out
-    const t = ctx.currentTime;
-    for (const r of reactions) {
-      try {
-        r.gain.gain.cancelScheduledValues(t);
-        r.gain.gain.setTargetAtTime(0.0001, t, fade / 3);
-        r.src.stop(t + fade + 0.2);
-      } catch {
-        // already stopped
-      }
-    }
-    reactions.clear();
+    fadeReaction(ctx, fade);
+    reactAt = -9;
+    reactSize = 0;
+    whistleAt = heavyAt = -1;
   },
 };
 
@@ -833,7 +1022,7 @@ function syncMusic() {
     }
     return;
   }
-  if (!loadStarted) return;
+  if (!loadStarted || hidden()) return;
   const audio = buffers.get('menu');
   if (!audio) {
     void loadFile('menu');
@@ -929,6 +1118,8 @@ export const _test = {
   },
   startMusic() { loadStarted = true; syncMusic(); },
   reset() {
+    leaving = false;
+    quietEffects();
     silencePackCues();
     menus = musicAllowed = false;
     syncMusic();
@@ -936,14 +1127,18 @@ export const _test = {
     crowd.stop(0);
     ctx = null;
     bus = null;
+    fader = undefined;
+    murmurBuffer = null;
+    strip = undefined;
     bed = null;
+    wantedVenue = null;
+    venue = defaultVenue;
+    crowdLevel = 0.3;
     buffers.clear();
     pending.clear();
     failed.clear();
     lastFile.clear();
-    reactions.clear();
-    reactAt = -9;
-    reactSize = 0;
+    lastReaction = null;
     queue = Promise.resolve();
     loadStarted = false;
     soundOn = true;
@@ -951,6 +1146,9 @@ export const _test = {
   },
   urls: URLS,
   bed: () => bed,
+  voices: () => foreground.size,
+  pageHidden(hidden: boolean) { leaving = hidden; visibility(); },
+  outputLevel: () => fader?.gain.value,
 };
 
 /** Codex: original, cancellable pack score. No downloads, loops or changes to game audio settings. */
@@ -986,7 +1184,7 @@ export function packSound(cue: 'charge' | 'surge' | 'reveal', premium = false): 
   bus.gain.setValueAtTime(0.0001, now);
   bus.gain.exponentialRampToValueAtTime(premium ? 0.17 : 0.12, now + 0.04);
   bus.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-  filter.connect(bus).connect(c.destination);
+  filter.connect(bus).connect(output(c));
   const freqs = cue === 'reveal' ? [65.4, 130.8, 196, 261.6, 329.6] : cue === 'surge' ? [55, 110, 164.8] : [65.4, 98, 130.8];
   for (const [i, f] of freqs.entries()) {
     const o = c.createOscillator(),
