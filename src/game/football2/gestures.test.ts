@@ -56,6 +56,13 @@ describe('Touch Skills on a phone', () => {
     expect(g.up(3, 265, 604, t + COVER_MS + 33)).toEqual([{ kind: 'cover', on: false }]);
   });
 
+  it('resolves a delayed swipe from the skill button without spinning on a busy frame', () => {
+    const g = new Gestures();
+    g.down(at(1, 291, 695, { ctl: 'A' }), carrying, { pendingA: true });
+    expect(g.tick(t + 355)).toEqual([]);
+    expect(g.up(1, 245, 697, t + 405)).toEqual([{ kind: 'cut', dir: -1 }]);
+  });
+
   it('turns swipe axes with the camera and discards pending skills through a whistle', () => {
     const g = new Gestures();
     const side: Ctx = { ...carrying, touchView: 'side' };

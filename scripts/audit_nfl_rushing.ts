@@ -1,6 +1,9 @@
-// Codex: fixed-seed diagnostics of actual NFL run plays; no profile, economy or online writes.
+// Codex (OpenAI). Fixed-seed diagnostics of actual NFL plays. This writes
+// only to stdout. Set PS_PASS_SAMPLES=64 to include the Astra passing probe.
 import { hashString, rng } from '../src/engine/rng';
-import { lineUp, snap, step } from '../src/game/football2/engine';
+import { flipPlay, lineUp, snap, step, throwToReceiver } from '../src/game/football2/engine';
+import { passRead } from '../src/game/football2/pass-read';
+import { fixtureTeams } from '../src/game/football2/sim-kit';
 import { newGame } from '../src/game/football2/drive';
 import { decide, pilot } from '../src/game/football2/autopilot';
 import { depth } from '../src/game/football2/squad';
@@ -11,7 +14,9 @@ import { NFL_SLOTS } from '../src/ut/squad';
 import { offenseOfSquad, defenseOfSquad, type SquadCards } from '../src/ut/teams';
 const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
 const samples = Number(env.PS_RUN_SAMPLES ?? 80);
-const cards = (await loadCards('nfl')).lines.map((c) => rateCard(c));
+const passSamples = Number(env.PS_PASS_SAMPLES ?? 0);
+if (![samples, passSamples].every((n) => Number.isSafeInteger(n) && n >= 0)) throw Error('Use nonnegative integer sample counts');
+const cards = samples ? (await loadCards('nfl')).lines.map((c) => rateCard(c)) : [];
 function squad(tier: 'silver' | 'gold'): SquadCards {
   const sq: SquadCards = {};
   const used = new Set<string>();
@@ -26,12 +31,12 @@ function squad(tier: 'silver' | 'gold'): SquadCards {
   }
   return sq;
 }
-const fixtures = ['silver', 'gold'].map((t) => {
+const fixtures = (samples ? ['silver', 'gold'] : []).map((t) => {
   const sq = squad(t as 'silver' | 'gold');
   return { name: 'UT ' + t, off: offenseOfSquad(sq, 'run-audit'), def: defenseOfSquad(sq, 'run-audit') };
 });
 const dp = (pos: string, slot: string) => depth(pos, 0.5, 'run-audit', slot);
-fixtures.push({
+if (samples) fixtures.push({
   name: 'draft depth',
   off: {
     qb: dp('QB', 'QB'),
@@ -86,7 +91,7 @@ for (const f of fixtures)
               crossings.push(p.rb.x - p.bx);
             }
           }
-          if (!p.end) throw Error('Unfinished run');
+          if (!p.end || !Number.isFinite(p.end.gain) || !handed) throw Error('Invalid run ' + seed);
           gains.push(p.end.gain);
           if (p.end.kind === 'fumble') fum++;
           if (p.end.kind === 'td') td++;
@@ -113,6 +118,51 @@ for (const f of fixtures)
           tacklers,
         });
       }
+
+// A pinned gold team keeps the read comparison meaningful after rerating
+// cards. Sample the same dropbacks at different times, without a prior
+// suggested receiver or input. This measures the prompt in isolation.
+function passingProbe(n: number) {
+  const { off, def } = fixtureTeams('gold');
+  const calls = ['slants', 'verts', 'flood', 'dagger', 'mesh', 'posts', 'smash', 'curls'] as const;
+  const runs = ['inside', 'power', 'outside'] as const;
+  const mean = (sum: number, count = n) => count ? +(sum / count).toFixed(3) : null;
+  return [1.1, 2.2, 2.65].map((readAt) => {
+    let sacks = 0, catches = 0, ints = 0, yards = 0, heat = 0, tight = 0, attempted = 0;
+    const targets: Record<string, number> = {};
+    for (let i = 0; i < n; i++) {
+      const p = lineUp(off, def, 'pass', calls[i % calls.length], runs[i % runs.length], 35, 26.67, rng(hashString('astra-probe:' + i)));
+      if (i % 2) flipPlay(p);
+      snap(p);
+      p.passType = 'touch';
+      while (!p.end && p.t < readAt) step(p, 1 / 60, null);
+      if (p.end) {
+        if (p.end.kind !== 'sack') throw Error('Unexpected pocket outcome at seed ' + i);
+        sacks++;
+        continue;
+      }
+      const read = passRead(p, 'touch', 10, null);
+      if (!read || !throwToReceiver(p, read.id) || p.ball?.target !== read.id) throw Error('Lost a receiver tap at seed ' + i);
+      const slot = p.bodies[read.id].slot;
+      targets[slot] = (targets[slot] ?? 0) + 1;
+      attempted++;
+      heat += p.pressure;
+      tight += Number(read.tight);
+      while (p.phase === 'air' && p.t < 10) step(p, 1 / 60, null);
+      if (p.phase === 'air') throw Error('Unresolved flight at seed ' + i);
+      if (p.catcher) {
+        catches++;
+        yards += p.catcher.y - p.los;
+      }
+      if (p.events.includes('int')) ints++;
+    }
+    return {
+      readAt, dropbacks: n, sacks, attempted, targets, catches, ints,
+      catchesPerDropback: mean(catches), airYardsPerAttempt: mean(yards, attempted),
+      meanPressure: mean(heat, attempted), tightRate: mean(tight, attempted)
+    };
+  });
+}
 console.log(
   JSON.stringify(
     {
@@ -125,6 +175,7 @@ console.log(
         blockShedding: f.def.dl.map((p) => p.a.BSH),
       })),
       results,
+      passes: passSamples ? passingProbe(passSamples) : undefined,
     },
     null,
     2,

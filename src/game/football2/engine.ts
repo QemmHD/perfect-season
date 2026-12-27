@@ -134,6 +134,13 @@ function routeOf(kind: string, s: number, i: number): { pts: Pt[]; sit?: boolean
           { x: s * 11, y: 25 }
         ]
       };
+    case 'high-drag':
+      return {
+        pts: [
+          { x: i * 2.5, y: 4 },
+          { x: i * 30, y: 6.5 }
+        ]
+      };
     case 'drag':
       return {
         pts: [
@@ -157,7 +164,9 @@ const CONCEPT_ROUTES: Record<Concept, [string, string, string, string, string]> 
   smash: ['curl', 'corner', 'curl', 'out', 'flat'],
   flood: ['go', 'out', 'corner', 'flat', 'check'],
   dagger: ['dig', 'seam', 'curl', 'check', 'flat'],
-  mesh: ['drag', 'drag', 'corner', 'curl', 'swing'],
+  // The two outside receivers cross at different depths. The slot clears
+  // the hook defender, leaving a genuine high-low read against zone.
+  mesh: ['drag', 'corner', 'high-drag', 'curl', 'swing'],
   curls: ['curl', 'flat', 'curl', 'seam', 'flat'],
   posts: ['post', 'curl', 'post', 'drag', 'check']
 };
@@ -201,7 +210,8 @@ function act(b: Body, a: Act, t: number) {
 
 /**
  * Line up a play at the line of scrimmage `los`, the ball at `x` (back to the near hash after a
- * play ends wide). The defense calls man (Cover 1) or zone (Cover 3).
+ * play ends wide). One seeded call, independent of the offense's selection,
+ * shows man (Cover 1) or zone with two or three deep defenders.
  */
 export function lineUp(off: Offense, def: Defense, call: Call, concept: Concept, run: RunPlay, los: number, x: number, rand: () => number, defIQ = 0): Play {
   const bx = clamp(x, HASH_L, HASH_R);
@@ -224,7 +234,9 @@ export function lineUp(off: Offense, def: Defense, call: Call, concept: Concept,
   const Z = add('O', off.wr[1], 'Z', Math.min(FIELD_W - 4, bx + 13), los - 0.5, 'route');
   const TE = add('O', off.te, 'TE', bx + 4.2, los - 0.8, 'route');
   // defense
-  const zone = rand() < 0.4;
+  const shell = rand();
+  const zone = shell < 0.4;
+  const twoHigh = shell < 0.18;
   const dl = [
     add('D', def.dl[0], 'LE', bx - 3.9, los + 1, 'rush'),
     add('D', def.dl[1], 'LDT', bx - 0.9, los + 1, 'rush'),
@@ -238,10 +250,21 @@ export function lineUp(off: Offense, def: Defense, call: Call, concept: Concept,
   const press = (cb: FbPlayer) => (!zone && rand() < rt(cb.a.PRS, 60, 99) ? 1.5 : lerp(7.5, 5, rt(cb.a.MCV)));
   const cb1 = add('D', def.cb[0], 'CB1', X.x, los + press(def.cb[0]), zone ? 'zone' : 'man');
   const cb2 = add('D', def.cb[1], 'CB2', Z.x, los + press(def.cb[1]), zone ? 'zone' : 'man');
-  const fs = add('D', def.s[0], 'FS', bx, los + 14, 'zone');
-  const ss = add('D', def.s[1], 'SS', SL.x + 1, los + 8, zone ? 'zone' : 'man');
-  // who covers whom (man), or the zones (Cover 3: corners and the free safety deep thirds, the rest under)
-  if (zone) {
+  const fs = add('D', def.s[0], 'FS', twoHigh ? bx + 8 : bx, los + (twoHigh ? 13 : 14), 'zone');
+  const ss = add('D', def.s[1], 'SS', twoHigh ? bx - 8 : SL.x + 1, los + (twoHigh ? 13 : 8), zone ? 'zone' : 'man');
+  if (twoHigh) {
+    // Two visible safeties, with the corners sitting on the flats.
+    // Stress the middle seam or layer a corner route above a short out.
+    fs.zone = { x: bx + 9, y: los + 18 };
+    ss.zone = { x: bx - 9, y: los + 18 };
+    cb1.zone = { x: X.x - 2, y: los + 6 };
+    cb2.zone = { x: Z.x + 2, y: los + 6 };
+    lbW.zone = { x: bx - 7, y: los + 9 };
+    lbS.zone = { x: bx + 7, y: los + 9 };
+    lbM.job = 'zone';
+    lbM.zone = { x: bx, y: los + 10 };
+  } else if (zone) {
+    // Cover 3 has the corners and free safety in deep thirds.
     cb1.zone = { x: Math.max(6, X.x - 1), y: los + 18 };
     cb2.zone = { x: Math.min(FIELD_W - 6, Z.x + 1), y: los + 18 };
     fs.zone = { x: FIELD_W / 2, y: los + 20 };
@@ -256,7 +279,7 @@ export function lineUp(off: Offense, def: Defense, call: Call, concept: Concept,
     lbW.mark = rb.id;
     fs.zone = { x: FIELD_W / 2, y: los + 18 };
   }
-  lbM.mark = rb.id;
+  if (!twoHigh) lbM.mark = rb.id;
   // the rush: each lineman against his blocker; when he beats him depends on his moves against the pass block
   const blockerOf = [ol[0], ol[1], ol[3], ol[4]];
   dl.forEach((d, i) => {
@@ -300,6 +323,7 @@ export function lineUp(off: Offense, def: Defense, call: Call, concept: Concept,
   // pass protection / edge rushers: the win comes later against a wall, sooner for an edge threat
   dl.forEach((d, i) => {
     const blk = blockerOf[i];
+    if (call === 'pass') d.winAt = Math.max(1.6, d.winAt - 0.08 * defIQ);
     if (on(blk, 'pocket-wall')) d.winAt += 0.35;
     if (on(d, 'edge-threat')) d.winAt = Math.max(1.6, d.winAt - 0.35);
   });
@@ -350,7 +374,7 @@ export function lineUp(off: Offense, def: Defense, call: Call, concept: Concept,
     // secondaries (AWR, PRC) bust less, and so does a harder defense, but never not at all: it's a
     // real source of big plays for any offense (the weaker one included), and the pilot or the
     // player still has to see it and hit it.
-    const cover = zone ? [cb1, cb2, fs] : [cb1, cb2, ss, lbS, lbW];
+    const cover = twoHigh ? [ss, fs] : zone ? [cb1, cb2, fs] : [cb1, cb2, ss, lbS, lbW];
     const smarts = (b: Body) => 0.5 * rt(b.p.a.AWR, 45, 99) + 0.5 * rt(b.p.a.PRC, 45, 99);
     const iq = cover.reduce((n, b) => n + smarts(b), 0) / cover.length;
     if (rand() < clamp(lerp(0.075, 0.025, iq) * (1 - 0.4 * defIQ), 0.012, 0.1)) {
@@ -433,8 +457,39 @@ export function rushWinAt(d: FbPlayer, blk: FbPlayer, rand: () => number, inside
 
 /** when an even pass rusher beats his man, on average (seconds after the snap) */
 export const WIN_AT = 3.05;
-/** how close (yards in front of the quarterback) the pocket has closed when a rusher wins */
-const POCKET = 4.2;
+
+/**
+ * Protection is anchored at the snap. Each tackle rides one end around the
+ * launch point and the guards protect separate inside shoulders. A quarterback
+ * drifting away no longer tows every engaged pair behind him. This leaves room
+ * to step up against a speed rush, with the risk of stepping into a bull rush.
+ */
+function rushLane(p: Play, b: Body, dt: number) {
+  const side = (b.slot === 'LE' || b.slot === 'LDT' ? -1 : 1) * (p.direction ?? 1);
+  const edge = b.slot === 'LE' || b.slot === 'RE';
+  const k = clamp(p.t / b.winAt, 0, 1);
+  const bend = edge ? 3.75 + 0.85 * Math.sin(Math.PI * k) - 0.65 * k : 1.05 + 0.32 * k;
+  const drive = edge ? 5.65 + 0.55 * rt(b.p.a.FMV) : 1.45 + 0.74 * rt(b.p.a.PMV);
+  const x = p.bx + side * bend;
+  const y = p.los + lerp(0.34, -drive, k);
+  steerTo(b, x, y, edge ? 4.4 : 2.4, dt);
+}
+
+/** One source for both throw accuracy and the directional pressure arc. */
+export function pocketThreat(p: Play): { defender: Body; pressure: number } | null {
+  if (p.carrier !== p.qb || p.phase !== 'drop' || p.call !== 'pass') return null;
+  let nearest = 6;
+  let defender: Body | null = null;
+  for (const d of p.bodies) {
+    if (d.side !== 'D' || d.job !== 'rush' || p.t < d.stunUntil) continue;
+    const gap = dist(d, p.qb) + Math.max(0, d.winAt - p.t) * 2.65;
+    if (gap < nearest) {
+      defender = d;
+      nearest = gap;
+    }
+  }
+  return defender && { defender, pressure: clamp((6 - nearest) / 4.8, 0, 1) };
+}
 
 /** The ball's speed in the air (yards a second): a strong arm gets it there sooner, On Fire sooner still. */
 function throwSpeed(p: Play) {
@@ -626,6 +681,31 @@ function pocketPull(p: Play, steer: RunInput): Pt | null {
 }
 
 /**
+ * A QB rolling beyond a tackle needs a receiver to work back to his side.
+ * The nearest short route breaks toward the boundary once. Keep any deep
+ * route above the outlet and let man/zone coverage react to that actual cut.
+ */
+function findOutlet(p: Play) {
+  const side = Math.sign(p.qb.x - p.bx);
+  const x = clamp(p.qb.x + side * 8, 2, FIELD_W - 2);
+  const y = Math.min(p.los + 5, 102);
+  let best: Body | null = null;
+  let cost = Infinity;
+  for (const b of p.bodies) {
+    if (b.job !== 'route' || b.y > y + 5) continue;
+    const gap = Math.hypot(b.x - x, b.y - y);
+    if (gap < cost) {
+      best = b;
+      cost = gap;
+    }
+  }
+  if (!best) return;
+  best.route = [{ x, y }];
+  best.sit = true;
+  p.outlet = best.id;
+}
+
+/**
  * Throw it away (nfl-2): only from outside the tackle box (inside it, there's no throwaway: he has
  * to make a play). The ball sails three yards past the near sideline beyond the line, nobody plays
  * it, it can't be intercepted, and the down is an incompletion.
@@ -731,6 +811,31 @@ export function windupOf(b: Body) {
   return lerp(0.4, 0.24, rt(((b.p.a.TAK ?? 60) + (b.p.a.PUR ?? b.p.a.TAK ?? 60)) / 2, 45, 99));
 }
 
+/** The blocker has to be there. A stale timer must never hold a defender. */
+function engagedWith(p: Play, d: Body) {
+  if (p.t >= d.heldUntil || d.blocker === undefined) return null;
+  const o = p.bodies[d.blocker];
+  if (!o || o.side !== 'O' || o === p.carrier || o === p.qb || p.t < o.stunUntil) return null;
+  // The initial tackle-to-end split closes on the first steps of the snap.
+  const reach = d.mark === d.blocker && p.call === 'run' ? 1.6 + 1.2 * clamp(1 - p.t / 0.65, 0, 1) : 1.6;
+  return dist(o, d) < reach ? o : null;
+}
+
+/** Pick the nearest live threat. A defender pinned by the line cannot tackle. */
+export function nearestTackler(p: Play, c: Body) {
+  let best: Body | undefined;
+  let distance = Infinity;
+  for (const d of p.bodies) {
+    if (d.side !== 'D' || p.t < d.stunUntil || engagedWith(p, d)) continue;
+    const gap = (d.x - c.x) ** 2 + (d.y - c.y) ** 2;
+    if (gap < distance) {
+      best = d;
+      distance = gap;
+    }
+  }
+  return best;
+}
+
 /**
  * A move with the ball: a juke (a cut away from the nearest tackler), a spin, a stiff arm or a
  * truck (lowering the shoulder). Each works by the runner's rating for it, less when he's tired
@@ -739,12 +844,12 @@ export function windupOf(b: Body) {
 export function moveWithBall(p: Play, kind: Move, dir = 0) {
   const c = p.carrier;
   if (!c || p.phase !== 'run' || p.t < p.moveReady || p.covered || p.down) return;
-  const near = p.bodies.filter((b) => b.side === 'D').sort((a, b) => dist(a, c) - dist(b, c))[0];
-  const away = near ? Math.sign(c.x - near.x) || 1 : 1;
+  const near = dir ? undefined : nearestTackler(p, c);
+  const away = c.x < 3 ? 1 : c.x > FIELD_W - 3 ? -1 : (near && Math.sign(c.x - near.x)) || p.direction || 1;
   const eff = (0.35 + 0.65 * p.stamina) * Math.pow(REPEAT, p.used[kind] ?? 0);
   p.used[kind] = (p.used[kind] ?? 0) + 1;
   p.stamina = Math.max(0, p.stamina - DRAIN[kind]);
-  p.move = { kind, at: p.t, until: p.t + (kind === 'juke' ? 0.32 : kind === 'spin' ? 0.42 : 0.5), dir: dir || away, eff, x: c.x, y: c.y, vx: c.vx, vy: c.vy };
+  p.move = { kind, at: p.t, until: p.t + (kind === 'juke' ? 0.32 : kind === 'spin' ? 0.42 : 0.5), dir: Math.sign(dir) || away, eff, x: c.x, y: c.y, vx: c.vx, vy: c.vy };
   p.moveReady = p.t + (kind === 'juke' ? 1 : 1.3);
   act(c, kind === 'juke' ? 'juke' : kind === 'spin' ? 'spin' : kind === 'stiff' ? 'stiff' : 'truck', p.t);
   p.events.push('move:' + kind);
@@ -870,6 +975,33 @@ function runStep(p: Play, b: Body, input: Pt, magnitude: number, speed: number, 
 }
 
 /**
+ * Plant, cross the defender's face, then exit. Both legs of the move cost
+ * time. Preserve incoming momentum and give the stick back on the exit so
+ * the next cut can already be lined up before the animation finishes.
+ */
+function skillStep(p: Play, b: Body, m: NonNullable<Play['move']>, steer: RunInput, sp: number, dt: number) {
+  const spin = m.kind === 'spin';
+  const k = (p.t - m.at) / (m.until - m.at);
+  const skill = rt(spin ? b.p.a.SPM : b.p.a.JKM, 40, 99);
+  const balance = 0.46 * rt(b.p.a.AGI, 40, 99) + 0.54 * skill;
+  const exit = clamp((k - (spin ? 0.49 : 0.59)) * 2.6, 0, 1);
+  const width = (spin ? 0.52 : 0.95) * lerp(0.72, 1, balance) * lerp(0.47, 1, m.eff);
+  const stick = typeof steer === 'object' && steer && Number.isFinite(steer.x + steer.y) ? steer : null;
+  const fwd = m.vy < -2 ? -1 : 1;
+  const x = lerp(m.dir * width, stick?.x ?? 0, exit);
+  const y = lerp(fwd * (spin ? 0.54 : 0.46), stick?.y ?? fwd, exit);
+  const scale = sp / Math.max(1, Math.hypot(x, y));
+  const dx = x * scale - b.vx;
+  const dy = y * scale - b.vy;
+  const plant = lerp(spin ? 30 : 40, spin ? 45 : 59, balance) * lerp(0.7, 1, m.eff);
+  const push = lerp(19, 34, rt(b.p.a.ACC, 40, 99));
+  const a = lerp(plant, push, exit * 0.65);
+  const impulse = Math.min(1, a * dt / Math.max(0.001, Math.hypot(dx, dy)));
+  b.vx += dx * impulse;
+  b.vy += dy * impulse;
+}
+
+/**
  * Advance the play by dt. A vector directly controls both field axes, including stopping/backward.
  * A numeric across-field target is the pilot's lane. Null follows a designed run's lane, and carries
  * any other ball carrier on his momentum (see RunInput).
@@ -926,12 +1058,8 @@ export function step(p: Play, dt: number, steer: RunInput) {
     }
   }
 
-  // pressure: the nearest free rusher to the quarterback
-  if (p.carrier === qb && p.phase === 'drop') {
-    let near = 99;
-    for (const b of p.bodies) if (b.side === 'D' && b.job === 'rush') near = Math.min(near, dist(b, qb) + Math.max(0, b.winAt - t) * 2);
-    p.pressure = clamp(1 - (near - 1.2) / 4, 0, 1);
-  } else p.pressure = 0;
+  p.pressure = pocketThreat(p)?.pressure ?? 0;
+  if (p.phase === 'drop' && p.call === 'pass' && t >= 1.1 && p.outlet === undefined && outsideBox(p)) findOutlet(p);
 
   if (p.queuedReceiver !== undefined && t >= THROW_READY) {
     const id = p.queuedReceiver;
@@ -975,12 +1103,8 @@ export function step(p: Play, dt: number, steer: RunInput) {
       const stretching = followingRun && p.run === 'outside' && (p.direction ?? 1) * (p.hole - b.x) > 0.8;
       const landmark = stretching ? { x: p.hole, y: p.los - 0.1 } : null;
       const aim = typeof steer === 'number' ? steer : followingRun ? p.hole : null;
-      if (m?.kind === 'juke') {
-        b.vx = m.dir * sp * (0.8 + 0.35 * m.eff);
-        b.vy = sp * 0.45;
-      } else if (m?.kind === 'spin') {
-        b.vx *= 0.9;
-        b.vy = sp * 0.6;
+      if (m?.kind === 'juke' || m?.kind === 'spin') {
+        skillStep(p, b, m, steer, sp, dt);
       } else if (manual) {
         runStep(p, b, steer, strength, sp, dt);
       } else if (steer === null && !(p.call === 'run' && b === p.rb)) {
@@ -1033,7 +1157,7 @@ export function step(p: Play, dt: number, steer: RunInput) {
   if (p.phase === 'run')
     for (const d of p.bodies) {
       if (d.side !== 'D' || t >= d.heldUntil || t < d.stunUntil) continue;
-      const o = p.bodies.find((o) => o.id === d.blocker && o.side === 'O' && o !== carrier && o !== qb);
+      const o = engagedWith(p, d);
       if (!o) continue;
       const dx = d.x - o.x,
         dy = d.y - o.y,
@@ -1049,6 +1173,9 @@ export function step(p: Play, dt: number, steer: RunInput) {
     }
   // the quarterback the stick took past the line of scrimmage is a runner now (no button needed)
   if (p.phase === 'drop' && p.call === 'pass' && p.carrier === qb && p.spot && qb.y > p.los) scramble(p);
+  // Drifting out with the ball is a loss, including a safety at your own goal.
+  if (p.phase === 'drop' && p.call === 'pass' && p.carrier === qb &&
+    (qb.x < 0.2 || qb.x > FIELD_W - 0.2 || qb.y <= -10)) endPlay(p, 'out', qb, 'OUT OF BOUNDS');
   if (p.phase === 'run' && carrier && p.down && t >= p.down.until && carrier.y < 100) endPlay(p, 'tackle', carrier, p.down.kind === 'slide' ? 'QB SLIDES' : 'DIVES FORWARD');
   if (p.phase === 'run' && carrier) {
     if (carrier.y >= 100) endPlay(p, 'td', carrier, 'TOUCHDOWN');
@@ -1095,11 +1222,38 @@ function offense(p: Play, b: Body, dt: number, pull: Pt | null) {
     // the center climbs to the middle linebacker and the tight end takes the strong-side one
     const climbTo = p.call === 'run' ? (b.slot === 'C' ? 'MLB' : b.slot === 'TE' ? 'SLB' : null) : null;
     const climb = climbTo ? p.bodies.find((d) => d.slot === climbTo && t >= d.stunUntil) : undefined;
+    const line = isLine(b);
+    const passPro = line && p.call === 'pass' && p.phase !== 'run';
+    // A tackle giving ground in pass protection can't also chase a
+    // linebacker. The center stays home inside the pocket to help.
+    if (passPro) {
+      const man = p.bodies.find((d) => d.mark === b.id && d.job === 'rush' && t < d.winAt);
+      if (man || b.slot === 'C') {
+        if (man) {
+          const tackle = b.slot === 'LT' || b.slot === 'RT';
+          const inside = Math.sign(p.bx - man.x);
+          steerTo(b, man.x + inside * (tackle ? 0.86 : 0.2), man.y - (tackle ? 0.8 : 1.06), tackle ? 4.3 : 2.6, dt);
+        } else steerTo(b, p.bx, p.los - 1.7, 2, dt);
+        act(b, 'block', t);
+        move(b, dt);
+        return;
+      }
+    }
     // Keep each tackle/guard on the front defender he was assigned at the snap. Nearest-man
     // selection let both guards chase one DT while another defender escaped untouched.
-    const assigned = p.call === 'run' && isLine(b) && !climbTo ? p.bodies.find((d) => d.side === 'D' && d.mark === b.id && t < d.heldUntil) : undefined;
-    const target = assigned ?? climb ?? p.bodies.filter((d) => d.side === 'D' && t >= d.stunUntil && d.y > b.y - 2.5).sort((a1, a2) => dist(a1, b) - dist(a2, b))[0];
-    const line = isLine(b);
+    const assigned = t < b.heldUntil ? p.bodies.find((d) => d.blocker === b.id && t < d.heldUntil && t >= d.stunUntil) : undefined;
+    let target = assigned ?? climb;
+    if (!target) {
+      let best = Infinity;
+      for (const d of p.bodies) {
+        if (d.side !== 'D' || t < d.stunUntil || d.y <= b.y - 2.5) continue;
+        const gap = (d.x - b.x) ** 2 + (d.y - b.y) ** 2;
+        if (gap < best) {
+          best = gap;
+          target = d;
+        }
+      }
+    }
     if (target) {
       const d = dist(target, b);
       if (d < 1.3 && target.heldUntil < t && b.heldUntil < t && (p.call === 'run' || p.phase === 'run' || !line)) {
@@ -1117,18 +1271,43 @@ function offense(p: Play, b: Body, dt: number, pull: Pt | null) {
         target.heldUntil = t + hold;
         target.blocker = b.id;
         b.heldUntil = t + hold + 1.2;
+        // Pads meet. Remove closing speed along the line of contact
+        // before they run through one another. A stronger, heavier lead
+        // blocker absorbs less of the impact and can carry it upfield.
+        const nx = (target.x - b.x) / Math.max(0.01, d);
+        const ny = (target.y - b.y) / Math.max(0.01, d);
+        const closing = (b.vx - target.vx) * nx + (b.vy - target.vy) * ny;
+        if (closing > 0) {
+          const mass = b.p.wt / Math.max(1, b.p.wt + target.p.wt);
+          const share = clamp(mass + (rt(b.p.a.IBL) - shed) * 0.16, 0.33, 0.7);
+          target.vx += nx * closing * share;
+          target.vy += ny * closing * share;
+          b.vx -= nx * closing * (1 - share);
+          b.vy -= ny * closing * (1 - share);
+          // A square fit can also stop the linebacker sliding along the
+          // pads. A receiver's glancing chip barely redirects him.
+          const grip = (line || lead || b.slot === 'TE' ? 0.62 : 0.14) * clamp(1 + (blk - shed) * 0.48, 0.6, 1.3);
+          const slip = ((target.vy - b.vy) * nx - (target.vx - b.vx) * ny) * grip;
+          target.vx += ny * slip * share;
+          target.vy -= nx * slip * share;
+          b.vx -= ny * slip * (1 - share);
+          b.vy += nx * slip * (1 - share);
+        }
         // a pancake: a good impact blocker more often (no cliff at 85)
         if (line && p.rand() < 0.12 * rt(b.p.a.IBL, 70, 99)) {
           target.stunUntil = t + 0.8;
           p.events.push('pancake');
         }
       }
-      const passPro = p.call === 'pass' && p.phase !== 'run';
-      // in pass protection he gives ground to his man, staying between him and the quarterback
-      const man = passPro && line ? p.bodies.find((d) => d.mark === b.id && d.job === 'rush' && t < d.winAt) : undefined;
-      if (man) steerTo(b, man.x + clamp(qb.x - man.x, -0.3, 0.3), man.y - 0.95, 2.4, dt);
-      else if (passPro && line) steerTo(b, b.x + clamp(target.x - b.x, -0.4, 0.4), Math.max(p.los - 2.8, b.y - 0.02), 1.5, dt);
-      else steerTo(b, target.x, target.y - 0.6, speedOf(b.p) * 0.8, dt);
+      if (passPro) steerTo(b, target.x, target.y, 2.5, dt);
+      else {
+        // Climbing to a linebacker, cut him off on the play side first.
+        // Chasing his current position leaves a slow center behind the play.
+        const shoulder = !assigned && climb
+          ? clamp((p.hole - target.x) * 0.42 + target.vx * 0.16, -1.7, 1.7)
+          : assigned && p.call === 'run' && line ? Math.sign(p.hole - target.x) * 0.34 : 0;
+        steerTo(b, target.x + shoulder, target.y - 0.64, speedOf(b.p) * 0.8, dt);
+      }
     } else steerTo(b, b.x, b.y + 1, 3, dt);
     act(b, 'block', t);
     move(b, dt);
@@ -1185,13 +1364,31 @@ function breakRoute(p: Play, b: Body) {
   }
 }
 
+/**
+ * A block can turn the front toward a sideline, open a vertical crease or
+ * give ground. Explicit assignments keep the right guard sealing opposite
+ * shoulders on Inside Zone and Power, including after a pre-snap flip.
+ */
+function runBlock(p: Play, d: Body, o: Body, dt: number) {
+  const outside = (d.slot === 'RDT' && p.run === 'inside') || (d.slot === 'RE' && p.run !== 'outside');
+  const side = (p.direction ?? 1) * (outside ? 1 : -1);
+  const rating = rt(o.p.a.RBK) - rt(d.p.a.BSH);
+  const force = rt(o.p.a.STR) - rt(d.p.a.STR) + (o.p.wt - d.p.wt) / 340;
+  const leverage = clamp((d.x - o.x) * side, -0.9, 0.9);
+  const advantage = clamp(rating * 0.82 + force * 0.64 + leverage * 0.25, -1, 1);
+  const push = 1.05 + 0.57 * advantage;
+  const drive = 0.24 + 1.24 * advantage;
+  steerTo(d, d.x + side * push, d.y + drive, Math.hypot(push, drive), dt, 9);
+}
+
 function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, seenVel: (b: Body, by: Body) => Pt) {
   const t = p.t;
   const qb = p.qb;
   const carrier = p.carrier;
   // A timer cannot pin a defender to an invisible blocker across the field.
-  const blocker = p.bodies.find((o) => o.id === b.blocker && o.side === 'O' && o !== carrier && o !== qb && t >= o.stunUntil);
-  const held = t < b.heldUntil && !!blocker && dist(blocker, b) < 2.8;
+  const blocker = engagedWith(p, b);
+  if (!blocker && b.heldUntil > t) b.heldUntil = t;
+  const held = !!blocker;
   const sp = speedOf(b.p) * (held ? 0.12 : 1) * (t < (b.brokenUntil ?? 0) ? 0.8 : 1);
   // Before the exchange, read the run keys rather than following the back into the mesh as if
   // he were a pass route. The existing PRC/difficulty reaction window still determines the read.
@@ -1206,7 +1403,7 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
       // locked up with a blocker (a wind-up he'd started is off): on a run the line drives him off
       // the ball and away from the hole; otherwise he fights to get off it toward the ball
       b.windAt = Infinity;
-      if (p.call === 'run' && b.job === 'rush') steerTo(b, b.x + (Math.sign(b.x - p.hole) || 1) * 1.2, b.y + 0.3, 1.3, dt);
+      if (p.call === 'run' && b.job === 'rush' && b.mark === blocker.id) runBlock(p, b, blocker, dt);
       else steerTo(b, carrier.x, carrier.y, sp, dt);
       act(b, 'block', t);
       move(b, dt);
@@ -1302,9 +1499,20 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
     // free; on a run he's tied up by the block
     const tx = p.carrier === qb ? qb.x : b.x;
     const ty = p.carrier === qb ? qb.y : b.y;
+    // Backpedalling past the protection or drifting out past a tackle
+    // exposes the edge. No additional roll and no free sack at a distance.
+    const edge = b.slot === 'LE' || b.slot === 'RE';
+    if (p.call === 'pass' && p.carrier === qb && edge && t < b.winAt) {
+      const side = Math.sign(b.x - p.bx);
+      if (qb.y < p.los - DROP_DEPTH - 2.25 || (qb.x - p.bx) * side > BOX_HALF) b.winAt = t;
+    }
     const free = p.call === 'pass' ? t >= b.winAt : !held;
-    if (free) steerTo(b, tx, ty, speedOf(b.p), dt);
-    else if (p.call === 'pass' && p.carrier === qb) steerTo(b, b.x + clamp(tx - b.x, -0.3, 0.3), lerp(p.los + 0.6, qb.y + POCKET, clamp(t / b.winAt, 0, 1)), 1.8, dt);
+    if (free && p.call === 'pass' && p.carrier === qb) {
+      const lead = pursuitTarget(b, qb, { x: qb.vx, y: qb.vy }, sp);
+      steerTo(b, lead.x, lead.y, sp, dt, 16);
+    } else if (free) steerTo(b, tx, ty, speedOf(b.p), dt);
+    else if (p.call === 'pass' && p.carrier === qb) rushLane(p, b, dt);
+    else if (p.call === 'run' && blocker && t > 0.2) runBlock(p, b, blocker, dt);
     else steerTo(b, b.x + clamp(tx - b.x, -0.3, 0.3), Math.max(p.los - 1.4, b.y - 0.4), 0.7, dt);
     act(b, free ? 'rush' : 'block', t);
     move(b, dt);
@@ -1327,11 +1535,14 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
       const threat = deep > 15 && on(m, 'deep-threat');
       if (threat) used(p, m, 'deep-threat');
       const cushion = Math.max(0.8, lerp(2.5, 1.5, cover) - 0.3 * p.defIQ) + (deep > 12 ? lerp(1.2, 0.6, cover) + burn * 0.8 : 0) - (threat ? 0.5 : 0);
-      let ty = Math.max(at.y + cushion, p.los + 0.5);
+      // Open the hips on a vertical stem before the receiver reaches the
+      // cushion. This buys depth against a go but gives up room on a curl.
+      const velocity = seenVel(m, b);
+      const carry = Math.max(0, velocity.y - 2.5) * lerp(0.17, 0.38, cover);
+      let ty = Math.max(at.y + cushion + carry, p.los + 0.5);
       // lined up off him: while he comes up the field the defender keeps his depth and backpedals,
       // never coming downhill into his man; when the route breaks, he drives on it
-      if (m.vy > 2.5 && b.y > ty) ty = Math.min(b.y, at.y + cushion + 7);
-      const velocity = seenVel(m, b);
+      if (velocity.y > 2.5 && b.y > ty) ty = Math.min(b.y, at.y + cushion + 7);
       steerTo(b, at.x + velocity.x * 0.18, ty, sp, dt, lerp(12, 19, cover) + 2 * p.defIQ);
     }
     act(b, 'backpedal', t);
@@ -1344,11 +1555,26 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
     const z = b.zone;
     const read = clamp(rt(b.p.a.ZCV, 45, 99) + 0.15 * p.defIQ, 0, 1);
     const deep = z.y - p.los >= 15;
-    const mine = p.bodies.filter((o) => o.side === 'O' && !isLine(o) && o !== qb && (deep ? Math.abs(o.x - z.x) < 10 && o.y > z.y - 9 : dist(o, z) < 9));
-    const threat = deep ? mine.sort((a1, a2) => a2.y - a1.y)[0] : mine.sort((a1, a2) => dist(a1, z) - dist(a2, z))[0];
+    let threat: Body | undefined;
+    let best = Infinity;
+    for (const o of p.bodies) {
+      if (o.side !== 'O' || o === qb || isLine(o)) continue;
+      // The middle safety must keep his leverage between the seams. A
+      // slightly deeper outside runner shouldn't pull him across the field.
+      const lateral = Math.abs(o.x - z.x);
+      const cost = deep ? lateral * 0.3 - o.y : dist(o, z);
+      if (cost < best && (deep ? lateral < 10 && o.y > z.y - 10 : cost < 9)) {
+        threat = o;
+        best = cost;
+      }
+    }
     if (threat && t > 0.6) {
       const at = seen(threat, b);
-      if (deep) steerTo(b, lerp(z.x, at.x, 0.55 + 0.3 * read), Math.max(at.y + lerp(2.4, 1.6, read), z.y - 2), sp, dt);
+      if (deep) {
+        const v = seenVel(threat, b);
+        const depth = at.y + 2 + Math.max(0, v.y - 1) * lerp(0.21, 0.37, read);
+        steerTo(b, lerp(z.x, at.x + v.x * 0.15, 0.55 + 0.3 * read), Math.max(depth, z.y - 2), sp, dt, 17);
+      }
       else steerTo(b, (at.x + z.x) / 2 + (at.x - z.x) * (0.1 + read * 0.25), Math.max(at.y + lerp(2.3, 1.5, read), p.los + 1), sp, dt);
     } else steerTo(b, z.x, z.y, sp * 0.85, dt);
     act(b, 'backpedal', t);
@@ -1386,10 +1612,19 @@ function tackle(p: Play, d: Body, c: Body) {
   const m = p.move && p.t < p.move.until + 0.15 ? p.move : null;
   d.windAt = Infinity;
   d.dive = null;
-  const help = p.bodies.some((o) => o !== d && o.side === 'D' && p.t >= o.stunUntil && p.t >= o.heldUntil && dist(o, c) < 1.6);
+  const help = p.bodies.some((o) => o !== d && o.side === 'D' && p.t >= o.stunUntil && dist(o, c) < 1.6 && !engagedWith(p, o));
   const tak = rt(d.p.a.TAK, 40, 99);
   const btk = rt(c.p.a.BTK, 40, 99);
-  let pt = 0.9 + 0.16 * tak - 0.2 * btk + (help ? 0.2 : 0) + 0.03 * p.defIQ;
+  // How much of the relative speed actually closes the gap? A grazing
+  // arm tackle has less purchase than a wrap with both shoulders square.
+  const dx = c.x - d.x;
+  const dy = c.y - d.y;
+  const gap = Math.max(0.01, Math.hypot(dx, dy));
+  const vx = d.vx - c.vx;
+  const vy = d.vy - c.vy;
+  const closing = (vx * dx + vy * dy) / gap;
+  const square = clamp(closing / Math.max(3, Math.hypot(vx, vy)), 0, 1);
+  let pt = 0.9 + 0.16 * tak - 0.2 * btk + (help ? 0.2 : 0) + 0.03 * p.defIQ + (square - 0.72) * 0.11;
   if (m) {
     const timed = m.at >= d.diveAt - FAKE && m.at <= d.diveAt + 0.15;
     const at = p.t <= m.until;
@@ -1397,7 +1632,13 @@ function tackle(p: Play, d: Body, c: Body) {
     // timed against his dive (a juke or a spin as he leaves his feet) he grabs at air; a stiff arm
     // or a truck works at contact, the moment he arrives
     if ((m.kind === 'juke' || m.kind === 'spin') && timed) cut += (m.kind === 'juke' ? 0.32 : 0.2) * m.eff;
-    if ((m.kind === 'stiff' || m.kind === 'truck') && at) cut += 0.18 * m.eff;
+    if (m.kind === 'stiff' && at) cut += (0.25 - 0.1 * square) * m.eff;
+    if (m.kind === 'truck' && at) {
+      // Lowering a shoulder requires a run-up toward the tackler. A
+      // stationary back or one running away can't deliver a full truck.
+      const momentum = clamp(-(c.vx * dx + c.vy * dy) / (gap * 7), 0, 1);
+      cut += (0.03 + 0.2 * momentum) * m.eff;
+    }
     if (m.kind === 'juke' && on(c, 'juke-box')) {
       cut *= 1.15;
       used(p, c, 'juke-box');
@@ -1428,7 +1669,6 @@ function tackle(p: Play, d: Body, c: Body) {
     }
     // a big hit: a hard hitter arriving fast drives the runner back (the screen shows it in slow
     // motion). Smooth in HIT (it was off below 77, then jumped); an Enforcer can always land one.
-    const closing = Math.hypot(d.vx - c.vx, d.vy - c.vy);
     const big = closing > (enforcer ? 6 : 7.5) && r() < Math.max(0.3 * hit, enforcer ? 0.3 : 0);
     if (big && enforcer) used(p, d, 'enforcer');
     if (big) {
@@ -1571,16 +1811,34 @@ function arrive(p: Play) {
     }
     if (def && contested) {
       // contested: the receiver's catch in traffic against the defender's coverage and hands
+      // A stationary catch with the DB at arm's length is different from
+      // a stride-for-stride battle where he can rake down on the hands.
       const edge = clamp((rd - ro + 0.5) / 1.2, 0, 1);
       const cit = rt(off.p.a.CIT, 45, 99);
       const db = rt(def.p.a.MCV ?? def.p.a.ZCV, 45, 99);
       pc = lerp(0.25, 0.85, edge) * (0.7 + 0.4 * cit) - 0.12 * db;
+      const running = clamp((Math.hypot(off.vx, off.vy) - 3) / 5, 0, 1);
+      pc -= running * edge * (0.09 + 0.13 * db - 0.07 * cit);
       if (at.y >= 80 && on(off, 'red-zone')) {
         pc += 0.15;
         used(p, off, 'red-zone');
       }
       const hawk = on(def, 'ballhawk') ? 0.15 : 0;
       pi = (rd < ro - 0.2 ? 0.05 + 0.15 * rt(def.p.a.CTH, 40, 99) : 0.01 + 0.03 * rt(def.p.a.CTH, 40, 99)) + hawk * (rd < ro ? 1 : 0.3);
+    } else if (def && rd < 2.1) {
+      // The pass is beyond his reach. Only a defender actually arriving
+      // at the receiver during the gather can jar it loose, never pick it.
+      const dx = off.x - def.x;
+      const dy = off.y - def.y;
+      const vx = def.vx - off.vx;
+      const vy = def.vy - off.vy;
+      const hitAt = clamp((dx * vx + dy * vy) / Math.max(0.01, vx * vx + vy * vy), 0, 0.115);
+      const separation = Math.hypot(dx - vx * hitAt, dy - vy * hitAt);
+      if (separation < 1.02) {
+        const force = clamp((Math.hypot(vx, vy) - 3) / 10, 0, 1);
+        const contact = 0.1 + 0.11 * rt(def.p.a.HIT ?? def.p.a.TAK) + 0.1 * force - 0.09 * rt(off.p.a.CIT);
+        pc -= contact * (secure ? 0.3 : 1);
+      }
     }
     // Two hands and a low finish help secure a hit at the catch point. The
     // defender still owns his chance at an interception. No extra reach.

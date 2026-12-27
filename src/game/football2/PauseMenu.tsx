@@ -21,13 +21,20 @@ export function controlMap(burstButton: boolean, touchSkills = false): { state: 
   run.push([burstButton ? 'B' : 'D', 'Dive for the line or slide with the quarterback.']);
   if (burstButton) run.push(['D', 'Hold to sprint. Sprinting costs stamina.']);
   return [
-    { state: 'Before the snap', rows: [['A · B', 'Snap or call an audible.'], ['Tray', 'Choose a play. On fourth down you can kick or punt.']] },
+    {
+      state: 'Before the snap',
+      rows: [
+        ['A · B', 'Snap or call an audible.'],
+        ['Tray', 'Choose a play. On fourth down you can kick or punt.'],
+        ['Read', 'Two deep safeties? Look between them. One deep? Try a crossing route.']
+      ]
+    },
     {
       state: 'In the pocket',
       rows: [
-        ['Stick', 'Move in the pocket. Cross the line to run.'],
+        ['Stick', 'Step up against an edge rush. Roll wide for a short outlet or cross the line to run.'],
         ['Name', touchSkills ? 'Tap for a lob. Hold for a bullet.' : 'Touch a name to throw the selected pass.'],
-        ['Ring', 'Watch the landing spot. An orange ring warns of a tight throw.'],
+        ['Ring', 'The QB suggests a read. Orange means tight coverage. You can throw to anyone.'],
         ['Field', 'Drag back on the right and let go to throw.'],
         ['A', 'Run inside the tackles or throw away outside.'],
         ['C', touchSkills ? 'Choose a throw type for drag passes.' : 'Choose touch, bullet or lob.']

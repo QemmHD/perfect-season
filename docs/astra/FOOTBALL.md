@@ -1,0 +1,77 @@
+# Astra football
+
+Implemented by Codex (OpenAI) on 27 December 2026. These changes extend Perfect Season's existing 11-on-11 offensive engine, canvas and touch layer. They apply to Draft, Ultimate Team and football practice when launched through `Football2`. The app remains a web app on the same origin.
+
+## Try it on a phone
+
+The default still throws on contact with a receiver's name. Pause the game and go to **Controls → Touch Skills** for the optional mobile layout. **Burst Button** is an independent switch.
+
+| Situation | What to do | What to watch |
+| --- | --- | --- |
+| Before the snap | Try Mesh, flip the formation, then snap. | The outside receivers cross at different depths. Two deep safeties leave room between them. A single deep safety can sit over a seam. |
+| Reading the pocket | Use the stick to step up against an edge rush. Roll beyond a tackle if the middle collapses. | The red arc points at pressure. One short route works back toward a rolling passer. Cross the line to become a runner. |
+| Throwing | Tap a name. In Touch Skills, tap for a lob or hold for 180 ms for a bullet. In both layouts, drag on open field and release to aim. | The landing ring follows the QB's current read. Orange warns of coverage or range. All names stay live. The throw selector also works on drag passes. |
+| At the catch | Steer through the catch to keep running or tap **SECURE** during the flight. | Secure improves retention, especially through contact. The receiver goes down at the spot. An interception is still possible. |
+| Running | Follow the lane, then cut upfield. A deliberate sideways or reverse input still wins. Push past the ring to sprint or enable D for burst. | A clear lane turns teal. A free defender closing the gap turns it orange. A back with better vision reads it sooner. |
+| Beating a tackle | In Touch Skills, tap **SKILL** for a spin. Swipe across the field to juke or upfield for power. The same swipes work on the right side of the field. | Swipe axes follow the camera. Steer the exit of a cut before it finishes. Power chooses between a stiff arm and a truck against a free tackler. Trucks benefit from a run-up. |
+| Protecting the ball | Hold a still thumb on the right. Use dive for the line or slide with the QB. | Covering sacrifices some speed and blocks skill moves. The pause guide updates the button assignments when Burst Button is enabled. |
+
+The phone tests used Chromium and WebKit with touch events in 393 × 852, 320 × 568 and 844 × 390 viewports with simulated safe areas. They checked switching the setting, persistence through a fresh match, actual throws to a named receiver, SECURE, spin and directional cuts. These checks exercised the controls against the existing renderer before the separate model integration. A physical iPhone is still useful for judging timing, reach and sustained frame rate.
+
+## What connects to what
+
+| Files under [src/game/football2](../../src/game/football2/) | Responsibility |
+| --- | --- |
+| [Football2.tsx](../../src/game/football2/Football2.tsx), [gestures.ts](../../src/game/football2/gestures.ts) | Bind each touch on contact, keep the steering finger independent, cancel interrupted holds and translate the active camera's axes to field directions. Skill-button swipes remain eligible until lift even on a slow frame. Only the open-field gesture has a short cutoff so a cover hold stays distinct. |
+| [PauseMenu.tsx](../../src/game/football2/PauseMenu.tsx), [pause.css](../../src/game/football2/pause.css), [prefs.ts](../../src/game/football2/prefs.ts) | Scrollable in-game controls with a reachable Back button. The optional layout uses one device preference, `perfect-season:fb2-touch-skills`. Missing, blocked or corrupt storage falls back to instant passing. |
+| [ReceiverIcons.tsx](../../src/game/football2/ReceiverIcons.tsx), [pass-read.ts](../../src/game/football2/pass-read.ts), [pass-controls.css](../../src/game/football2/pass-controls.css) | The ring follows a two-receiver progression through each concept. AWR affects scan timing. The read uses current position, stride, flight time, available range, down marker and pressure. It never consumes a random roll. A selected or queued receiver takes precedence. |
+| [engine.ts](../../src/game/football2/engine.ts), [types.ts](../../src/game/football2/types.ts) | A tap during the exchange queues until the first legal 0.30-second release. A four-pass lead estimate accounts for acceleration and direction changes. A crossing receiver cannot steal a cleanly targeted throw. New state lives on one play or one ball. |
+| [engine.ts](../../src/game/football2/engine.ts), [overlay.ts](../../src/game/football2/overlay.ts) | Guards defend separate inside shoulders. Ends bend around the original launch point. Drifting back or rolling outside can expose an edge. The same threat calculation feeds accuracy and the directional pressure arc. Leaving the field with the ball ends the play. |
+| [engine.ts](../../src/game/football2/engine.ts) | A seeded defensive call gives man coverage, three deep zones or a split-safety look with shallow corners. A vertical stem gets the DB's hips open earlier, creating room underneath. Reach, the closing path and CIT affect a catch through contact. A defender arriving late cannot intercept outside his reach. |
+| [engine.ts](../../src/game/football2/engine.ts) | Run blocks use assignments, play-side shoulders, relative weight, strength, RBK, IBL and BSH. The center and tight end lead the second level. Contact takes out closing speed. Separated blockers lose their hold. Juke and spin use AGI, JKM, SPM, ACC, stamina and repeated-move costs. Square hits, glancing contact and run-up speed change the tackle. |
+
+The rollout, queued tap, carry and secure flags are transient. This football change writes no profile, player ID, OVR, pack odds, wallet, card ownership, account, leaderboard, relay, admin, database, or cloud-save data. A new preference stays on the device. Player progression continues through the existing lineup and card paths.
+
+## Reproducing the checks
+
+Run these commands from the repository root. The diagnostic emits JSON to stdout. Use `PS_RUN_SAMPLES=0` for a pass-only check with no live card roster load.
+
+```sh
+PS_SPORT=nfl npx vitest run src/game/football2 --testTimeout=180000
+PS_SPORT=nfl PS_RUN_SAMPLES=85 PS_PASS_SAMPLES=64 npx vite-node scripts/audit_nfl_rushing.ts
+```
+
+[The run audit](../../scripts/audit_nfl_rushing.ts) compares the same seeds for six input patterns, three run calls, three difficulty levels and three lineups. The 13,770-run sample used a snapshot of the script's UT silver, UT gold and Draft depth fixtures. The table reports the two-axis cut that follows the designed hole after handoff. Each cell averages 255 carries. A later rerating can change the live UT fixtures.
+
+| Yards per carry | Inside Zone | Power | Outside Zone |
+| --- | ---: | ---: | ---: |
+| Rookie | 4.12 | 5.54 | 4.60 |
+| Pro | 3.53 | 4.65 | 4.09 |
+| Legend | 2.87 | 3.92 | 3.37 |
+
+The initial pre-Astra Pro Outside Zone probe averaged 2.35 yards. The earlier Astra stick patch averaged 4.32. This pass retained most of that gain while giving engaged defenders a physical way to recover. A straight upfield stick on Outside Zone still heads into traffic. In this sample, Pro averaged 2.1 yards this way and 4.1 with a deliberate stretch and cut. Untouched steering follows the designed gap automatically and averaged 5.5. The scripted cut does the same thing on every play and does not use jukes, spins, sprint, cutbacks or manual reads.
+
+[The calibration kit](../../src/game/football2/sim-kit.ts) uses [pinned roster data](../studio-overhaul/nfl-calibration/fixtures.json). The Pro AI sample of 50 four-drive games produced 67.5% completions, 2.7% interceptions and 3.58 yards per carry. A separate 50-game sample of approximate human pacing per difficulty produced 3.98, 3.13 and 2.12 points per drive for Rookie, Pro and Legend. The Pro proxy held the stick immediately. Rookie and Legend used a 225 ms delay. These are directional simulations with different seeds and inputs. Physical playtests may differ.
+
+The pass probe uses the same 64 gold-team dropbacks at each time. It taps the current suggested name using a touch pass with ten yards to go, a stationary QB and no previous target. It stops at the catch. A sack counts against the dropbacks and never enters the throw count. Air yards use the receiver's position on the catch step. Incompletions and interceptions count as zero yards. This isolated test shows the tradeoff between waiting for a deeper window and running out of pocket time.
+
+| Seconds after snap | Throws | Sacks | Catches | Interceptions | Air yards per throw |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.10 | 64 | 0 | 38 | 3 | 7.25 |
+| 2.20 | 63 | 1 | 53 | 0 | 14.54 |
+| 2.65 | 52 | 12 | 46 | 0 | 12.43 |
+
+Before this change, picking the most isolated receiver at 1.10 seconds repeatedly sent passes behind the line and averaged −1.70 air yards per throw. The new probe chose X 15 times, the slot 21, Z 17 and the tight end 11. Most checkdowns came under pressure later. This keeps quick throws useful while leaving time to find a better route.
+
+Regression coverage lives in [fieldcraft.test.ts](../../src/game/football2/fieldcraft.test.ts), [pass-read.test.ts](../../src/game/football2/pass-read.test.ts), [gestures.test.ts](../../src/game/football2/gestures.test.ts), [prefs.test.ts](../../src/game/football2/prefs.test.ts), the existing rushing and gameplay tests and the seed checks below. Fieldcraft exercises mirrored pressure, a speed rush versus stepping up, the outlet on each side, mesh spacing, late stick input during cuts, skill differences, block separation and momentum at contact.
+
+[Determinism checks](../../src/game/football2/determinism.test.ts) cover 200 seeded plays at three strengths and levels plus simulated drives and takeovers. The new geometry and collisions change both. Under the unreleased Astra rules the plays fingerprint moved from `19265603` to `4a43cc13` and drives from `0d93f5a8` to `9041f2b3`. The independent RNG check stays `0.051221`, `0.868142`. [Draft matchmaking](../../src/net/match.ts) uses NFL rule 12 and [UT matchmaking](../../src/ut/Match.tsx) uses NFL rule 13 on this branch. Ship the matching simulation together on both clients. Review and version any future change to shared deterministic outcomes.
+
+## Design research
+
+Madden NFL Mobile was the main reference for the interaction design. This is an original implementation in Perfect Season's TypeScript engine. No EA code, assets or ratings table were imported.
+
+- EA's [Mobile introduction](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/madden-nfl-26-mobile-how-to-play) describes a single move button with taps and swipes alongside manual controls. The older [Mobile FAQ](https://forums.ea.com/discussions/madden-nfl-mobile-en/madden-nfl-mobile-faq/8936215) describes a pocket stick, receiver-icon taps and holds, play art and directional jukes. It informs the optional preset. The 180 ms threshold, camera-relative axes, spin and power bindings are Perfect Season choices.
+- EA's [Mobile Player Traits](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/madden-nfl-26-mobile-player-traits), [Season Team Training](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/madden-nfl-26-mobile-season-team-training) and [Mobile 27 introduction](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/welcome-to-madden-nfl-27-mobile) describe conditional abilities and team progression. Existing Perfect Season abilities continue to apply. Movement uses individual attributes, including bounded values above 99 where the existing rating scale allows them.
+- EA's full-game [Madden 26 gameplay notes](https://www.ea.com/games/madden-nfl/madden-nfl-26/news/madden-26-gridiron-notes-gameplay-deep-dive) and [Madden 27 gameplay notes](https://www.ea.com/games/madden-nfl/madden-nfl-27/news/madden-27-gameplay) informed secondary comparisons for blocking leverage, scramble reactions and the catch decision. The [HB](https://www.ea.com/games/madden-nfl/ratings/positions-ratings/halfback/HB) and [QB](https://www.ea.com/games/madden-nfl/ratings/positions-ratings/quarterback/QB) public ratings illustrate different skill profiles within a position. They do not provide a mobile OVR conversion or the simulation equations.
+- [NFL Next Gen Stats passing definitions](https://nextgenstats.nfl.com/stats/passing/2024/REG/all) informed the separation of time, distance and completions in the diagnostics. Perfect Season's four-drive arcade rules and scripted controls make its results different from NFL season averages.

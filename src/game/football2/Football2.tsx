@@ -6,7 +6,8 @@ import type { Practice } from '../../evolution/training';
 // PauseMenu.tsx). Before the snap pick a play from the 124 px tray (PlayTray.tsx; its routes, or the
 // run's lane, are drawn on the field) and SNAP on A. In the pocket the stick moves the quarterback; drag back anywhere on the right and let go to
 // throw, or tap a receiver's name chip. With the ball, the stick steers and bursts past its ring;
-// JUKE, SPIN, POWER and DIVE/SLIDE are A to D. Fourth down: go for it, kick on the meter, or punt.
+// JUKE, SPIN, POWER and DIVE/SLIDE are A to D by default. Codex (OpenAI) added the optional
+// Touch Skills preset, plus a SECURE choice in flight. See docs/astra/FOOTBALL.md.
 // Pause any time; real time between plays runs on the pause-aware clock.ts. The screen (nfl-3): the
 // broadcast camera (camera.ts), the turf overlays (overlay.ts), and the HUD kit: one score bug with
 // the Heat bar under it and one toast line, whose queue is hud.ts.
@@ -45,7 +46,7 @@ import {
   startChoice,
   startPlay
 } from './drive';
-import { CONCEPTS, coverBall, dist, FIELD_W, flipPlay, giveUp, isLine, maxThrow, moveEdge, moveWithBall, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
+import { CONCEPTS, coverBall, FIELD_W, flipPlay, giveUp, isLine, maxThrow, moveEdge, moveWithBall, nearestTackler, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
 import { passRead } from './pass-read';
 import { type FbKit, FootballRenderer } from './render';
 import { defenseOf, offenseOf } from './squad';
@@ -1061,14 +1062,14 @@ export function Football2({
     };
   }, [game]);
 
-  // ---- touch: slingshot passing, then direct two-axis running; skills stay on their buttons ----
+  // ---- touch: receiver or free aim, then two-axis running and skills ----
   const move3 = (p: Play, kind: 'juke' | 'spin' | 'power', dir = 0) => {
     const c = p.carrier;
     if (!c || p.phase !== 'run') return;
     // POWER: a truck or a stiff arm, whichever beats the nearest man (by the same ratings the
     // tackle reads: trucking and weight against hit power, the stiff arm against tackling)
     if (kind === 'power') {
-      const near = p.bodies.filter((b) => b.side === 'D').sort((a, b) => dist(a, c) - dist(b, c))[0];
+      const near = nearestTackler(p, c);
       moveWithBall(p, near ? (moveEdge('truck', c, near) >= moveEdge('stiff', c, near) ? 'truck' : 'stiff') : (c.p.a.TRK ?? 50) >= (c.p.a.SFA ?? 50) ? 'truck' : 'stiff');
     } else moveWithBall(p, kind, dir);
     tapHaptic(10);
@@ -1092,13 +1093,15 @@ export function Football2({
     const next = nextPassType(passTypeRef.current);
     passTypeRef.current = next;
     setPassType(next);
-    if (playRef.current) playRef.current.passType = next;
+    // Changing the drag selector cannot rewrite a name tap already in the
+    // snap queue. A new name tap can still replace that receiver and type.
+    if (playRef.current && playRef.current.queuedReceiver === undefined) playRef.current.passType = next;
     tapHaptic(8);
   };
   const throwIcon = (id: number, type?: PassType) => {
     const p = playRef.current;
     if (!p || gestureState(uiRef.current, p) !== 'pocket') return;
-    p.passType = type ?? passTypeRef.current;
+    p.passType = type ?? (touchRef.current ? 'lob' : passTypeRef.current);
     if (throwToReceiver(p, id)) {
       tapHaptic(10);
       dragRef.current = null;
@@ -1561,7 +1564,13 @@ export function Football2({
           {calling && canAudible && ctl('b', 'AUDIBLE', audible, { aria: 'Audible: switch the call between run and pass', icon: ICONS.audible })}
           {running && !touchSkills && !(burstPref && dMode) && ctl('b', 'SPIN', () => p && move3(p, 'spin'), { aria: 'Spin: evade a tackle', icon: ICONS.spin })}
           {/* C */}
-          {passing && ctl('c', passType.toUpperCase(), cycleType, { cls: 'chip', aria: (touchSkills ? 'Drag throw type ' : 'Throw type ') + passType + '. Tap for the next (touch, bullet, lob)', icon: ICONS[passType], extra: { 'data-type': passType } as Partial<React.ButtonHTMLAttributes<HTMLButtonElement>> })}
+          {passing && ctl('c', passType.toUpperCase(), cycleType, {
+            cls: 'chip',
+            aria: (touchSkills ? 'Drag throw type ' : 'Throw type ') + passType + '. Tap for the next (touch, bullet, lob)',
+            icon: ICONS[passType],
+            small: touchSkills ? 'DRAG' : undefined,
+            extra: { 'data-type': passType } as Partial<React.ButtonHTMLAttributes<HTMLButtonElement>>
+          })}
           {running && !touchSkills && ctl('c', 'POWER', () => p && move3(p, 'power'), { aria: 'Power: a truck or a stiff arm', icon: ICONS.power })}
           {/* D */}
           {/* DIVE / SLIDE near the sticks: on D, or on B (in SPIN's place) with the Burst-button

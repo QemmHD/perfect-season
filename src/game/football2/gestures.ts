@@ -232,7 +232,10 @@ export class Gestures {
       k.covering = false;
       out.push({ kind: 'cover', on: false });
     }
-    if (k.skillView && t - k.t0 <= SWIPE_MS && px >= SKILL_PX) {
+    // SKILL owns its pointer until lift. A deliberate swipe, or an event
+    // coalesced by a busy phone, must not turn into an automatic spin.
+    // On open field the shorter deadline leaves room for the cover hold.
+    if (k.skillView && (k.aPending || t - k.t0 <= SWIPE_MS) && px >= SKILL_PX) {
       const across = k.skillView === 'end' ? x - k.x0 : k.y0 - y;
       const upfield = k.skillView === 'end' ? k.y0 - y : x - k.x0;
       if (Math.abs(across) > Math.abs(upfield)) out.push({ kind: 'cut', dir: across < 0 ? -1 : 1 });
@@ -277,7 +280,7 @@ export class Gestures {
     return out;
   }
 
-  /** Time-based gestures at `now` (ms, the same clock as the events): the cover hold and a lapsed A press. */
+  /** Poll the cover hold, classic JUKE timeout and Touch Skills bullet release. */
   tick(now: number): Gesture[] {
     const out: Gesture[] = [];
     for (const k of this.tracks.values()) {
@@ -285,10 +288,9 @@ export class Gestures {
         k.covering = true;
         out.push({ kind: 'cover', on: true });
       }
-      if (k.aPending && now - k.t0 > SWIPE_MS) {
+      if (k.aPending && !k.skillView && now - k.t0 > SWIPE_MS) {
         k.aPending = false;
-        out.push(k.skillView ? { kind: 'skill', move: 'spin' } : { kind: 'a-tap' });
-        k.skillView = undefined;
+        out.push({ kind: 'a-tap' });
       }
       if (k.owner.kind === 'icon' && now - k.t0 >= BULLET_MS) {
         out.push({ kind: 'icon-throw', icon: k.owner.icon, type: 'bullet' });

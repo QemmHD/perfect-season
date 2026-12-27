@@ -1,5 +1,6 @@
-// Codex (OpenAI) · Astra. New stick acceleration, pursuit delay and handoff momentum also
-// affect simmed plays. Re-pinned with NFL draft 12 and UT 13. The RNG itself remains unchanged.
+// Codex (OpenAI) · Astra. The pocket, split safeties, mesh, coverage, block leverage
+// and skill footwork affect simmed plays too. Re-pinned with NFL draft 12 and UT 13.
+// The RNG itself remains unchanged. See docs/astra/FOOTBALL.md for the seed checks.
 // Both phones replay the AI's drives from the same seeds. Changes to these hashes require
 // a matching protocol bump. Original nfl-1 hashes are on the pre-Astra restore branch.
 import { describe, expect, it } from 'vitest';
@@ -113,4 +114,4 @@ describe('the AI side matches Astra online rules (determinism pin)', () => {
   });
 });
 
-const PIN = { plays: '19265603', drives: '0d93f5a8', rng: ['0.051221', '0.868142'] };
+const PIN = { plays: '4a43cc13', drives: '9041f2b3', rng: ['0.051221', '0.868142'] };

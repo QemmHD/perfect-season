@@ -217,6 +217,8 @@ export interface Play {
    * 0 or absent on a scripted drop), which costs his sight of the arc and adds throw error.
    */
   spot?: Pt;
+  /** Receiver working back toward a QB who has rolled out beyond a tackle. */
+  outlet?: number;
   roll?: number;
   /** the carrier is giving himself up (nfl-2): a quarterback's slide or a dive for the line; the
    * play ends in a tackle at `until`, or at the first contact, with no fumble */

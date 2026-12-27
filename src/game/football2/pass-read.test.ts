@@ -62,6 +62,29 @@ describe('receiver taps and the catch window', () => {
     expect(receiverLead(p, x, 'lob').y).toBeGreaterThan(moving.y);
   });
 
+  it('shows a two-receiver progression but lets the thumb override it immediately', () => {
+    const p = play();
+    run(p, 31);
+    const z = slot(p, 'Z');
+    const first = passRead(p, 'bullet', 10, null)!;
+    expect(['SL', 'X']).toContain(p.bodies[first.id].slot);
+    expect(passRead(p, 'bullet', 10, first.id, z.id)?.id).toBe(z.id);
+    expect(throwToReceiver(p, z.id)).toBe(true);
+    expect(p.ball?.target).toBe(z.id);
+  });
+
+  it('warns of a stride-for-stride defender downfield even when the landing spot looks empty', () => {
+    const p = play();
+    run(p, 60);
+    const x = slot(p, 'X');
+    const cb = slot(p, 'CB1');
+    Object.assign(x, { x: 15, y: 46, vx: 0, vy: 8.6, route: [{ x: 15, y: 80 }] });
+    for (const d of p.bodies) if (d.side === 'D') d.y = 85;
+    expect(readWindow(p, x, 'touch', 10).tight).toBe(false);
+    Object.assign(cb, { x: 15.4, y: 46, vx: 0, vy: 8.6, p: x.p });
+    expect(readWindow(p, x, 'touch', 10).tight).toBe(true);
+  });
+
   it('reads the catch point, the first down line and the pass lane without using the play RNG or changing physics', () => {
     const p = play();
     run(p, 60);

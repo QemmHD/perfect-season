@@ -7,7 +7,8 @@
 // Render-only: these read the play and the clock and never write to the play, so seeded results
 // are the same with them drawn or not (overlay.test.ts). The colours are the V2 ring palette: gold,
 // teal and red mean only these things on the field.
-import type { Body, Play, Pt } from './types';
+import type { Play, Pt } from './types';
+import { pocketThreat } from './engine';
 
 export const RING = { you: '#f6b93b', target: '#4fe3c1', pressure: '#ff5d5d' } as const;
 
@@ -56,22 +57,9 @@ export function groundRing(ctx: CanvasRenderingContext2D, L: Lens, at: Pt, r: nu
  * nearest rusher who's free or close, and how close (0-1), or null when nobody's on him.
  */
 export function rushFrom(p: Play): { angle: number; heat: number } | null {
-  const qb = p.qb;
-  if (p.phase !== 'drop' || p.carrier !== qb || p.call !== 'pass') return null;
-  let best: Body | null = null;
-  let bd = 99;
-  for (const b of p.bodies) {
-    if (b.side !== 'D') continue;
-    const d = Math.hypot(b.x - qb.x, b.y - qb.y);
-    if (d < bd) {
-      bd = d;
-      best = b;
-    }
-  }
-  if (!best || bd > 5.5) return null;
-  const heat = Math.max(p.pressure, Math.min(1, (5.5 - bd) / 4));
-  if (heat < 0.15) return null;
-  return { angle: Math.atan2(best.y - qb.y, best.x - qb.x), heat };
+  const rush = pocketThreat(p);
+  if (!rush || rush.pressure < 0.15) return null;
+  return { angle: Math.atan2(rush.defender.y - p.qb.y, rush.defender.x - p.qb.x), heat: rush.pressure };
 }
 
 /** The red pressure arc on the rush's side of the quarterback (V2 §B.2.4). */

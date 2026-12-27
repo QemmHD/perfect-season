@@ -1,10 +1,7 @@
 // The passing surface's name chips and landing reticle (Claude, studio overhaul nfl-2; V2 §B.2.2).
-// A chip in each eligible receiver's route colour sits over his head: touch it for an auto-led pass
-// of the current type, thrown on touch-down (Football2's gestures; a slingshot starts on the open
-// field around the chips). Chips are drawn over the stick zone and win a touch there (nfl-2 review
-// fix: the back's chip sits in the zone on most pass plays). The landing reticle
-// is always on the field in the pocket: the slingshot draws its own while you drag, and otherwise
-// this one marks where a tap on the highlighted (most open) receiver would land.
+// A receiver's name chip takes priority over the stick. It throws on contact by default.
+// Touch Skills binds the selected receiver until a lob on lift or a bullet on hold.
+// The landing reticle marks the QB's current read unless the user is aiming on open field.
 //
 // Everything moves by ref once a frame (`place`), so the chips never re-render the game. Chips
 // whose 44×44 hit areas overlap fan out when a touch lands in the overlap, so every receiver can be
@@ -201,7 +198,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
           style={{ '--chip': SLOT_COLOR[b.slot] ?? '#ffffff', visibility: 'hidden' } as React.CSSProperties}
           aria-label={'Pass to ' + b.slot + ' · ' + b.p.name}
           onClick={(e) => {
-            // keyboard and assistive presses; touches are read by Football2's gestures on touch-down
+            // Keyboard and assistive presses. Football2's gestures own pointer throws.
             if (e.detail === 0) onThrow(b.id);
           }}
         >
