@@ -17,16 +17,20 @@
 .astra-book .ut-book-progress i { margin: 2px 0 0; }
 .astra-book .ut-book-progress > small { color: #d1e3e4; line-height: 1.3; font-size: 11px; }
 .astra-book .book-actions { display: grid; gap: 6px; min-width: 0; }
-.astra-book .book-actions .btn { min-height: 44px; padding: 0 5px; font-weight: 900; font-size: 11px; letter-spacing: .035em; line-height: 1.05; }
-.astra-book .book-actions b { display:grid; place-items:center; font-size:11px; font-weight:900; background:#392905; color:var(--gold); height:20px; min-width:20px; padding: 0 3px; border-radius:7px; }
+.astra-book .book-actions .btn { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 5px; font-weight: 900; font-size: 11px; letter-spacing: .035em; line-height: 1.05; }
+.astra-book .book-actions b { display:grid; flex: none; place-items:center; font-size:11px; font-weight:900; background:#392905; color:var(--gold); height:20px; min-width:20px; padding: 0 3px; border-radius:7px; }
 .astra-book .ut-gallery-search { position: relative; gap: 6px; }
 .astra-book .ut-gallery-search > span { font-size: 9px; }
 .astra-book .ut-gallery-search input { font-size: 16px; min-height: 44px; padding: 9px 12px; border-radius: 11px; }
 .astra-book .ut-gallery-search input::placeholder { color: #95b2bd; font-size: 14px; }
 .astra-book .ut-chips { gap: 5px; padding-block: 1px; }
-.astra-book .ut-chips button.chip { height: 36px; letter-spacing: .025em; font-size: 11px; padding: 0 13px; }
+.astra-book .ut-chips button.chip { height: 40px; min-height: 40px; letter-spacing: .012em; font-size: 11px; padding: 0 11px; }
 .astra-book .ut-chips .book-elite { color: var(--gold); border-color: #eab04d82; font-variant-numeric: tabular-nums; }
 .astra-book .ut-chips .book-elite.on { color: #2c1d04; background: var(--gold); }
+.astra-book .ut-chips[aria-label="Gallery ownership"] { display: grid; grid-template-columns: 40fr 61fr 65fr 70fr 59fr; gap: 5px; }
+.astra-book .ut-chips[aria-label="Gallery ownership"] .chip { min-width: 0; padding: 0 3px; font-stretch: 85%; }
+.astra-book .ut-chips[aria-label="Gallery tier"] { mask-image: linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 24px),transparent); -webkit-mask-image: linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 24px),transparent); }
+.astra-book .book-actions .btn:not(.gold) b { color: var(--teal); background: #113b43; }
 .book-summary { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 32px; margin: -4px 0; }
 .book-summary .eyebrow { line-height: 1.32; font-size: 10px; letter-spacing: .07em; }
 .book-summary button {

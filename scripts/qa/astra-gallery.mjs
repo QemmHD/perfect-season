@@ -69,10 +69,15 @@ try {
       const dims = await book.evaluate(el => {
         const grid = el.querySelector('.ut-grid'), first = grid.firstElementChild;
         return { scroll:el.scrollWidth-el.clientWidth, columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length,
-          firstHeight:first.getBoundingClientRect().height,
+          firstHeight:first.getBoundingClientRect().height, designHeight:first.offsetHeight,
+          width:first.getBoundingClientRect().width, clearance:first.parentNode.children[5].getBoundingClientRect().top-first.getBoundingClientRect().bottom,
+          scrollFilters:el.querySelector('[aria-label="Gallery ownership"]').scrollWidth - el.querySelector('[aria-label="Gallery ownership"]').clientWidth,
+          badgeWidths:[...el.querySelectorAll('.book-actions b')].map(el=>el.offsetWidth),
           fits:[...grid.children].every(c => c.getBoundingClientRect().right <= innerWidth + 1 && c.getBoundingClientRect().left >= -1) };
       });
-      assert.ok(dims.fits && dims.scroll <= 1 && dims.columns >= 3 && dims.firstHeight >= 120, JSON.stringify(dims));
+      assert.ok(dims.fits && dims.scroll <= 1 && dims.columns >= 3 && dims.designHeight >= 120
+        && dims.clearance >= 6 && dims.width >= 60 && dims.firstHeight >= 1.48 * dims.width
+        && dims.scrollFilters <= 1 && dims.badgeWidths.every(n => n >= 18 && n <= 32), JSON.stringify(dims));
       await button('90+ overall').click();
       await button('SERIALS').click();
       const card = book.locator('.ut-book-card').filter({hasText:'OWNED ×2'}).first();

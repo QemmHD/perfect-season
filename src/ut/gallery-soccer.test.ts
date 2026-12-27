@@ -1,5 +1,7 @@
 // Codex (OpenAI), Astra. The gallery ties stored UIDs to the exact card being shown.
 import { describe, expect, it } from 'vitest';
+import { claimCollection, collectionRewards } from './collection';
+import { freshUt } from './state';
 import { getPool, ratedOf } from './pool';
 import { bookCopies, bookEditions, defaultFilter, filterBook, selectCopy } from './gallery';
 import { standoutId } from './editions';
@@ -58,5 +60,27 @@ describe('Astra · collection', () => {
     const book = [card, alt, other], seen = new Set([card.line.id]);
     expect(filterBook(book, new Map(), seen, {...defaultFilter, query:'odiaz 2004 eric'})).toEqual([card]);
     expect(filterBook(book, new Map(), seen, {...defaultFilter, shelf:'new',franchise:'Z'})).toEqual([other]);
+  });
+  it('makes each franchise achievable using distinct players and protects its claim ID', async () => {
+    const pool = await getPool();
+    const byTeam = new Map<string, Map<string, string>>();
+    for (const l of pool.lines) {
+      let group = byTeam.get(l.fr);
+      if (!group) byTeam.set(l.fr, group = new Map());
+      group.set(l.pid, l.id);
+    }
+    const state = freshUt();
+    const goals = collectionRewards(pool, state).filter(row => row.id.startsWith('franchise:'));
+    expect(goals.length).toBe(byTeam.size);
+    for (const g of goals) expect(g.need).toBe(Math.min(5, byTeam.get(g.id.slice(10))!.size));
+    const goal = goals.slice().sort((a,b) => a.need - b.need)[0];
+    const ids = [...byTeam.get(goal.id.slice(10))!.values()].slice(0,goal.need);
+    const short = { ...state, collected: ids.slice(0,-1) };
+    expect(claimCollection(pool, short, goal.id, 1).claimed).toBe(false);
+    const got = claimCollection(pool, { ...state, collected: ids }, goal.id, 2);
+    expect(got.claimed).toBe(true);
+    expect(got.coins).toBe(100);
+    expect(got.ut.packs.length).toBe(state.packs.length+1);
+    expect(claimCollection(pool, got.ut, goal.id, 3).ut).toBe(got.ut);
   });
 });

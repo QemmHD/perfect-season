@@ -1757,6 +1757,7 @@ export default function UltimateTeam(props: {
   else if (view === 'gallery')
     body = (
       <CollectionGallery
+        setsReady={clubReady.sets}
         pool={pool}
         day={day}
         inventory={inventory}

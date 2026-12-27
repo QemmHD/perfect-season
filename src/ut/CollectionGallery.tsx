@@ -17,7 +17,7 @@ import type { ClubCard } from './UltimateTeam';
 import './gallery.css';
 
 const shelves: [Shelf, string][] = [
-  ['all', 'ALL'], ['owned', 'OWNED'], ['numbers', 'SERIALS'], ['missing', 'MISSING'], ['new', 'UNDISCOVERED'],
+  ['all', 'ALL'], ['owned', 'OWNED'], ['numbers', 'SERIALS'], ['missing', 'MISSING'], ['new', 'UNSEEN'],
 ];
 const pageSize = 36;
 
@@ -27,11 +27,12 @@ interface Props {
   ut: UtState;
   inventory: ClubCard[];
   onClaim: (id: string) => void;
+  setsReady: number;
   onSets: () => void;
   onInspect: (uid: string) => void;
 }
 
-export function CollectionGallery({ pool, day, ut, inventory, onClaim, onSets, onInspect }: Props) {
+export function CollectionGallery({ pool, day, ut, inventory, onClaim, onSets, onInspect, setsReady }: Props) {
   const [filter, set] = useState<Filter>(defaultFilter);
   const [index, move] = useState(0);
   const [rewards, show] = useState(false);
@@ -88,7 +89,7 @@ export function CollectionGallery({ pool, day, ut, inventory, onClaim, onSets, o
           <button className="btn gold" aria-label={'COLLECTION REWARDS' + (ready ? ' · ' + ready + ' READY' : '')} onClick={() => show(true)}>
             REWARDS{!!ready && <b>{ready}</b>}
           </button>
-          <button className="btn" onClick={onSets}>BROWSE SETS</button>
+          <button className="btn" aria-label="BROWSE SETS" onClick={onSets}>BROWSE SETS{!!setsReady && <b>{setsReady}</b>}</button>
         </div>
       </div>
       <label className="ut-gallery-search">
@@ -169,14 +170,18 @@ function Rewards({ pool, goals, claims, onClaim, find, onClose }: {
   const [q, search] = useState('');
   const status = (g: CollectionReward) => claims?.includes(g.id) ? 2 : g.have >= g.need ? 0 : 1;
   const sorted = goals.filter(g => g.title.toLowerCase().includes(q.trim().toLowerCase()))
-    .sort((a, b) => status(a) - status(b));
+    .sort((a, b) => {
+      const statusDiff = status(a) - status(b);
+      if (statusDiff || !a.id.startsWith('franchise:') || !b.id.startsWith('franchise:')) return statusDiff;
+      return b.have / b.need - a.have / a.need || a.title.localeCompare(b.title);
+    });
   return (
     <Sheet label="Collection rewards" kind="bottom" onClose={onClose}>
       {close => (
         <div className="ut-book-rewards book-prizes">
           <span className="eyebrow">COLLECTION REWARDS</span>
           <h2 className="disp">Milestones</h2>
-          <p className="note">Discover editions or collect five different players from a team. Claiming a reward keeps every card.</p>
+          <p className="note">Collect five different players per team, or the full roster for smaller collections. Claiming a reward keeps every card.</p>
           <div className="ut-gallery-search">
             <input type="search" placeholder="Find a team or milestone…" aria-label="Find a team or milestone"
               value={q} onChange={e => search(e.target.value)} />
