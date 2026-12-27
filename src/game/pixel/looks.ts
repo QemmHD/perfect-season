@@ -24,7 +24,7 @@ export interface KitColors {
   stripe?: string;
   mask?: string;
   pants?: string;
-  /** soccer: a keeper's gloves */
+  /** Fallback for a keeper with no personal glove colour. */
   gloves?: string;
 }
 
@@ -103,6 +103,15 @@ function fromApp(sport: Sport, app: Appearance, kit: KitColors, htIn: number, wt
   };
 }
 
+// A keeper kit has a default glove colour. Personal gear can override it, and
+// an outfield player's recorded gloves should travel with him to both views.
+function soccerGear(look: AppLook, kit: KitColors, keeper: boolean, longSleeves: boolean) {
+  look.sleeves = keeper || longSleeves ? 'long' : 'short';
+  const gloves = look.app.gloves;
+  if (gloves && (!keeper || look.app.src === 'curated')) look.gloves = accentHex(gloves, kit);
+  else if (keeper) look.gloves = kit.gloves ?? accentHex('white', kit);
+}
+
 /**
  * A body's look in the match. `ref` is who he is (refOf on the engine id); a stand-in (null) gets
  * the seeded defaults for `ctx.id`. Build from `buildOf`, gear and hair from the record.
@@ -123,10 +132,7 @@ export function matchLook(sport: Sport, ref: Ref | null, kit: KitColors, ctx: Ma
       Object.assign(look, { helmet: kit.helmet, stripe: kit.stripe, mask: kit.mask, pants: kit.pants, pads: ctx.pads ?? 1, sleeves: longSleeves ? 'long' : 'short' });
       if (app.gloves) look.gloves = accentHex(app.gloves, kit);
     },
-    soccer: () => {
-      look.sleeves = longSleeves || ctx.gk ? 'long' : 'short';
-      if (ctx.gk) look.gloves = kit.gloves ?? accentHex(app.gloves ?? 'white', kit);
-    },
+    soccer: () => soccerGear(look, kit, !!ctx.gk, longSleeves),
   })();
   if (ctx.cosmetic?.shoes) look.shoes = ctx.cosmetic.shoes;
   if (ctx.cosmetic?.ring) look.ring = ctx.cosmetic.ring;
@@ -168,10 +174,7 @@ export function cardLook(line: PortraitLine, span?: [number, number]): AppLook {
       Object.assign(look, { helmet: kit.helmet, stripe: kit.stripe, mask: kit.mask, pants: kit.pants, pads: ['OT', 'OG', 'C', 'DE', 'DT'].includes(line.pos[0]) ? 1.25 : 1, sleeves: longSleeves ? 'long' : 'short' });
       if (app.gloves) look.gloves = accentHex(app.gloves, kit);
     },
-    soccer: () => {
-      look.sleeves = longSleeves || keeper ? 'long' : 'short';
-      if (keeper) look.gloves = kit.gloves;
-    },
+    soccer: () => soccerGear(look, kit, keeper, longSleeves),
   })();
   return look;
 }
