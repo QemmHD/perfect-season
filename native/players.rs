@@ -58,6 +58,7 @@ struct Surface {
 }
 struct Scene {
     parts: Vec<f32>,
+    decals: Vec<u32>,
     colour: Vec<u32>,
     depth: Vec<f32>,
     hits: Vec<Hit>,
@@ -66,6 +67,7 @@ struct Scene {
 thread_local! {
     static MODEL: RefCell<Scene> = RefCell::new(Scene {
         parts: vec![0.;PARTS*STRIDE],
+        decals: Vec::new(),
         colour: vec![0;WIDTH*HEIGHT],
         hits: vec![Hit::default();WIDTH*ROWS],
         surfaces: vec![Surface::default();PARTS],
@@ -76,6 +78,17 @@ thread_local! {
 #[no_mangle]
 pub extern "C" fn stream() -> usize {
     MODEL.with_borrow_mut(|scene| scene.parts.as_mut_ptr() as usize)
+}
+
+// The full detail viewer owns a separate module instance. Match atlases
+// pay no texture allocation, front/back lookups or canvas readbacks.
+const PANEL: usize = 256;
+#[no_mangle]
+pub extern "C" fn lettering() -> usize {
+    MODEL.with_borrow_mut(|scene| {
+        scene.decals.resize(2 * PANEL * PANEL, 0);
+        scene.decals.as_mut_ptr() as usize
+    })
 }
 
 #[no_mangle]
@@ -135,7 +148,11 @@ pub extern "C" fn paint(parts: usize, w: usize, h: usize) -> usize {
                     .mad(r, local.z)
                     .mad(y, normal_up - taper * (1. + taper * local.y));
                 let n = n.mul(1. / at_least(n.norm(), 0.0000001).sqrt());
-                let rgb = base_of(id, kit, no, dye, trim, local);
+                let rgb = if id == 15 && !scene.decals.is_empty() {
+                    dress(&scene.decals, kit, dye, trim, local)
+                } else {
+                    base_of(id, kit, no, dye, trim, local)
+                };
                 *pixel = light(rgb, n, spec);
             }
         }
@@ -211,13 +228,84 @@ fn mix(a: V, b: V, k: f32) -> V {
     a.mul(1. - k).mad(b, k)
 }
 
+// Local coordinates travel with the skeleton. The two isolated faces never
+// bleed backwards across the seams. Extra panels and piping stay outside the
+// printable area. Use the upper body silhouette, even for an oblique view.
+#[inline(never)]
+fn dress(tex: &[u32], kit: i32, dye: V, trim: V, p: V) -> V {
+    let h = p.y;
+    let rear = p.x < 0.;
+    let side = p.z / at_least(p.x * p.x + p.z * p.z, 0.000001).sqrt();
+    let s = side.abs();
+    let mut base = dye;
+    let collar = if rear {
+        0.79 + 0.55 * s * s
+    } else if kit == 2 {
+        0.58 + 0.64 * s
+    } else {
+        0.61 + 1.6 * s * s
+    };
+    if s > 0.925 {
+        base = if s < 0.952 || s > 0.992 {
+            mix(dye, trim, 0.87)
+        } else {
+            dye.mul(0.62)
+        };
+    } else if s > 0.893 {
+        base = base.mul(0.7);
+    }
+    if kit == 1 && !rear && s > 0.8 && s < 0.827 {
+        base = mix(dye, trim, 0.6);
+    }
+    if h > collar && s < 0.49 {
+        if h > collar + 0.089 {
+            return dye.mul(0.38);
+        }
+        return if h < collar + 0.052 {
+            trim
+        } else {
+            dye.mul(0.88)
+        };
+    }
+    let u = 0.5 + (if rear { side } else { -side }) * 0.6;
+    let v = (0.71 - h) * 0.648;
+    let mut print = false;
+    if (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v) {
+        let x = (u * PANEL as f32) as usize;
+        let y = (v * PANEL as f32) as usize;
+        let i = (y + if rear { PANEL } else { 0 }) * PANEL + x;
+        let pixel = tex[i];
+        if pixel > 0 {
+            let dye = V {
+                x: (pixel & 255) as f32,
+                y: ((pixel >> 8) & 255) as f32,
+                z: ((pixel >> 16) & 255) as f32,
+            }
+            .mul(1. / 255.);
+            base = mix(base, dye, (pixel >> 24) as f32 / 255.);
+            print = true;
+        }
+    }
+    // Interlock weave and angled folds at the bottom of the loose cloth.
+    let weft = (h * 63. + side * 0.4).fract().abs();
+    let warp = (side * 72.).fract().abs();
+    if !print && weft > 0.72 && warp > 0.56 {
+        base = base.mul(0.944);
+    }
+    if h < -0.25 {
+        let t = (h * 4.09 + side * 0.6 + side * side * 1.65).fract().abs();
+        base = base.mul(1. + (0.066 - 0.31 * (t - 0.5).abs()) * (-h - 0.25) * 1.5);
+    }
+    base.mul(1. - 0.53 * positive(h - 0.56) - 0.42 * positive(-h - 0.6))
+}
+
 #[inline(always)]
 fn base_of(id: i32, kit: i32, no: i32, dye: V, trim: V, mut local: V) -> V {
     // Only materials with angular markings need a normalized cross section.
     let h = local.y;
     let pads = kit == 2;
     match id {
-        1 | 2 | 3 | 8 | 14 => {}
+        1 | 2 | 3 | 8 | 14 | 16 | 17 => {}
         4 => return if h < -0.18 { trim } else { dye },
         5 | 12 => {
             return if (h < -0.38 && h > -0.6) || (pads && h < -0.13 && h > -0.23) {
@@ -283,7 +371,7 @@ fn base_of(id: i32, kit: i32, no: i32, dye: V, trim: V, mut local: V) -> V {
                 base = trim;
             }
         }
-        3 => {
+        3 | 16 => {
             if side < 0.103 {
                 base = trim;
             }
@@ -294,7 +382,7 @@ fn base_of(id: i32, kit: i32, no: i32, dye: V, trim: V, mut local: V) -> V {
                 base = mix(base, trim, 0.5);
             }
         }
-        8 => {
+        8 | 17 => {
             base = base.mul(1.01 - 0.25 * ((local.z * 3.66 + h * 0.255).fract().abs() - 0.5).abs());
         }
         14 => {
@@ -471,6 +559,24 @@ fn draw(
             let z = at.z + t;
             if z <= *prior {
                 continue;
+            }
+            // Full-size football helmets have an actual opening from temple
+            // to temple. A transparent face shield leaves the face behind it.
+            if id == 16 {
+                let shell = p.mad(dz, t);
+                if shell.x > 0.46 && shell.y < -0.065 - shell.z * shell.z * 0.16 {
+                    continue;
+                }
+            }
+            if id == 17 {
+                // The front hairline sits over the forehead. Bring it down
+                // around the temples, leaving space in front of each ear.
+                let cap = p.mad(dz, t);
+                let rise = positive(cap.x + 0.03);
+                let hairline = -0.262 + 0.384 * positive(cap.x + 0.91) + 0.117 * rise;
+                if cap.y < hairline {
+                    continue;
+                }
             }
             // Preserve the first writer on an exact depth tie.
             *prior = z;

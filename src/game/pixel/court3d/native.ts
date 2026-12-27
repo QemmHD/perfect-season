@@ -7,6 +7,7 @@ import { freeCanvas } from '../body';
 interface PaintModule {
   memory: WebAssembly.Memory;
   stream(): number;
+  lettering?(): number;
   paint(n: number, w: number, h: number): number;
 }
 
@@ -49,6 +50,20 @@ export class NativeModels {
     const ptr = this.wasm.stream();
     if (!ptr) throw new Error('Model stream missing');
     this.input = new Float32Array(this.wasm.memory.buffer, ptr, PARTS * STRIDE);
+  }
+  // The two 256-square uniform panels are allocated only by the inspection
+  // view. Allocating them can grow linear memory once, before the first paint.
+  letter(panels: Uint8ClampedArray) {
+    const wasm = this.wasm;
+    if (!wasm.lettering || panels.byteLength !== 2 * 256 * 256 * 4) return false;
+    const ptr = wasm.lettering();
+    if (this.input.buffer !== wasm.memory.buffer) {
+      this.input = new Float32Array(wasm.memory.buffer, wasm.stream(), PARTS * STRIDE);
+      this.image = undefined;
+    }
+    if (!ptr) return false;
+    new Uint8ClampedArray(wasm.memory.buffer, ptr, panels.length).set(panels);
+    return true;
   }
   paint(width: number, height: number) {
     const wasm = this.wasm;

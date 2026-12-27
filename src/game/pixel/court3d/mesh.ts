@@ -24,4 +24,7 @@ export const SURFACE = {
   pad: 12,
   palm: 13,
   face: 14,
+  printed: 15,
+  openHelmet: 16,
+  crop: 17,
 } as const;
