@@ -48,7 +48,7 @@ import {
   startPlay
 } from './drive';
 import { followThrough, kickPath, setForKick } from './placekick';
-import { CONCEPTS, coverBall, flipPlay, giveUp, isLine, maxThrow, moveEdge, moveWithBall, nearestTackler, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
+import { CONCEPTS, catchMove, coverBall, flipPlay, giveUp, isLine, maxThrow, moveEdge, moveWithBall, nearestTackler, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
 import { passRead } from './pass-read';
 import { type FbKit, FootballRenderer } from './render';
 import { defenseOf, offenseOf } from './squad';
@@ -118,7 +118,7 @@ function countGame() {
 
 /** The pocket's first-time tip, and the one that replaces it once the ball is in the air. */
 const PASS_TIP = 'Tap a name or drag back to throw';
-const AIR_TIP = 'SECURE to go down · or run after catch';
+const AIR_TIP = 'Swipe across to cut · SECURE to go down';
 
 /** The stick's vector (y up, after its dead zone) as a field direction: up the screen is up the field. */
 function fieldOf(v: Vec, view: 'end' | 'side'): Pt {
@@ -867,7 +867,7 @@ export function Football2({
       field = screenRunInput(x, y, renderer.mode);
     }
     const carrier = p.phase === 'run' ? p.carrier : null;
-    return gate.current.input(carrier ? carrier.id : null, p.call === 'run' && carrier === p.rb, field);
+    return gate.current.input(carrier ? carrier.id : null, p.call === 'run' && carrier === p.rb, field, p.phase === 'air');
   };
 
   // the loop: fixed steps for the play, a draw every frame
@@ -1121,7 +1121,9 @@ export function Football2({
         }
       } else if (g.kind === 'sling-cancel') dragRef.current = null;
       else if (g.kind === 'icon-throw') throwIcon(g.icon, g.type);
-      else if (g.kind === 'skill' && p) move3(p, g.move);
+      else if (g.kind === 'catch-move' && p) {
+        if (catchMove(p, g.target, g.move)) tapHaptic(10);
+      } else if (g.kind === 'skill' && p) move3(p, g.move);
       else if (g.kind === 'cut') juke(g.dir);
       else if (g.kind === 'cycle') cycleType();
       else if (g.kind === 'cover') {
@@ -1142,7 +1144,10 @@ export function Football2({
     w: wrapRef.current?.clientWidth ?? innerWidth,
     state: gestureState(uiRef.current, playRef.current),
     zone: stickZone(wrapRef.current?.clientWidth ?? innerWidth, wrapRef.current?.clientHeight ?? innerHeight),
-    touchView: touchRef.current ? renderer.mode : undefined
+    touchView: touchRef.current ? renderer.mode : undefined,
+    catchView: playRef.current?.ball?.target !== undefined && !playRef.current.ball.secure
+      ? { view: renderer.mode, target: playRef.current.ball.target }
+      : undefined
   });
   const down = (e: React.PointerEvent) => {
     if (autoplayHook || pausedRef.current) return;
@@ -1202,6 +1207,7 @@ export function Football2({
   const letGo = () => {
     dragRef.current = null;
     if (playRef.current) playRef.current.queuedReceiver = undefined;
+    if (playRef.current?.ball) playRef.current.ball.firstStep = undefined;
     stickRef.current?.release();
     applyGestures(gestures.current.clear());
     runKeys.current.clear();

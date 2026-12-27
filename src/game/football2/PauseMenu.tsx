@@ -40,7 +40,14 @@ export function controlMap(burstButton: boolean, touchSkills = false): { state: 
         ['C', touchSkills ? 'Choose a throw type for drag passes.' : 'Choose touch, bullet or lob.']
       ]
     },
-    { state: 'In the air', rows: [['Stick', 'Steer through the catch to keep running.'], ['A', 'SECURE helps in traffic. The receiver goes down at the catch spot.']] },
+    {
+      state: 'In the air',
+      rows: [
+        ['Stick', 'Turn the stick during the pass to steer the receiver as he catches it.'],
+        ['Swipe', 'On the right, swipe across the field to juke or back to spin just as the ball arrives.'],
+        ['A', 'SECURE cancels the move and helps in traffic. The receiver goes down at the catch spot.']
+      ]
+    },
     { state: 'With the ball', rows: run },
     {
       state: 'Card abilities',

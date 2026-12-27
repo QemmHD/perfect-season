@@ -10,7 +10,7 @@
 // bullet/touch/lob trajectory drives the real flight, lane defense, receiver lead and aim preview.
 // On a run the line drives its men away from the play's hole. A tackler winds up before he dives
 // (the runner can see it coming), and a juke as he leaves his feet fakes him out.
-import type { Act, Body, Call, Concept, Defense, FbPlayer, Flag, Job, Move, Offense, PassType, Play, PlayEnd, Pt, RunInput, RunPlay } from './types';
+import type { Act, Body, Call, CatchMove, Concept, Defense, FbPlayer, Flag, Job, Move, Offense, PassType, Play, PlayEnd, Pt, RunInput, RunPlay } from './types';
 
 export const FIELD_W = 53.33;
 const HASH_L = 23.58;
@@ -595,7 +595,34 @@ export function secureCatch(p: Play): boolean {
   const b = p.ball;
   if (p.phase !== 'air' || !b || b.away || b.target === undefined || b.secure || p.t >= b.t1) return false;
   b.secure = true;
+  b.firstStep = undefined;
   return true;
+}
+
+function startCatchMove(p: Play, move: CatchMove) {
+  const before = p.move;
+  moveWithBall(p, move.kind, move.kind === 'juke' ? move.dir : 0);
+  if (!p.move || p.move === before) return false;
+  p.move.gather = true;
+  // Feet can begin to plant as he pulls the ball into his chest.
+  if (p.catcher && p.carrierAt !== undefined && p.t - p.carrierAt < 0.1) act(p.catcher, 'catch', p.carrierAt);
+  return true;
+}
+
+/** A deliberate swipe at the catch point carries across the possession change.
+ * It cannot affect tracking, catch odds, interceptions or the SECURE decision. */
+export function catchMove(p: Play, target: number, move: CatchMove): boolean {
+  const ball = p.ball;
+  if (p.end || p.down || p.covered) return false;
+  if (p.phase === 'air' && ball && !ball.away && !ball.secure && !ball.firstStep &&
+      ball.target === target && ball.t1 > p.t && ball.t1 - p.t <= 0.22) {
+    ball.firstStep = move;
+    return true;
+  }
+  // The same swipe can start before the ball arrives and finish just after.
+  if (p.phase !== 'run' || p.catcher?.id !== target || p.carrier !== p.catcher ||
+      p.t - (p.carrierAt ?? -Infinity) > 0.14 || p.t < p.moveReady) return false;
+  return startCatchMove(p, move);
 }
 
 /** The passer's accuracy (0-1) at this distance, his short, medium and deep accuracy blended. */
@@ -1028,6 +1055,12 @@ function skillStep(p: Play, b: Body, m: NonNullable<Play['move']>, steer: RunInp
   const exit = clamp((k - (spin ? 0.49 : 0.59)) * 2.6, 0, 1);
   const width = (spin ? 0.52 : 0.95) * lerp(0.72, 1, balance) * lerp(0.47, 1, m.eff);
   const stick = typeof steer === 'object' && steer && Number.isFinite(steer.x + steer.y) ? steer : null;
+  // A planted exit needs a live stick. Pulling against the cut or
+  // braking forfeits the leverage, as does trying to chain tired moves.
+  if (stick) {
+    const strength = clamp(Math.hypot(stick.x, stick.y), 0, 1);
+    m.drive = strength * clamp(1 + m.dir * stick.x, 0, 1) * m.eff;
+  } else m.drive = 0;
   const fwd = m.vy < -2 ? -1 : 1;
   const x = lerp(m.dir * width, stick?.x ?? 0, exit);
   const y = lerp(fwd * (spin ? 0.54 : 0.46), stick?.y ?? fwd, exit);
@@ -1182,7 +1215,7 @@ export function step(p: Play, dt: number, steer: RunInput) {
       }
       // Finish bringing the catch into the body while still moving; one frame of 'catch' made
       // the recorded catch-in-stride clip disappear before the hands reached the ball.
-      if (m || b.act !== 'catch' || t - b.actAt > 0.24) act(b, m ? (m.kind === 'juke' ? 'juke' : m.kind === 'spin' ? 'spin' : m.kind === 'stiff' ? 'stiff' : 'truck') : 'carry', t);
+      if (b.act !== 'catch' || t - b.actAt > (m ? 0.1 : 0.24)) act(b, m ? (m.kind === 'juke' ? 'juke' : m.kind === 'spin' ? 'spin' : m.kind === 'stiff' ? 'stiff' : 'truck') : 'carry', t);
       move(b, dt);
       continue;
     }
@@ -1683,6 +1716,12 @@ function tackle(p: Play, d: Body, c: Body) {
   const vy = d.vy - c.vy;
   const closing = (vx * dx + vy * dy) / gap;
   const square = clamp(closing / Math.max(3, Math.hypot(vx, vy)), 0, 1);
+  // Single arm reaching across a moving runner's hip. The runner must
+  // actually clear the defender's shoulder before contact. A second wrap
+  // cancels the advantage. No extra tackle roll or input prediction.
+  const escape = m?.drive && !help && p.t < m.until
+    ? clamp(m.dir * dx * 2 / gap, 0, 1) * clamp(m.dir * c.vx / 2, 0, 1) * clamp((p.t - m.at) / 0.11, 0, 1) * m.drive
+    : 0;
   let pt = 0.9 + 0.16 * tak - 0.2 * btk + (help ? 0.2 : 0) + 0.03 * p.defIQ + (square - 0.72) * 0.11;
   if (m) {
     const timed = m.at >= d.diveAt - FAKE && m.at <= d.diveAt + 0.15;
@@ -1706,7 +1745,14 @@ function tackle(p: Play, d: Body, c: Body) {
       cut += 0.12 * m.eff;
       used(p, c, 'truck-stick');
     }
-    pt -= cut;
+    if (m.gather && cut > 0) {
+      // A swipe without time to plant cannot deliver a full juke on frame
+      // one. Cutting into the defender's arms still gives him a good wrap.
+      const plant = clamp((p.t - m.at) / 0.09, 0, 1);
+      const into = clamp(-m.dir * dx / gap * 1.5, 0, 1);
+      cut *= lerp(0.5, 1, plant) * (1 - into * 0.55);
+    }
+    pt -= cut + escape * (m.kind === 'spin' ? 0.2 : 0.12) * (1.2 - 0.4 * square);
   }
   if (r() < clamp(pt, 0.15, 0.96)) {
     // a big hit can jar it loose (an Enforcer a point more often)
@@ -1764,7 +1810,7 @@ function tackle(p: Play, d: Body, c: Body) {
     d.vy = 0;
     act(d, 'down', p.t);
   }
-  p.slowUntil = p.t + (m?.kind === 'truck' ? 0.2 : 0.3);
+  p.slowUntil = p.t + (m?.kind === 'truck' ? 0.2 : 0.3 - 0.22 * escape);
   p.events.push(m ? 'beat:' + m.kind : 'break');
 }
 
@@ -1931,7 +1977,7 @@ function arrive(p: Play) {
         off.vy *= 0.18;
         act(off, 'down', p.t);
         endPlay(p, 'tackle', off, 'SECURE CATCH');
-      }
+      } else if (ball.firstStep && off === tracking) startCatchMove(p, ball.firstStep);
       return;
     }
     // a defender all over him on a ball down the field: now and then the flag comes out

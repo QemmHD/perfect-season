@@ -17,16 +17,15 @@ export const CARRY_UPFIELD = 0.3;
 export const CARRY_MOVE = 0.25;
 
 /**
- * The momentum carry (Claude, nfl-1): what the screen sends the engine for the ball carrier. When
- * the ball changes hands (a catch, a handoff, a scramble), a stick that is already held counts only
- * on a designed handoff, or when it points upfield (at least CARRY_UPFIELD of its length). Otherwise
+ * The momentum carry (Claude, nfl-1, extended by Codex for Astra). At a possession change, a
+ * held stick takes over on a designed handoff, an upfield push or a new direction in flight. Otherwise
  * the new carrier runs on his momentum (`null`) until a new touch of the stick (or a key press), or
  * until the held stick moves CARRY_MOVE from where it was. From then on the stick is direct control:
  * its vector, and {0,0} (a brake) when it is centred or let go. So a thumb drifting the quarterback
  * back-left never sends the receiver back-left after the catch, and a late thumb never stops him.
  * A touch made while the ball is in the air (`touch(true)`: nobody carries it, and the stick can only
  * be there for whoever catches it) is deliberate, so a stick it holds at the catch counts whatever
- * its direction; a touch in the pocket (`touch()`) stays gated, so a drifting thumb never carries over.
+ * its direction. A held pocket thumb can also select the exit by turning while the ball travels.
  */
 export class CarryGate {
   private carrier: number | null = null;
@@ -34,6 +33,8 @@ export class CarryGate {
   private at: Pt | null = null;
   /** a touch made while the ball was in the air, waiting for the catch (Claude, nfl-1 review fix) */
   private fresh = false;
+  private inFlight = false;
+  private pocket: Pt | null = null;
 
   /**
    * A new touch of the stick, or a key press: the player has the carrier from now on. `inAir`:
@@ -50,6 +51,8 @@ export class CarryGate {
     this.steering = false;
     this.at = null;
     this.fresh = false;
+    this.inFlight = false;
+    this.pocket = null;
   }
 
   /**
@@ -57,14 +60,35 @@ export class CarryGate {
    * `handoff` whether he got it on a designed run, `stick` the held stick as a field vector
    * (after the dead zone), or null when nothing is held.
    */
-  input(carrier: number | null, handoff: boolean, stick: Pt | null): Pt | null {
+  input(carrier: number | null, handoff: boolean, stick: Pt | null, inFlight = false): Pt | null {
+    if (carrier === null) {
+      if (!inFlight) this.pocket = stick;
+      this.inFlight = inFlight;
+    }
     if (carrier !== this.carrier) {
       this.carrier = carrier;
-      this.at = stick;
       const len = stick ? Math.hypot(stick.x, stick.y) : 0;
-      this.steering = !!stick && len > 0 && (handoff || this.fresh || stick.y >= CARRY_UPFIELD * len);
+      // The thrower's thumb never lifted. Compare with the pocket direction
+      // instead of resetting the origin to the new command at the catch.
+      // Easing off along the same heading is not a command to run backward.
+      let turned = false;
+      if (this.inFlight && stick && len >= CARRY_MOVE) {
+        const old = this.pocket ?? { x: 0, y: 0 };
+        const size = Math.hypot(old.x, old.y);
+        const scale = size > len ? len / size : 1;
+        turned = Math.hypot(stick.x - old.x * scale, stick.y - old.y * scale) >= CARRY_MOVE;
+      }
+      this.at = stick;
+      this.steering = !!stick && len > 0 && (handoff || this.fresh || turned || stick.y >= CARRY_UPFIELD * len);
       this.fresh = false;
-    } else if (!this.steering && stick && this.at && Math.hypot(stick.x - this.at.x, stick.y - this.at.y) >= CARRY_MOVE) this.steering = true;
+      this.inFlight = false;
+    } else if (!this.steering && stick && this.at) {
+      // A stick resting inside its own radial dead zone has already removed
+      // jitter. Don't add a second dead zone to a new runner's first steps.
+      const centered = !this.at.x && !this.at.y;
+      const moved = Math.hypot(stick.x - this.at.x, stick.y - this.at.y);
+      if (centered ? moved > 0 : moved >= CARRY_MOVE) this.steering = true;
+    }
     if (carrier === null) return stick ?? { x: 0, y: 0 };
     return this.steering ? (stick ?? { x: 0, y: 0 }) : null;
   }

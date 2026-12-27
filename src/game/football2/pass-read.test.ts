@@ -1,7 +1,7 @@
 // Codex (OpenAI) · Astra. Actual touch intents and catch decisions on seeded plays.
 import { describe, expect, it } from 'vitest';
 import { rng } from '../../engine/rng';
-import { dist, isLine, lineUp, receiverLead, secureCatch, snap, step, throwAway, throwToReceiver } from './engine';
+import { catchMove, dist, isLine, lineUp, receiverLead, secureCatch, snap, step, throwAway, throwToReceiver } from './engine';
 import { passRead, readWindow } from './pass-read';
 import { synthTeams } from './sim-kit';
 import type { Play } from './types';
@@ -108,7 +108,7 @@ describe('receiver taps and the catch window', () => {
 });
 
 // A controlled catch point. The DB cannot swat in the lane before the ball arrives.
-function arrival(secure: boolean, roll: number, contested = false, y = 50) {
+function incoming(roll: number, contested = false, y = 50) {
   const p = play();
   const off = slot(p, 'X');
   const cb = slot(p, 'CB1');
@@ -117,6 +117,11 @@ function arrival(secure: boolean, roll: number, contested = false, y = 50) {
   if (contested) Object.assign(cb, { x: 15.3, y, vx: 0, vy: 0 });
   Object.assign(p, { phase: 'air', carrier: null, t: 0.99, rand: () => roll });
   p.ball = { from: { x: 26, y: 32 }, to: { x: 15, y }, t0: 0, t1: 1, peak: 2, target: off.id };
+  return p;
+}
+
+function arrival(secure: boolean, roll: number, contested = false, y = 50) {
+  const p = incoming(roll, contested, y);
   if (secure) {
     expect(secureCatch(p)).toBe(true);
     expect(secureCatch(p)).toBe(false);
@@ -124,6 +129,102 @@ function arrival(secure: boolean, roll: number, contested = false, y = 50) {
   run(p, 1);
   return p;
 }
+
+describe('a swipe through the catch', () => {
+  const cut = { kind: 'juke', dir: -1 } as const;
+  const spin = { kind: 'spin' } as const;
+
+  it('accepts one late move for the intended receiver and charges it only on possession', () => {
+    const p = incoming(0.2);
+    const id = slot(p, 'X').id;
+    p.t = 0.75;
+    expect(catchMove(p, id, cut)).toBe(false);
+    p.t = 0.85;
+    expect(catchMove(p, p.rb.id, cut)).toBe(false);
+    const fuel = p.stamina;
+    expect(catchMove(p, id, cut)).toBe(true);
+    expect(catchMove(p, id, spin)).toBe(false);
+    expect(p.stamina).toBe(fuel);
+    expect(p.used.juke).toBeUndefined();
+    run(p, 10);
+    expect(p.move).toMatchObject({ ...cut, gather: true });
+    expect(p.stamina).toBeLessThan(fuel);
+    expect(p.used.juke).toBe(1);
+    expect(p.carrier?.act).toBe('catch');
+    expect(catchMove(p, id, spin)).toBe(false);
+    run(p, 8);
+    expect(p.carrier?.act).toBe('juke');
+    expect(p.carrier!.vx).toBeLessThan(0);
+  });
+
+  it('accepts a release crossing the catch, with the normal cooldown and no late replay', () => {
+    const p = arrival(false, 0.2);
+    run(p, 6);
+    expect(catchMove(p, p.rb.id, spin)).toBe(false);
+    expect(catchMove(p, p.catcher!.id, spin)).toBe(true);
+    expect(p.used.spin).toBe(1);
+    expect(catchMove(p, p.catcher!.id, cut)).toBe(false);
+    const late = arrival(false, 0.2);
+    run(late, 10);
+    expect(catchMove(late, late.catcher!.id, cut)).toBe(false);
+  });
+
+  it('gives SECURE priority and ignores a throwaway, a different catcher or a score', () => {
+    const p = incoming(0.2);
+    const id = slot(p, 'X').id;
+    expect(catchMove(p, id, cut)).toBe(true);
+    expect(secureCatch(p)).toBe(true);
+    expect(p.ball?.firstStep).toBeUndefined();
+    expect(catchMove(p, id, spin)).toBe(false);
+    run(p, 1);
+    expect(p.end?.text).toBe('SECURE CATCH');
+    expect(catchMove(p, id, spin)).toBe(false);
+    const away = incoming(0.2);
+    away.ball!.away = true;
+    expect(catchMove(away, id, spin)).toBe(false);
+    const tip = incoming(0.2);
+    Object.assign(slot(tip, 'X'), { x: 8 });
+    Object.assign(slot(tip, 'Z'), { x: 15, y: 50, vx: 0, vy: 0 });
+    expect(catchMove(tip, id, cut)).toBe(true);
+    run(tip, 1);
+    expect(tip.catcher?.id).toBe(slot(tip, 'Z').id);
+    const score = incoming(0.2, false, 102);
+    expect(catchMove(score, id, cut)).toBe(true);
+    run(score, 1);
+    expect(score.end?.kind).toBe('td');
+    for (const play of [tip, score, p]) expect(play.used.juke).toBeUndefined();
+  });
+
+  it('keeps the same contested receptions, picks and incompletions at every roll', () => {
+    for (let i = 0; i < 100; i++) {
+      const live = arrival(false, i / 100, true);
+      const p = incoming(i / 100, true);
+      expect(catchMove(p, slot(p, 'X').id, cut)).toBe(true);
+      run(p, 1);
+      expect(p.catcher?.id).toBe(live.catcher?.id);
+      expect(p.end?.kind).toBe(live.end?.kind);
+      expect(p.used.juke ?? 0).toBe(p.catcher ? 1 : 0);
+    }
+  });
+
+  it('gives a DB on the catch a better wrap against a swipe into him than away', () => {
+    const tackle = (dir: -1 | 1) => {
+      const p = incoming(0.2);
+      expect(catchMove(p, slot(p, 'X').id, { kind: 'juke', dir })).toBe(true);
+      run(p, 1);
+      const c = p.catcher!;
+      const d = slot(p, 'CB1');
+      Object.assign(d, { x: c.x + 0.41, y: c.y + 0.23, vx: 0, vy: -3, readUntil: 0 });
+      d.p = { ...d.p, a: { ...d.p.a, PUR: 65, TAK: 65 } };
+      c.p = { ...c.p, a: { ...c.p.a, JKM: 93, BTK: 65 } };
+      p.rand = () => 0.72;
+      step(p, dt, { x: 0, y: 1 });
+      return p;
+    };
+    expect(tackle(1).end?.kind).toBe('tackle');
+    expect(tackle(-1).events).toContain('beat:juke');
+  });
+});
 
 describe('optional SECURE catch', () => {
   it('keeps the normal catch live and spots a possession catch at the receiver', () => {

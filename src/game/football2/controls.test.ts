@@ -55,6 +55,35 @@ describe('the momentum carry gate', () => {
     g.reset();
     expect(g.input(5, false, { x: 0.96, y: 0.28 })).toBeNull();
   });
+  it('honors an in-flight change of direction without a second touch', () => {
+    const g = new CarryGate();
+    const right = { x: 1, y: 0 };
+    for (const from of [{ x: 0, y: 0 }, backLeft, up]) {
+      g.reset();
+      g.touch();
+      g.input(null, false, from);
+      g.input(null, false, right, true);
+      expect(g.input(7, false, right)).toEqual(right);
+      expect(g.input(7, false, null)).toEqual({ x: 0, y: 0 });
+      expect(g.input(8, false, right)).toBeNull();
+    }
+  });
+  it('filters a returning QB thumb, jitter and release while carrying a pass', () => {
+    for (const atCatch of [backLeft, { x: -0.5, y: -0.6 }, { x: -0.2, y: -0.2 }, { x: 0, y: 0 }, null]) {
+      const g = new CarryGate();
+      g.touch();
+      g.input(null, false, backLeft);
+      g.input(null, false, atCatch, true);
+      expect(g.input(7, false, atCatch)).toBeNull();
+    }
+  });
+  it('keeps fine analog movement at the handoff after resting at center', () => {
+    const g = new CarryGate();
+    g.touch();
+    expect(g.input(6, true, { x: 0, y: 0 })).toBeNull();
+    const ease = { x: 0.05, y: 0.11 };
+    expect(g.input(6, true, ease)).toEqual(ease);
+  });
   it('ignores a stick held back-left at the catch until it moves a quarter of the way or is touched again', () => {
     const g = new CarryGate();
     expect(g.input(2, false, backLeft)).toBeNull();

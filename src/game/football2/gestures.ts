@@ -7,10 +7,11 @@
 // in the pocket, a receiver icon → the icon (a chip wins over the stick zone: the back's chip sits in
 // it on most pass plays, and a chip is drawn over the zone); the stick zone (left 48%, lower 55%) →
 // the stick until it lifts; anywhere else on the right two thirds → the slingshot (in the pocket) or the cover-ball hold
-// (carrying). A name throws immediately by default. With Touch Skills, the same pointer stays
+// (carrying). During a targeted pass only a new right-half touch can queue a catch move.
+// A name throws immediately by default. With Touch Skills, the same pointer stays
 // bound to that receiver until lift or the bullet threshold, even when his chip moves away.
 // The slingshot starts on open field around the chips, never on their 44 px targets.
-import type { PassType } from './types';
+import type { CatchMove, PassType } from './types';
 
 /** A tap moves less than this (design px) and lasts less than TAP_MS; the slingshot starts at it. */
 export const TAP_PX = 10;
@@ -45,6 +46,8 @@ export interface Ctx {
   zone: StickZone;
   /** Optional one-button layout, fixed to the view at touch-down. */
   touchView?: 'side' | 'end';
+  /** The field axes for a new right-thumb gesture during a targeted pass. */
+  catchView?: { view: 'side' | 'end'; target: number };
 }
 
 /** A pointerdown as Football2 sees it: where, when (ms, the event's timeStamp) and what it landed on. */
@@ -59,7 +62,7 @@ export interface Down {
   icon?: number | null;
 }
 
-export type Owner = { kind: 'control'; ctl: string } | { kind: 'stick' } | { kind: 'icon'; icon: number } | { kind: 'sling' } | { kind: 'hold' } | { kind: 'look' } | { kind: 'none' };
+export type Owner = { kind: 'control'; ctl: string } | { kind: 'stick' } | { kind: 'icon'; icon: number } | { kind: 'sling' } | { kind: 'hold' } | { kind: 'look' } | { kind: 'catch'; view: 'side' | 'end'; target: number } | { kind: 'none' };
 
 /** The stick zone, from the C15 rule: the left 48% of the width and the lower 55% of the height. */
 export function stickZone(w: number, h: number): StickZone {
@@ -75,6 +78,7 @@ export function ownerOf(d: Down, c: Ctx): Owner {
   if (c.state === 'pre') return { kind: 'look' };
   if (d.x < c.w / 3) return { kind: 'none' };
   if (c.state === 'pocket') return { kind: 'sling' };
+  if (c.state === 'air' && c.catchView && d.x > c.w / 2) return { kind: 'catch', ...c.catchView };
   if (c.state === 'carrier') return { kind: 'hold' };
   return { kind: 'none' };
 }
@@ -118,6 +122,7 @@ export type Gesture =
   | { kind: 'icon-throw'; icon: number; type?: PassType }
   | { kind: 'skill'; move: 'spin' | 'power' }
   | { kind: 'cut'; dir: -1 | 1 }
+  | { kind: 'catch-move'; target: number; move: CatchMove }
   | { kind: 'sling-start'; id: number; x0: number; y0: number }
   | { kind: 'sling-release'; id: number }
   | { kind: 'sling-cancel'; id: number }
@@ -201,6 +206,7 @@ export class Gestures {
     // one slingshot or icon at a time
     if (owner.kind === 'sling' && [...this.tracks.values()].some((t) => t.owner.kind === 'sling')) owner = { kind: 'none' };
     if (this.heldReceiver() !== null && (owner.kind === 'icon' || owner.kind === 'sling')) owner = { kind: 'none' };
+    if (owner.kind === 'catch' && [...this.tracks.values()].some((t) => t.owner.kind === 'catch')) owner = { kind: 'none' };
     // Default: throw on contact. Touch Skills waits for release or the hold threshold.
     if (owner.kind === 'icon' && !c.touchView) {
       out.push({ kind: 'icon-throw', icon: owner.icon });
@@ -260,6 +266,17 @@ export class Gestures {
     this.tracks.delete(id);
     if (k.owner.kind === 'stick') out.push({ kind: 'stick-up', id });
     else if (k.slinging) out.push({ kind: 'sling-release', id });
+    if (k.owner.kind === 'catch' && t >= k.t0 && t - k.t0 <= SWIPE_MS) {
+      // Commit only on lift, after a full, clearly directional swipe.
+      // A chip tap, the throwing finger and a cancelled drag never count.
+      const across = k.owner.view === 'end' ? x - k.x0 : k.y0 - y;
+      const back = k.owner.view === 'end' ? y - k.y0 : k.x0 - x;
+      if (Math.abs(across) >= SWIPE_PX && Math.abs(across) > Math.abs(back) * 1.35) {
+        out.push({ kind: 'catch-move', target: k.owner.target, move: { kind: 'juke', dir: across > 0 ? 1 : -1 } });
+      } else if (back >= SWIPE_PX && back > Math.abs(across) * 1.35) {
+        out.push({ kind: 'catch-move', target: k.owner.target, move: { kind: 'spin' } });
+      }
+    }
     if (k.looking) out.push({ kind: 'look-end' });
     if (k.covering) out.push({ kind: 'cover', on: false });
     if (k.aPending) out.push(k.skillView ? { kind: 'skill', move: 'spin' } : { kind: 'a-tap' });

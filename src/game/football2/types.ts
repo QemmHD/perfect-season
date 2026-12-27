@@ -117,11 +117,15 @@ export interface Ball {
   target?: number;
   /** The receiver commits to a possession catch and goes down at the spot if he holds it. */
   secure?: boolean;
+  /** Deliberate open-field swipe on this pass. Spent only after a clean reception by its target. */
+  firstStep?: CatchMove;
   /** Each defender gets one physical play on this pass, rather than a fresh lottery every frame. */
   tried?: number[];
   /** thrown away out of bounds (nfl-2): nobody plays it, and it's never intercepted */
   away?: boolean;
 }
+
+export type CatchMove = { kind: 'juke'; dir: -1 | 1 } | { kind: 'spin' };
 
 export type EndKind = 'tackle' | 'incomplete' | 'td' | 'int' | 'sack' | 'out' | 'fumble';
 
@@ -174,7 +178,14 @@ export interface Play {
   rand: () => number;
   /** a move under way (juke, spin, stiff arm, truck): when it started, how well it works (by the
    * runner's stamina and how often he's used it), where he was and how he was heading as it began */
-  move: { kind: Move; at: number; until: number; dir: number; eff: number; x: number; y: number; vx: number; vy: number } | null;
+  move: {
+    kind: Move; at: number; until: number; dir: number; eff: number;
+    x: number; y: number; vx: number; vy: number;
+    /** Leverage from steering a planted exit. */
+    drive?: number;
+    /** The receiver is gathering a pass as he starts this move. */
+    gather?: boolean;
+  } | null;
   moveReady: number;
   /** the runner's stamina (0-1): moves drain it, it comes back as he runs */
   stamina: number;

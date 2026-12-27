@@ -157,6 +157,35 @@ describe('ball carrier balance and contact', () => {
     expect(cut(-1, 99)).toBeCloseTo(cut(1, 99), 5);
   });
 
+  it.each([-1, 1])('carries a planted spin past a trailing shoulder on side %i, except when braking or wrapped', (dir) => {
+    const contact = (side: number, stick: RunInput, help = false, roll = 0.999) => {
+      const p = space();
+      moveWithBall(p, 'spin', dir);
+      ticks(p, 9, { x: 0, y: 1 });
+      const { x, y } = p.rb;
+      const wake = { vx: 0, vy: -3, stunUntil: 0, readUntil: 0 };
+      Object.assign(slot(p, 'FS'), wake, { x: x + side * 0.42, y: y + 0.26 });
+      if (help) Object.assign(slot(p, 'SS'), wake, { x: x + dir * 1.17, y: y + 0.6 });
+      p.rand = () => roll;
+      ticks(p, 1, stick);
+      return p;
+    };
+    const up = { x: 0, y: 1 };
+    const clean = contact(-dir, up);
+    expect(clean.events).toContain('beat:spin');
+    expect(clean.slowUntil - clean.t).toBeLessThan(0.2);
+    for (const other of [contact(dir, up), contact(-dir, up, true), contact(-dir, { x: 0, y: 0 }), contact(-dir, { x: -dir, y: 0 })]) {
+      expect(other.events).toContain('beat:spin');
+      expect(other.slowUntil - other.t).toBeCloseTo(0.3);
+    }
+    // A reaching defender gets less purchase than the same player
+    // meeting the spin squarely, even with an identical tackle roll.
+    const cleanRoll = contact(-dir, up, false, 0.53);
+    expect(cleanRoll.end).toBeNull();
+    expect(contact(dir, up, false, 0.53).end?.kind).toBe('tackle');
+    expect(contact(-dir, up, true, 0.53).end?.kind).toBe('tackle');
+  });
+
   it('ignores fallen and pinned defenders, respects the sideline and lets a real input override it', () => {
     const p = space();
     p.rb.x = 1.5;

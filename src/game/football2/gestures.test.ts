@@ -78,6 +78,49 @@ describe('Touch Skills on a phone', () => {
   });
 });
 
+describe('open-field catch gestures', () => {
+  const air: Ctx = { ...ctx('air'), catchView: { view: 'end', target: 7 } };
+  const side: Ctx = { ...ctx('air'), catchView: { view: 'side', target: 8 } };
+  it('uses the field axes in both orientations and commits only once on release', () => {
+    const g = new Gestures();
+    g.down(at(1, 260, 530), air);
+    expect(g.move(1, 204, 526, t + 72)).toEqual([]);
+    expect(g.up(1, 204, 526, t + 84)).toEqual([{ kind: 'catch-move', target: 7, move: { kind: 'juke', dir: -1 } }]);
+    expect(g.up(1, 204, 526, t + 86)).toEqual([]);
+    g.down(at(2, 260, 530), side);
+    expect(g.up(2, 259, 470, t + 140)).toEqual([{ kind: 'catch-move', target: 8, move: { kind: 'juke', dir: 1 } }]);
+    g.down(at(3, 260, 530), side);
+    expect(g.up(3, 209, 530, t + 48)).toEqual([{ kind: 'catch-move', target: 8, move: { kind: 'spin' } }]);
+    g.down(at(4, 260, 530), air);
+    expect(g.up(4, 261, 572, t + 122)).toEqual([{ kind: 'catch-move', target: 7, move: { kind: 'spin' } }]);
+  });
+  it('leaves the stick, receiver, SECURE button and other touches alone', () => {
+    const g = new Gestures();
+    expect(g.down(at(1, 90, 713), air)).toEqual([{ kind: 'stick-down', id: 1 }]);
+    g.down(at(2, 260, 530, { ctl: 'A' }), air);
+    expect(g.up(2, 201, 529, t + 90)).toEqual([]);
+    g.down(at(3, 260, 530, { icon: 7 }), ctx('pocket'));
+    expect(g.up(3, 201, 529, t + 100)).toEqual([]);
+    g.down(at(4, 260, 530), air);
+    g.down(at(5, 250, 530), air);
+    expect(g.up(5, 205, 530, t + 71)).toEqual([]);
+    expect(g.cancel(4)).toEqual([]);
+    expect(g.stickId()).toBe(1);
+  });
+  it('ignores taps, slow or ambiguous swipes, lifts on another play and the left half', () => {
+    const g = new Gestures();
+    for (const [x, y, ms] of [[240, 510, 75], [208, 480, 101], [215, 530, 400], [260, 461, 70]]) {
+      g.down(at(1, 260, 530), air);
+      expect(g.up(1, x, y, t + ms)).toEqual([]);
+    }
+    g.down(at(1, 175, 254), air);
+    expect(g.up(1, 220, 254, t + 86)).toEqual([]);
+    g.down(at(1, 260, 530), air);
+    g.endPlay();
+    expect(g.up(1, 208, 530, t + 72)).toEqual([]);
+  });
+});
+
 describe('pointer ownership (decided on pointerdown, in order)', () => {
   it('gives the stick zone as the C15 rule: left 48%, lower 55%', () => {
     expect(stickZone(393, 852)).toEqual({ w: 189, top: 383 });

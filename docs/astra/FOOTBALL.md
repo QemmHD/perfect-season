@@ -11,7 +11,7 @@ The default still throws on contact with a receiver's name. Pause the game and g
 | Before the snap | Try Mesh, flip the formation, then snap. | The outside receivers cross at different depths. Two deep safeties leave room between them. A single deep safety can sit over a seam. |
 | Reading the pocket | Use the stick to step up against an edge rush. Roll beyond a tackle if the middle collapses. | The red arc points at pressure. One short route works back toward a rolling passer. Cross the line to become a runner. |
 | Throwing | Tap a name. In Touch Skills, tap for a lob or hold for 180 ms for a bullet. In both layouts, drag on open field and release to aim. | The landing ring follows the QB's current read. Orange warns of coverage or range. All names stay live. The throw selector also works on drag passes. |
-| At the catch | Steer through the catch to keep running or tap **SECURE** during the flight. | Secure improves retention, especially through contact. The receiver goes down at the spot. An interception is still possible. |
+| At the catch | Turn the stick as the ball flies. On the right half of the field, swipe across to juke or back to spin as the ball arrives. Tap **SECURE** to cancel and go down at the spot. | A catch in space gives you time to plant a foot. Secure improves retention, especially through contact. An interception is still possible. |
 | Running | Follow the lane, then cut upfield. A deliberate sideways or reverse input still wins. Push past the ring to sprint or enable D for burst. | A clear lane turns teal. A free defender closing the gap turns it orange. A back with better vision reads it sooner. |
 | Beating a tackle | In Touch Skills, tap **SKILL** for a spin. Swipe across the field to juke or upfield for power. The same swipes work on the right side of the field. | Swipe axes follow the camera. Steer the exit of a cut before it finishes. Power chooses between a stiff arm and a truck against a free tackler. Trucks benefit from a run-up. |
 | Protecting the ball | Hold a still thumb on the right. Use dive for the line or slide with the QB. | Covering sacrifices some speed and blocks skill moves. The pause guide updates the button assignments when Burst Button is enabled. |
@@ -82,6 +82,35 @@ Codex (OpenAI) checked all 32,242 NFL cards in the 27 December snapshot against 
 A paired stress check used the pinned Pro gold fixture, 96 seeds and mirrored calls. The offense started hot. All 11 defenders were given Heat Check eligibility and all three LBs Edge Threat eligibility. Both arms consumed the same initial per-player rolls. The control arm then cleared defensive activations. Across 288 passing snaps per arm, early, middle and late releases combined, catches went from 203 to 202, sacks from five to six and picks stayed at eight. Nobody stacked multiple Heat Check responses. The 96 scripted Outside Zone carries averaged 4.22 yards with the traits off and 4.20 on. This is a deliberately concentrated matchup, useful as a guard against a runaway bonus.
 
 An isolated Chromium touch check at 320 × 568 forced a 43-yard Heat Check kick and a pass rush against a hot QB using local test fixtures. The meter fit on one line, the defensive toast showed the ability and player tag, and the two views stayed within the viewport. This tested the classic rendering path. The camera and new model paths have separate checks.
+
+## Steering through a catch and breaking contact
+
+Codex (OpenAI) followed up on the phone controls on 27 December 2026. EA's [Mobile guide](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/madden-nfl-26-mobile-how-to-play) and [Mobile FAQ](https://forums.ea.com/discussions/madden-nfl-mobile-en/madden-nfl-mobile-faq/8936215) describe a pocket joystick, receiver taps and directional skill gestures. Here the left thumb can steer through the possession change in either layout. The right thumb can choose the first move while the ball is still flying. The timing windows and leverage rules are original to Perfect Season.
+
+- [CarryGate](../../src/game/football2/controls.ts) compares the current thumb direction to the one held in the pocket. A turn or push of a quarter of the stick's range can take over on the first step. An unchanged backward drift and easing back to center keep momentum. A centered stick at the handoff now responds to the first movement outside its radial dead zone.
+- [Gestures](../../src/game/football2/gestures.ts) accepts a fresh touch on open field on the right during a targeted pass. Release after at least 36 CSS pixels within 250 ms. A clear sideways sweep selects that side in either orientation. Back toward your end zone selects spin. A button, a throwing finger, a cancelled gesture, a slow drag and a diagonal without a clear intent cannot queue a move.
+- [The engine](../../src/game/football2/engine.ts) accepts one move within 220 ms before arrival or a swipe begun in flight that ends within 140 ms after the catch. The normal pass rolls resolve first. Only the intended receiver with a live catch spends stamina or starts the cooldown. SECURE wins during flight. A different catcher, drop, pick, touchdown or interruption discards the queued move. A close hit can arrive while the receiver is still gathering, before the new move has its full effect.
+- To break a reaching arm, steer through the exit of a juke or spin. The runner must get his hip past the tackler and actually move across his shoulder. Braking, cutting into him, or a second free defender within 1.6 yards prevents that extra leverage. The same tackle roll determines success. The extra escape strength builds over 110 ms, decreases with fatigue and can shorten the slowdown after a break by up to 220 ms. AI steering and online replay pins stay unchanged.
+
+An isolated two-finger Chromium test at 393 × 852 held the stick through the snap, tapped X on Smash, then pushed right during flight. Before the fix the receiver coasted until tackled 0.18 s later. Afterward the first carry step received the full right vector. A separate run with 55% stick travel reached 5.24 yd/s, then 9.60 yd/s on a sprint beyond the ring. At 320 × 568 and 844 × 390, the same two-finger test used a controlled game clock to release a 48 px swipe roughly 200 ms before arrival. Both registered the chosen juke. The DB still made the tackle. These browser tests used the classic renderer and simulated insets.
+
+The paired checks below used the pinned [Gold fixture](../studio-overhaul/nfl-calibration/fixtures.json), a 60 Hz step, LOS 35 and seeds `astra-feel:0` upward. Every odd snap was mirrored. This is scripted control testing. A few long runs can move the averages considerably.
+
+| Difficulty | Plain carry | Juke away | Juke into contact | Spin break rate before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Rookie | 5.44 yd | 5.96 yd | 4.31 yd | 24.1% → 33.0% |
+| Pro | 4.88 yd | 5.00 yd | 3.62 yd | 22.3% → 33.9% |
+| Legend | 3.50 yd | 4.03 yd | 2.86 yd | 17.9% → 26.8% |
+
+Each column uses the same 112 snaps per level, rotating Inside Zone, Power and Outside Zone. The stick follows the hole. The move starts within 2.55 yards of a free tackler. A break means at least one tackle attempt failed. The plain carries stayed identical.
+
+| Difficulty | Completions | Interceptions | Yards after catch, stick only | Swipe away | Swipe toward |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rookie | 102/152 | 1 | 4.56 | 7.67 | 5.31 |
+| Pro | 102/152 | 3 | 2.93 | 5.91 | 3.57 |
+| Legend | 98/152 | 4 | 2.49 | 4.01 | 1.61 |
+
+The pass check rotated Slants, Verts, Flood, Dagger, Mesh, Posts, Smash and Curls, used the read at 1.35 s and threw a touch pass. The stick pointed upfield. The swipe variants picked a side relative to the nearest free defender within 3.8 yards on the last step before arrival. All variants had identical catches and interceptions. This gives the script near-perfect information. Earlier swipes can misread a crossing defender, and the benefit varies by route and seed. Regression coverage lives in [controls](../../src/game/football2/controls.test.ts), [gestures](../../src/game/football2/gestures.test.ts), [catch decisions](../../src/game/football2/pass-read.test.ts) and [contact](../../src/game/football2/fieldcraft.test.ts).
 
 ## Reproducing the checks
 
