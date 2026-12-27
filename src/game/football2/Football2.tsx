@@ -38,6 +38,7 @@ import {
   fgInRange,
   type Game,
   kick,
+  kickHeat,
   kickWindow,
   newGame,
   type PlayChoice,
@@ -1643,8 +1644,8 @@ export function Football2({
         />
       )}
       <div ref={probeRef} className="fb2-inset-probe" aria-hidden="true" />
-      {ui === 'kick' && kickRef.current && (
-        <KickMeter window={kickRef.current.win} start={kickRef.current.t0} stopped={kickRef.current.stopped} distance={kickRef.current.dist} now={() => clock.now()} paused={paused} onKick={() => (playtime.input(), kickNow())} />
+      {ui === 'kick' && kickRef.current && g && (
+        <KickMeter window={kickRef.current.win} heat={kickHeat(g)} start={kickRef.current.t0} stopped={kickRef.current.stopped} distance={kickRef.current.dist} now={() => clock.now()} paused={paused} onKick={() => (playtime.input(), kickNow())} />
       )}
       {ui === 'final' && g && (
         <div className="fg-final hg2-final" role="status">
@@ -1659,7 +1660,7 @@ export function Football2({
   );
 }
 
-function KickMeter({ window: win, start, stopped, distance, now, paused, onKick }: { window: number; start: number; stopped: number | null; distance: number; now: () => number; paused: boolean; onKick: () => void }) {
+function KickMeter({ window: win, heat, start, stopped, distance, now, paused, onKick }: { window: number; heat: boolean; start: number; stopped: number | null; distance: number; now: () => number; paused: boolean; onKick: () => void }) {
   const [, force] = useState(0);
   useEffect(() => {
     if (stopped !== null || paused) return;
@@ -1680,9 +1681,9 @@ function KickMeter({ window: win, start, stopped, distance, now, paused, onKick 
         e.stopPropagation();
         if (!paused) onKick();
       }}
-      aria-label={'Kick the ' + distance + ' yard field goal: tap when the needle is in the window'}
+      aria-label={'Kick the ' + distance + ' yard field goal. ' + (heat ? 'Heat Check widens the window. ' : '') + 'Tap when the needle is in the window.'}
     >
-      <span className="eyebrow">{distance} YD FIELD GOAL · TAP IN THE WINDOW</span>
+      <span className="eyebrow">{distance} YD · {heat ? 'HEAT CHECK' : 'FIELD GOAL'} · TAP TEAL</span>
       <span className="fg-meter">
         <i className="win" style={{ left: 50 - win * 50 + '%', width: win * 100 + '%' }} />
         <i className="needle" style={{ left: pos * 100 + '%' }} />

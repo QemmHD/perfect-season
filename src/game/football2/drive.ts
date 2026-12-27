@@ -165,12 +165,20 @@ export function fgInRange(g: Game) {
   return fgDistance(g) <= fgMax(g);
 }
 
+/** Heat Check rewards a long attempt within the kicker's existing range. */
+export function kickHeat(g: Game) {
+  return g.off.k.abil.includes('heat-check') && fgDistance(g) >= 40 && fgInRange(g);
+}
+
 /** How wide the kick window is at this distance (0-1): wider for an accurate kicker, narrower long. */
 export function kickWindow(g: Game) {
   const d = fgDistance(g);
   // smooth in accuracy from 40 (it flattened out below 55), still narrower the longer the kick
   const acc = rt(g.off.k.a.KAC, 40, 99);
-  return Math.max(0.12, 0.36 + 0.3 * acc - Math.max(0, d - 20) * 0.014);
+  const normal = Math.max(0.12, 0.36 + 0.3 * acc - Math.max(0, d - 20) * 0.014);
+  // Up to 40 ms extra across a 1.1-second sweep. Ease in over four
+  // yards, keeping a 40-yard attempt harder than one from the 39.
+  return normal + (kickHeat(g) ? Math.min(0.036, (d - 39) * 0.009) : 0);
 }
 
 export interface After {

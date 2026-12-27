@@ -41,7 +41,15 @@ export function controlMap(burstButton: boolean, touchSkills = false): { state: 
       ]
     },
     { state: 'In the air', rows: [['Stick', 'Steer through the catch to keep running.'], ['A', 'SECURE helps in traffic. The receiver goes down at the catch spot.']] },
-    { state: 'With the ball', rows: run }
+    { state: 'With the ball', rows: run },
+    {
+      state: 'Card abilities',
+      rows: [
+        ['Edge', 'An Edge Threat linebacker can force wide runs inside. Cut under him as he plants.'],
+        ['Heat', 'Heat Check helps the offense catch fire. Against a hot QB one defender can rush or break on the ball sooner.'],
+        ['Kick', 'Heat Check widens the timing window on kicks of 40 yards or more.']
+      ]
+    }
   ];
 }
 

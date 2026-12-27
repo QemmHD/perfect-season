@@ -491,6 +491,46 @@ export function pocketThreat(p: Play): { defender: Body; pressure: number } | nu
   return defender && { defender, pressure: clamp((6 - nearest) / 4.8, 0, 1) };
 }
 
+/**
+ * Codex (OpenAI). Against a hot QB one live Heat Check defender can
+ * anticipate the pass. A rusher winning his matchup can peel off a beat
+ * sooner. A quick throw leaves the opportunity to a nearby cover man.
+ * Use only the existing per-player activation roll and physical positions.
+ */
+function rushHeat(p: Play) {
+  if (p.heatResponder !== undefined || p.t < 1.4 || outsideBox(p)) return;
+  let first: Body | undefined;
+  for (const d of p.bodies) {
+    if (d.job !== 'rush' || !on(d, 'heat-check') || d.stunUntil > p.t) continue;
+    if (d.winAt <= Math.max(1.6, p.t) || d.winAt > p.t + 0.36 || dist(d, p.qb) > 6.5) continue;
+    if (!first || d.winAt < first.winAt) first = d;
+  }
+  if (!first) return;
+  first.winAt = Math.max(1.6, p.t, first.winAt - 0.12);
+  p.heatResponder = first.id;
+  used(p, first, 'heat-check');
+}
+
+function coverageHeat(p: Play, land: Pt, flight: number) {
+  if (p.heatResponder !== undefined) return;
+  let near = Infinity;
+  let reader: Body | undefined;
+  for (const d of p.bodies) {
+    if (d.side !== 'D' || d.job === 'rush' || !on(d, 'heat-check')) continue;
+    if (d.stunUntil > p.t || (d.brokenUntil ?? 0) > p.t || d.id === p.bust) continue;
+    const delay = Math.max(0.09, d.breakAt - p.t - 0.055);
+    if (delay >= flight || delay >= d.breakAt - p.t) continue;
+    const distance = dist(d, land);
+    if (distance > 1.6 + speedOf(d.p) * (flight - delay) || distance >= near) continue;
+    near = distance;
+    reader = d;
+  }
+  if (!reader) return;
+  reader.breakAt = Math.max(p.t + 0.09, reader.breakAt - 0.055);
+  p.heatResponder = reader.id;
+  used(p, reader, 'heat-check');
+}
+
 /** The ball's speed in the air (yards a second): a strong arm gets it there sooner, On Fire sooner still. */
 function throwSpeed(p: Play) {
   // 19 yd/s for a weak arm, 25 for a strong one (the throw power that matters most is the speed)
@@ -621,8 +661,6 @@ export function throwTo(p: Play, to: Pt, type = p.passType, intendedId?: number)
   p.phase = 'air';
   act(qb, 'throw', p.t);
   p.events.push(p.pressure > 0.3 ? 'throw-pressure' : 'throw');
-  if (on(qb, 'cannon') && len > 20) used(p, qb, 'cannon');
-  if (on(qb, 'surgeon') && len <= 15) used(p, qb, 'surgeon');
   // who goes for it: of the receivers who can get there in time, the one whose route takes him closest
   const eligible = p.bodies.filter((b) => b.side === 'O' && b !== qb && !isLine(b) && dist(b, land) / speedOf(b.p) <= flight + 0.45);
   const target = eligible.find((b) => b.id === intendedId)
@@ -642,6 +680,9 @@ export function throwTo(p: Play, to: Pt, type = p.passType, intendedId?: number)
       b.breakAt = p.t + lerp(0.4, 0.2, read) * (1 - 0.2 * p.defIQ) + r() * 0.07 + near * 0.005 - 0.05 * rt(b.p.a.AWR, 45, 99);
     }
   }
+  if (p.fire && target) coverageHeat(p, land, flight);
+  if (on(qb, 'cannon') && len > 20) used(p, qb, 'cannon');
+  if (on(qb, 'surgeon') && len <= 15) used(p, qb, 'surgeon');
   return true;
 }
 
@@ -1058,6 +1099,7 @@ export function step(p: Play, dt: number, steer: RunInput) {
     }
   }
 
+  if (p.fire && p.phase === 'drop' && p.call === 'pass' && p.carrier === qb) rushHeat(p);
   p.pressure = pocketThreat(p)?.pressure ?? 0;
   if (p.phase === 'drop' && p.call === 'pass' && t >= 1.1 && p.outlet === undefined && outsideBox(p)) findOutlet(p);
 
@@ -1457,7 +1499,24 @@ function defense(p: Play, b: Body, dt: number, seen: (b: Body, by: Body) => Pt, 
       intercept.y += leverage * (0.55 + 0.31 * rt(b.p.a.PUR));
     }
     const winding = b.windAt < Infinity;
-    steerTo(b, intercept.x, intercept.y, sp * closingBurst * (winding ? 0.85 : 1), dt, 18);
+    // A stand-up edge player can turn a sweep or tucked QB back inside.
+    // Wait for the read and an actual lateral stride. Once he commits to
+    // outside leverage, a quick cut underneath can put him on the wrong hip.
+    let plant = 18;
+    if (!winding && !p.down && b.slot.endsWith('LB') && on(b, 'edge-threat') &&
+        (carrier === qb || p.call === 'run') && target.y < p.los + 2 && rel > 2 && rel < 11) {
+      const side = Math.sign(target.x - p.bx);
+      const stretch = Math.abs(target.x - p.bx);
+      const escaping = side * v.x > 1.5 || (carrier === qb && stretch >= BOX_HALF && v.y > 1.5);
+      if (stretch >= 1.5 && escaping && b.y > target.y && (b.x - p.bx) * side >= -1) {
+        const rush = rt(Math.max(b.p.a.FMV ?? 0, b.p.a.PMV ?? 0));
+        const width = clamp((rel - 2) / 4, 0, 1) * lerp(0.55, 1.1, rush);
+        intercept.x = clamp(intercept.x + side * width, 0.2, FIELD_W - 0.2);
+        plant += lerp(3, 8, rush);
+        used(p, b, 'edge-threat');
+      }
+    }
+    steerTo(b, intercept.x, intercept.y, sp * closingBurst * (winding ? 0.85 : 1), dt, plant);
     const closing = ((carrier.x - b.x) * (b.vx - carrier.vx) + (carrier.y - b.y) * (b.vy - carrier.vy)) / Math.max(0.3, rel);
     if (!winding) {
       // close and closing: he gathers to dive (the runner can see it)

@@ -143,6 +143,7 @@ export const ABILITY_TEXT: Record<string, string> = {
   'pocket-wall': 'PASS PRO',
   'road-grader': 'ROAD GRADER',
   'edge-threat': 'EDGE THREAT',
+  'heat-check': 'HEAT CHECK',
   'run-stopper': 'RUN STOPPER',
   enforcer: 'ENFORCER',
   shutdown: 'SHUTDOWN',

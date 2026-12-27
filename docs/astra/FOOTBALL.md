@@ -32,6 +32,24 @@ The phone tests used Chromium and WebKit with touch events in 393 × 852, 320 ×
 
 The rollout, queued tap, carry and secure flags are transient. This football change writes no profile, player ID, OVR, pack odds, wallet, card ownership, account, leaderboard, relay, admin, database, or cloud-save data. A new preference stays on the device. Player progression continues through the existing lineup and card paths.
 
+## Situational card abilities
+
+Codex (OpenAI) checked all 32,242 NFL cards in the 27 December snapshot against their position thresholds. The ability sets matched the attributes. Some player roles lacked a way to trigger their bonus. This follow-up connects existing cards to the plays below.
+
+| Card | When it matters | How to play against it |
+| --- | --- | --- |
+| Edge Threat at linebacker | A free linebacker on the play side reads a sweep or a tucked QB near the line. Power or finesse helps him plant and keep outside leverage. 294 cards in the audit were linebackers with this trait. | Follow the lead blocker and cut underneath. A slow read, a block, an existing dive or a defender beaten downfield prevents that extra plant. Coverage holds until the handoff or tuck. |
+| Defensive Heat Check | Against a QB who is On Fire, one active defender can respond to a pass. An inside or outside rusher within 6.5 yards of the passer can come off his block up to 120 ms earlier as he starts to win. Otherwise a nearby coverage player may break up to 55 ms earlier on a reachable throw. 691 promos had this defensive role. | Move the pocket or make the quick read. A beaten defender stays beaten. Pressure, reach and contested catches still use their normal rules. The offense keeps its existing On Fire bonus. |
+| Kicker Heat Check | The 1982 Mark Moseley promo gets a wider meter from 40 yards through his existing limit. The extra time grows from about 10 ms at 40 yards to 40 ms at 43 yards. | Tap within the highlighted window. The new margin preserves the increasing difficulty with distance and cannot extend the kicker's range. |
+
+[engine.ts](../../src/game/football2/engine.ts) uses the existing ability rolls and one transient `heatResponder` per play. [drive.ts](../../src/game/football2/drive.ts) calculates the timing window used by both the kick meter and scoring. [Football2.tsx](../../src/game/football2/Football2.tsx) displays the kicker's Heat Check before the tap. The defensive events share the single ability toast in [hud.ts](../../src/game/football2/hud.ts). Open Pause → Controls → Card abilities for the short guide.
+
+[situational-perks.test.ts](../../src/game/football2/situational-perks.test.ts) checks both sides of the formation, run and scramble, coverage, rush, replay, no stacking, the kick meter and scoring. No extra RNG calls were added. The existing depth-team seed checks still give the exact Astra fingerprints below. Teams containing these specific cards can play differently, so both clients still need the same Astra simulation.
+
+A paired stress check used the pinned Pro gold fixture, 96 seeds and mirrored calls. The offense started hot. All 11 defenders were given Heat Check eligibility and all three LBs Edge Threat eligibility. Both arms consumed the same initial per-player rolls. The control arm then cleared defensive activations. Across 288 passing snaps per arm, early, middle and late releases combined, catches went from 203 to 202, sacks from five to six and picks stayed at eight. Nobody stacked multiple Heat Check responses. The 96 scripted Outside Zone carries averaged 4.22 yards with the traits off and 4.20 on. This is a deliberately concentrated matchup, useful as a guard against a runaway bonus.
+
+An isolated Chromium touch check at 320 × 568 forced a 43-yard Heat Check kick and a pass rush against a hot QB using local test fixtures. The meter fit on one line, the defensive toast showed the ability and player tag, and the two views stayed within the viewport. This tested the classic rendering path. The camera and new model paths have separate checks.
+
 ## Reproducing the checks
 
 Run these commands from the repository root. The diagnostic emits JSON to stdout. Use `PS_RUN_SAMPLES=0` for a pass-only check with no live card roster load.

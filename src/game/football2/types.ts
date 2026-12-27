@@ -205,6 +205,8 @@ export interface Play {
   aim: Pt | null;
   /** the quarterback is On Fire: he sees the whole arc and throws it quicker */
   fire: boolean;
+  /** A single defender can answer a hot passing attack on a snap. Independent of HUD event drains. */
+  heatResponder?: number;
   /** ability pops already reported this play */
   fired?: string[];
   /** the coverage defender who blew his assignment this play (a seeded roll at the snap), if any */
