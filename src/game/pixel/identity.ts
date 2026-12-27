@@ -10,7 +10,7 @@ export const SKIN = 1, JERSEY = 2, TRIM = 3, SHORTS = 4, SOCK = 5, SHOE = 6,
   HAIR = 7, HELMET = 8, MASK = 9, PANTS = 10, EYE = 11, NUM = 12, NUMLINE = 13,
   STRIPE = 14, BAND = 15, SOLE = 16, SKINDARK = 17, BUZZ = 18, GLOVE = 19,
   SLEEVE = 20, LEG = 21, GLASS = 22, FLASH = 23, LINER = 24, LIP = 25, BROW = 26,
-  LEATHER = 27, PANEL = 28, PEBBLE = 29, LACE = 30, SEAM = 31, GLOW = 32, SLOTS = 33;
+  LEATHER = 27, PANEL = 28, PEBBLE = 29, LACE = 30, SEAM = 31, GLOW = 32, SCLERA = 33, IRIS = 34, WARM = 35, SLOTS = 36;
 
 export function identityHead(b: Buf, ox: number, oy: number, app: Appearance, helmet: boolean,
   px: number, head: P2, radius: number, hw: number, forward: V3, up: V3, right: V3): number {
@@ -24,8 +24,8 @@ export function identityHead(b: Buf, ox: number, oy: number, app: Appearance, he
   const fine = r >= 5;
   const square = app.face === 'square', lean = app.face === 'long';
   const soft = app.face === 'round', taper = app.face === 'taper';
-  const width = hw * (lean ? 0.839 : square ? 0.947 : soft ? 0.978 : 0.916);
-  const jaw = square ? 0.17 : soft ? 0.03 : taper ? -0.115 : lean ? 0.005 : -0.063;
+  const width = hw * (lean ? 0.788 : square ? 0.889 : soft ? 0.945 : 0.856);
+  const jaw = square ? 0.255 : soft ? 0.061 : taper ? -0.065 : lean ? 0.072 : 0.017;
   const style = lodHair(app.hair, px);
   const browStyle = app.brow ?? (soft ? 'arched' : square ? 'flat' : lean ? 'calm' : 'sharp');
   const crest = app.crest;
@@ -40,6 +40,72 @@ export function identityHead(b: Buf, ox: number, oy: number, app: Appearance, he
     const end = point(-0.92, -length, t + sway);
     capsule(b, ox, oy, root, end, r * width, r * width * 0.65, () => HAIR, 7, -0.16);
   };
+  const detailed = r >= 8;
+  // Model the features in the athlete's local frame. This surface is shared
+  // by bare heads and the face inside a helmet. The mask has its own depth.
+  const faceMaterial = (t: number, u: number, light: number) => {
+    const a = Math.abs(t);
+    const sharp = browStyle === 'sharp', arch = browStyle === 'arched';
+    const relaxed = browStyle === 'calm', broad = square || soft;
+    const eyeAt = lean ? 0.338 : soft ? 0.371 : square ? 0.36 : 0.35;
+    const delta = a - eyeAt;
+    const slope = sharp ? 0.235 : arch ? 0.081 : relaxed ? -0.063 : 0.036;
+    const half = lean ? 0.186 : broad ? 0.214 : 0.201;
+    const eyeLine = 0.029 + delta * slope;
+    const lid = eyeLine + (relaxed ? 0.058 : 0.084) - 0.78 * delta * delta;
+    const lower = eyeLine - (sharp ? 0.063 : 0.087) + 1.25 * delta * delta;
+    const brow = (browStyle === 'high' ? 0.237 : arch ? 0.205 : relaxed ? 0.191 : 0.164)
+      + (sharp ? 0.24 * delta : arch ? 0.032 - 0.31 * Math.abs(delta - 0.064) : slope * delta);
+    if (a < eyeAt + half + 0.105 && (a >= 0.105 || browStyle === 'bridge')) {
+      const thickness = (square || browStyle === 'bridge' ? 0.111 : 0.085) - Math.max(0, delta - 0.1) * 0.34;
+      if (u > brow && u < brow + thickness) return BROW;
+      if (u > lid && u < brow && a < 0.57) return SKINDARK;
+      if (Math.abs(delta) < half) {
+        if (u >= lid - 0.031 && u <= lid + 0.009) return BROW;
+        if (u > lower && u < lid) {
+          // Both eyes look the same way. Leave a dark border around a
+          // small highlight, and tint the sclera to take the stadium light.
+          const x = t - (t > 0 ? eyeAt : -eyeAt) + 0.018;
+          const y = u - eyeLine - 0.019;
+          const radius = x*x + y*y;
+          if (r >= 15 && Math.abs(x - 0.034) < 0.027 && Math.abs(y - 0.017) < 0.024) return FLASH;
+          if (radius < 0.005 || r < 11 && Math.abs(x) < 0.094) return EYE;
+          if (radius <= 0.012) return IRIS;
+          return SCLERA;
+        }
+        if (u >= lower - 0.048 && u < lower) return SKINDARK;
+      }
+      if (a >= 0.41 && a < 0.679 && u < -0.091 && u > -0.265 + (a-0.4) * 0.38) {
+        return light > 0.71 ? GLOW : light > 0.31 ? WARM : SKIN;
+      }
+    }
+    if (a < 0.24 && u < 0.145) {
+      const nose = (lean ? 0.123 : broad ? 0.172 : 0.146);
+      const tip = lean ? -0.307 : soft ? -0.232 : -0.272;
+      if (u > tip && t > -0.027 && t < nose * (u < tip + 0.068 ? 0.77 : 0.39)) {
+        return u < tip + 0.071 ? GLOW : u < -0.04 ? WARM : SKIN;
+      }
+      if (t < -0.021 && t > -nose * 0.62 && u > tip - 0.009) return SKINDARK;
+      if (a < nose && u <= tip + 0.02 && u > tip - 0.062 + a * 0.18) return a > 0.083 ? LIP : SKINDARK;
+    }
+    const mouthHalf = soft || square ? 0.318 : lean ? 0.238 : 0.269;
+    const smile = (relaxed || arch ? 0.55 : sharp ? -0.13 : 0.17) * a*a;
+    const mouth = (soft ? -0.465 : lean ? -0.521 : -0.494) + smile;
+    if (a < mouthHalf && u <= mouth + 0.043 && u >= mouth - 0.097) {
+      if (app.mouthguard) return SOLE;
+      if (u > mouth + 0.008 - 0.016 * a) return LIP;
+      if (u > mouth - 0.035 || a > mouthHalf - 0.038) return BROW;
+      return a < mouthHalf - 0.081 ? LIP : SKIN;
+    }
+    if (facial !== 'none' && facial !== 'chinstrap') {
+      const end = facial === 'mustache' ? mouthHalf + 0.023 : mouthHalf + 0.091;
+      if (a < end && u < -0.323 - 0.22 * a && u > mouth + 0.065 - 0.095 * a && (a > 0.038 || u < -0.369))
+        return facial === 'stubble' ? SKINDARK : HAIR;
+    }
+    if (u < -0.612 && u > -0.662 && a < 0.108) return SKINDARK;
+    if (facial === 'none' && Math.abs(u + 0.732) < 0.057 && a < 0.16 && light > 0.23) return WARM;
+    return 0;
+  };
   if (helmet) {
     if (app.helmetHair && app.helmetHair !== 'none') {
       // A projecting tail and separate strands also read from a high camera.
@@ -47,6 +113,65 @@ export function identityHead(b: Buf, ox: number, oy: number, app: Appearance, he
         capsule(b, ox, oy, point(-0.85, -0.25, 0), point(-1.26, -1.74, 0.15), r * 0.48, r * 0.19, () => HAIR, 7);
       }
       for (let i = -2; i <= 2; i++) strand(i * 0.29, (app.helmetHair === 'locs' ? 1.39 : 0.94) - Math.abs(i) * 0.09, app.helmetHair === 'flow' ? 0.32 : 0.22, i * 0.07);
+    }
+    if (detailed) {
+      const visor = app.eyes === 'visor-dark' || app.eyes === 'visor-tint';
+      ball(b, ox, oy, point(0.017, -0.07, 0), r * 0.879, (x, y, z) => {
+        const f = x * forward.x + y * forward.y + z * forward.z;
+        const u = x * up.x + y * up.y + z * up.z;
+        const t = x * right.x + y * right.y + z * right.z;
+        if (f < 0.32 || Math.abs(t) > 0.81) return LINER;
+        const mat = faceMaterial(t, u - 0.059, -0.5*x + 0.62*y + 0.6*z);
+        if (mat) return mat;
+        if (u < -0.64 && facial !== 'none' && facial !== 'mustache') return HAIR;
+        return u >= 0.19 || u < -0.32 ? SKINDARK : SKIN;
+      }, 6, width, 3, jaw);
+      ball(b, ox, oy, c, r, (x, y, z) => {
+        const f = x * forward.x + y * forward.y + z * forward.z;
+        const u = x * up.x + y * up.y + z * up.z;
+        const t = x * right.x + y * right.y + z * right.z;
+        const a = Math.abs(t);
+        const lip = 0.285 + Math.max(0, a - 0.315) * 0.1;
+        const open = 0.437 + Math.max(0, -u - 0.122) * 0.32;
+        if (f > open && u < lip) {
+          if (u < -0.657) return a < 0.38 ? SOLE : LINER;
+          if (u > lip - 0.045 || f < open + 0.056) return LINER;
+          if (visor && u >= -0.2) {
+            const gleam = t + u * 0.78;
+            if (u > 0.168 || gleam > 0.257 && gleam < 0.345 || gleam > 0.39 && gleam < 0.415) return FLASH;
+            return u <= -0.142 ? LINER : GLASS;
+          }
+          if (app.eyes === 'visor-clear' && u > -0.176 && (u > 0.177 || t + u * 0.78 > 0.54 && t + u * 0.78 < 0.593)) return FLASH;
+          return 0;
+        }
+        if (u < -0.73) return f > 0.121 && a < 0.419 ? SOLE : LINER;
+        if (a < 0.136 && u > -0.534) return STRIPE;
+        if (a > 0.165 && a < 0.206 && u > 0.276) return SOLE;
+        const vent = (u + 0.085)**2 + (f + 0.043)**2;
+        if (a > 0.912 && vent < 0.015) return vent < 0.009 ? LINER : MASK;
+        if (a > 0.57 && u > 0.61 && u < 0.66 && Math.abs(f) < 0.305) return LINER;
+        if (-0.5*x + 0.62*y + 0.6*z > 0.964 && u > 0.4) return FLASH;
+        return HELMET;
+      }, 6, hw, 3);
+      // Two bent rails with vertical braces, a low chin cup and the
+      // temple clips. The opening remains see-through from every angle.
+      const w = Math.max(0.55, 0.037 * r);
+      for (const side of [-1, 1]) {
+        const rail = (a: P2, end: P2, radius = w, material = MASK) =>
+          capsule(b, ox, oy, a, end, radius, radius, () => material, 6);
+        const clip = point(0.303, -0.013, side * 0.975);
+        const wing = point(0.839, -0.182, side * 0.727);
+        const lower = point(0.735, -0.52, side * 0.702);
+        const nose = point(1.16, -0.224, side * 0.431);
+        const base = point(1.108, -0.584, side * 0.363);
+        rail(clip,wing); rail(wing,nose); rail(nose, point(1.172, -0.224, 0));
+        rail(wing,lower); rail(lower,base); rail(base, point(1.127, -0.584, 0));
+        rail(nose,base, w*0.79);
+        rail(point(0.226,-0.25,side*0.939),point(0.622,-0.721,side*0.356),w*1.23,SOLE);
+        ball(b,ox,oy,clip,w*1.93,(_x, _y, z)=> z > 0.56 ? LINER : SOLE,6);
+      }
+      ball(b,ox,oy,point(0.611,-0.713,0),r*0.138,(_x, y)=> y < -0.629 ? MASK : SOLE,6,2.78);
+      return c.y - r;
     }
     // Shell, ear holes, chin cup, eye slit and cut-out grill. Even distant players
     // retain a bright stripe against the dark opening instead of a solid grey mask.
@@ -179,7 +304,12 @@ export function identityHead(b: Buf, ox: number, oy: number, app: Appearance, he
       if (u < -0.045 || u > 0.15 || a < 0.1 || a > 0.64) return EYE;
       return a > 0.39 ? FLASH : GLASS;
     }
-    if (f > 0.42) {
+    if (f > 0.42 && detailed) {
+      const light = -0.5*x + 0.62*y + 0.6*z;
+      const mat = faceMaterial(t, u, light);
+      if (mat) return mat;
+      if (hair === 'bald' && light > 0.956 && u > 0.39 && u < 0.875 && r >= 10) return GLOW;
+    } else if (f > 0.42) {
       const sharp = browStyle === 'sharp', arch = browStyle === 'arched';
       const level = browStyle === 'high' ? 0.305 : browStyle === 'calm' ? 0.267 : arch ? 0.244 : 0.233;
       const brow = level + (sharp ? 0.146*(a-0.31) : arch ? 0.039-0.35*Math.abs(a-0.41) : 0.028*(a-0.36));
@@ -190,20 +320,11 @@ export function identityHead(b: Buf, ox: number, oy: number, app: Appearance, he
       if (u > low && u < lid && a > 0.136 && a < spread) {
         if (fine && u > lid-0.049) return BROW;
         if (fine && (a > spread-0.105 || a < 0.215)) return SOLE;
-        if (r >= 9 && u > -0.008 && u < 0.095 && Math.abs(t-(t>0?0.365:-0.28)) < 0.045) return FLASH;
         return EYE;
       }
       const nose = square || soft ? 0.151 : 0.123;
-      if (a < nose && u < -0.123 && u > (lean ? -0.309 : -0.278)) return t < -0.02 ? SKINDARK : r>=9 ? GLOW : SKIN;
+      if (a < nose && u < -0.123 && u > (lean ? -0.309 : -0.278)) return t < -0.02 ? SKINDARK : SKIN;
       if (fine && u < -0.247 && u > -0.328 && a > 0.064 && a < nose+0.03) return SKINDARK;
-      // A narrow lit cheekbone on the near side, and a forehead glint on
-      // the hairless crown. Preserve the swatch over most of the surface.
-      if (r>=9) {
-        const sun = -x*0.5 + y*0.62 + z*0.6;
-        if (hair==='bald' && sun>0.962 && u>0.39 && u<0.81) return GLOW;
-        if (a>0.385 && a<0.665 && u<-0.115 && u>-0.19-0.06*(1-a) && sun>0.56) return GLOW;
-        if (u < -0.077 && u > -0.154 && a>0.25 && a<0.51) return SKINDARK;
-      }
       if (app.mouthguard && u < -0.427 && u > -0.604 && t > -0.16 && t < 0.43) return SOLE;
       if (facial !== 'none' && facial !== 'chinstrap' && u < -0.326-a*0.25 && u > -0.446-a*0.206 && a < (facial === 'mustache' ? 0.33 : 0.371)) return facial === 'stubble' ? SKINDARK : HAIR;
       const mouth = -0.538 + (browStyle === 'calm' || arch ? 0.24*a : 0.056*a);
@@ -214,7 +335,7 @@ export function identityHead(b: Buf, ox: number, oy: number, app: Appearance, he
     }
     if (a > 0.81 && Math.abs(u) < 0.21 && f > -0.37 && f < 0.3) return SKINDARK;
     if (f > -0.19 && u < -0.25) {
-      if (facial === 'goatee' && a < 0.309 && u < -0.67) return HAIR;
+      if (facial === 'goatee' && ((a < 0.291 && u < -0.629) || (a > 0.263 && a < 0.344 && u < -0.419 && u > -0.72))) return HAIR;
       if ((facial === 'full' || facial === 'long') && u < -0.694 + a * 0.695) return HAIR;
       if (facial === 'chinstrap' && u < -0.83 + a * 0.54) return HAIR;
       if ((facial === 'stubble' || facial === 'short') && u < -0.76 + a * 0.42) return facial === 'stubble' ? SKINDARK : BUZZ;

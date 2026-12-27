@@ -15,26 +15,31 @@ import { matchGrade } from './scouting';
 import type { ClubCard } from './UltimateTeam';
 import type { RatedCard } from './types';
 
-function uniform(rc: RatedCard, angle: number, bare: boolean, action: boolean) {
+function uniform(rc: RatedCard, angle: number, bare: boolean, action: boolean, close: boolean) {
   const look = { ...cardLook(rc.line), portrait: true, bareHead: bare };
   const shot = action ? compose(look, rc.pos, hashString(rc.line.pid) >>> 0, rc.line.stats) : null;
+  const set = pickFor(rc.line.sport, {
+    nba: { hipR: 0.27, hipL: -0.13, kneeR: 0.24, kneeL: 0.18, spread: 0.22, twist: -0.11 },
+    nfl: { hipR: -0.1, hipL: 0.24, kneeR: 0.21, kneeL: 0.34, spread: 0.29, twist: 0.08 },
+    soccer: { hipR: 0.31, hipL: -0.10, kneeR: 0.28, kneeL: 0.14, spread: 0.18, twist: -0.15 },
+  });
   const stance = {
-    ...STAND, lean: 0.055, spread: 0.24, twist: -0.04,
-    hipR: 0.18, hipL: -0.18, kneeR: 0.18, kneeL: 0.2,
-    shR: -0.17, shL: -0.19, elR: 0.38, elL: 0.44, abR: 0.12, abL: 0.14,
+    ...STAND, ...set, lean: close ? 0.022 : 0.071, nod: 0.064, side: close ? 0 : 0.028,
+    shR: -0.22, elR: 0.48, shL: -0.34, elL: 0.66, abR: 0.12, abL: 0.2,
   };
-  const view = { facing: Math.PI / 2 + angle * Math.PI / 8, pitch: 0.068 };
-  const size = Math.round(142 * Math.max(0.89, Math.min(1.05, look.ht / 77)));
+  const view = { facing: Math.PI / 2 + angle * Math.PI / 8, pitch: close ? 0.009 : 0.068 };
+  const size = close ? 316 : Math.round(150 * Math.max(0.89, Math.min(1.05, look.ht / 77)));
   let art: ReturnType<typeof drawBody> | undefined;
   const c = document.createElement('canvas');
   try {
     art = drawBody(shot ? withProp(look,shot) : look, shot?.pose ?? stance, view, size);
     const box = art.bounds!;
-    c.height = Math.max(188, box.bottom - box.top + 12);
-    c.width = 2 * Math.ceil(Math.max(89, art.ax-box.left+3, box.right-art.ax+3));
+    // Re-render at the closer distance. Only the bust travels through the DOM.
+    c.height = close ? 171 : Math.max(188, box.bottom - box.top + 12);
+    c.width = close ? 216 : 2 * Math.ceil(Math.max(89, art.ax-box.left+3, box.right-art.ax+3));
     const ctx = c.getContext('2d')!;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(art.canvas, Math.round(c.width / 2 - art.ax), c.height - 7 - box.bottom);
+    ctx.drawImage(art.canvas, Math.round(c.width / 2 - art.ax), close ? 7 - box.top : c.height - 7 - box.bottom);
     return c.toDataURL();
   } catch {
     return '';
@@ -47,16 +52,24 @@ function uniform(rc: RatedCard, angle: number, bare: boolean, action: boolean) {
 export function UniformView({ rc }: { rc: RatedCard }) {
   const [angle, turn] = useState(0);
   const [action, setAction] = useState(false);
+  const [close, focus] = useState(false);
   const [bare, remove] = useState(false);
   const start = useRef<{ id: number; x: number; a: number }>();
-  const image = useMemo(() => uniform(rc, angle, bare, action), [rc, angle, bare, action]);
+  // Reuse the rendered frame for repeated angles. Bound the cache to the 16
+  // views of the current uniform and clear it on a player or outfit change.
+  const cache = useMemo(() => new Map<number, string>(), [rc, bare, action, close]);
+  let image = cache.get(angle);
+  if (image === undefined) {
+    image = uniform(rc, angle, bare, action, close);
+    cache.set(angle, image);
+  }
   const l = rc.line;
   const fb = pickFor(l.sport, { nba: false, nfl: true, soccer: false });
   const identifier = [l.abbr, seasonText(l), l.pos.join('/')].join(' · ');
   const move = (a: number) => turn(((a % 16) + 16) % 16);
   const angleOf = angle * 22.5;
   return (
-    <div className="kit-view" style={{ '--kit': l.c1, '--piping': l.c2 } as React.CSSProperties}>
+    <div className={'kit-view' + (close ? ' kit-close' : '')} style={{ '--kit': l.c1, '--piping': l.c2 } as React.CSSProperties}>
       <div className="kit-floor" />
       <div className="kit-spot" />
       <span className="kit-label">
@@ -64,7 +77,7 @@ export function UniformView({ rc }: { rc: RatedCard }) {
         <b className="disp">{l.name}</b>
       </span>
       {l.num !== null && <span className="kit-number disp" aria-hidden="true">{kitNumber(l)}</span>}
-      <span className="kit-angle num">{angleOf}°</span>
+      <span className="kit-angle num" aria-hidden="true">{angleOf}°</span>
       <div className="kit-drag" role="slider" aria-valuenow={angleOf} aria-valuemin={0} aria-valuemax={337.5}
         aria-label="Uniform viewing angle" aria-valuetext={angleOf + ' degrees'} tabIndex={0}
         onKeyDown={e => {
@@ -85,11 +98,18 @@ export function UniformView({ rc }: { rc: RatedCard }) {
       >
         {image ? <img src={image} alt={l.name + ' in the ' + identifier + ' uniform'} draggable="false" /> : <small>Preview unavailable</small>}
       </div>
+      <button className="kit-zoom" aria-label="Close-up" aria-pressed={close}
+        onClick={() => { focus(!close); setAction(false); }}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+          <circle cx="10" cy="10" r="7" /><path d="m15 15 6 6M7 10h6" />{!close && <path d="M10 7v6" />}
+        </svg>
+        {close ? 'Full' : 'Zoom'}
+      </button>
       <button className="kit-left" onClick={() => move(angle - 1)} aria-label="Turn left">‹</button>
       <button className="kit-right" onClick={() => move(angle + 1)} aria-label="Turn right">›</button>
       <div className="kit-options">
         <button onClick={() => move(0)}>Front</button>
-        <button onClick={() => setAction(!action)} aria-pressed={action}>Pose</button>
+        <button onClick={() => { setAction(!action); focus(false); }} aria-pressed={action}>Pose</button>
         {fb && <button onClick={() => remove(!bare)} aria-pressed={bare}>{bare ? 'Helmet on' : 'Helmet off'}</button>}
         <button onClick={() => move(8)}>Back</button>
       </div>

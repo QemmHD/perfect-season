@@ -5,7 +5,7 @@
 // all come from the look, so any player can wear any team's home or away set.
 import { heldBall, type Equipment } from './equipment';
 import { identityHead, SKIN, JERSEY, TRIM, SHORTS, SOCK, SHOE, HAIR, HELMET, MASK, PANTS, EYE, NUM, NUMLINE,
-  STRIPE, BAND, SOLE, SKINDARK, BUZZ, GLOVE, SLEEVE, LEG, GLASS, FLASH, LINER, LIP, BROW, LEATHER, PANEL, PEBBLE, LACE, SEAM, GLOW, SLOTS } from './identity';
+  STRIPE, BAND, SOLE, SKINDARK, BUZZ, GLOVE, SLEEVE, LEG, GLASS, FLASH, LINER, LIP, BROW, LEATHER, PANEL, PEBBLE, LACE, SEAM, GLOW, SCLERA, IRIS, WARM, SLOTS } from './identity';
 import { boot, kit, lettering, palm, panel } from './kit';
 import { accentHex } from './looks';
 import type { Appearance } from './appearance';
@@ -96,9 +96,9 @@ function shirtDigits(b: Buf, n: number | '00', cx: number, cy: number, width: nu
   const regular = !bold && px >= 45 && width >= 11;
   const fw = regular || bold ? 4 : 3;
   const fh = fw === 4 ? 7 : 5;
-  const mult = bold ? 2 : 1;
+  const mult = px >= 240 && width > 39 ? 4 : bold ? 2 : 1;
   const font = fw === 4 ? D47 : D35;
-  const gap = bold ? 2 : 1;
+  const gap = mult;
   const w = txt.length * fw * mult + (txt.length - 1) * gap;
   if (width < w + 0.5 || px < 23) return;
   const x0 = Math.round(cx - w / 2), y0 = Math.round(cy - fh * mult / 2);
@@ -470,7 +470,7 @@ export function rasterBody(look: Look, pose: Pose | Joints, view: View, px: numb
       const wide = shHalf * 2 * Math.min(1, squeeze * 1.1);
       const detailed = look.portrait && squeeze > .8 && px >= 108;
       const text = detailed ? front > 0 ? look.club : look.name : undefined;
-      const mark = text ? lettering(b, text, front<0, cx, cy-px*.055, wide) : false;
+      const mark = text ? lettering(b, text, front<0, cx, cy-px*.062, wide, px >= 240 ? 2 : 1) : false;
       shirtDigits(b, look.doubleZero ? '00' : look.num, cx, cy+(mark?px*.028:0), wide, px);
     }
     else number(b, look.doubleZero ? '00' : look.num, cx, cy, shHalf * 2 * squeeze - 2, squeeze);
@@ -666,6 +666,10 @@ function makePalette(look: Look): RGB[][] {
   }
   const glow = mix(ramps[SKIN][2], [255,222,191], luma(skin)<139 ? 0.34 : 0.20);
   ramps[GLOW] = [ramps[SKIN][1], glow, glow];
+  const reflected = mix(skin, [255, 181, 132], luma(skin) < 130 ? 0.20 : 0.13);
+  ramps[WARM] = [skin, reflected, ramps[SKIN][2]];
+  ramps[SCLERA] = [[158, 148, 152], [212, 200, 196], [239, 228, 211]];
+  ramps[IRIS] = [[37, 23, 23], [74, 47, 36], [95, 65, 46]];
   ramps[LEATHER] = [[93,40,27], [164,73,41], [228,138,81]];
   ramps[PANEL] = [[127,149,177], [213,231,243], [255,255,255]];
   ramps[PEBBLE] = [[160,45,14], [243,106,28], [255,177,72]];
@@ -693,6 +697,10 @@ function makePalette(look: Look): RGB[][] {
   set(HELMET, rgb(look.helmet ?? look.jersey));
   set(STRIPE, rgb(look.stripe ?? look.trim));
   set(MASK, rgb(look.mask ?? '#9aa0a6'));
+  if (look.app && look.helmet) {
+    const bar = mix(rgb(look.mask ?? '#9aa0a6'), [32, 40, 62], 0.45);
+    ramps[MASK] = [mix(bar, [6, 11, 23], 0.65), bar, mix(bar, [189, 209, 224], 0.6)];
+  }
   set(PANTS, rgb(look.pants ?? '#e8e8e8'));
   const app = look.app;
   set(BAND, app ? rgb(accentHex(app.headC ?? 'white', look)) : trim);

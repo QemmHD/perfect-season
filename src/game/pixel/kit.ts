@@ -170,14 +170,16 @@ export function panel(b:Buf,ox:number,oy:number,hip:P2,knee:P2,length:number,r:n
 
 /** Set the actual club code and back lettering, at inspection scale only.
  * Fit a complete word or omit it. Never cut off a letter midway. */
-export function lettering(b:Buf,text:string,back:boolean,cx:number,cy:number,width:number):boolean {
+export function lettering(b:Buf,text:string,back:boolean,cx:number,cy:number,width:number,scale=1):boolean {
   const normalized=text.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
   const letters=(back ? normalized.replace(/ (JR\.?|SR\.?|II|III|IV)$/,'').split(' ').pop()! : normalized)
     .replace(/['’.-]/g,'');
-  const size=4*letters.length-1;
+  const columns=4*letters.length-1;
+  if (columns*scale > width-3) scale=1;
+  const size=columns*scale;
   if (!letters.length || size>width-3 || /[^A-Z]/.test(letters)) return false;
-  const x=Math.round(cx-size/2), y=Math.round(cy-2.5);
-  if(x<1||x+size>=b.w||y<1||y+5>=b.h) return false;
+  const x=Math.round(cx-size/2), y=Math.round(cy-2.5*scale);
+  if(x<1||x+size>=b.w||y<1||y+5*scale>=b.h) return false;
   // A crossing arm or the collar covers the lettering. Check coverage
   // first so a sharply tilted torso never gets isolated flecks.
   let count=0, seen=0;
@@ -186,17 +188,20 @@ export function lettering(b:Buf,text:string,back:boolean,cx:number,cy:number,wid
     for(let i=0;i<5;i++) for(let j=0;j<3;j++) {
       if(rows[i][j]!=='1') continue;
       count++;
-      if(b.slot[(y+i)*b.w+x+k*4+j]===JERSEY)seen++;
+      if(b.slot[(y+i*scale)*b.w+x+(k*4+j)*scale]===JERSEY)seen++;
     }
   }
   if(seen<count*.9) return false;
   for(let k=0;k<letters.length;k++) {
     const rows=LETTERS[letters[k]];
     for(let i=0;i<5;i++)for(let j=0;j<3;j++) {
-      const index=(y+i)*b.w+x+k*4+j;
-      if(rows[i][j]==='1' && b.slot[index]===JERSEY) {
-        b.slot[index]=NUM;
-        b.tone[index]=1;
+      if (rows[i][j] !== '1') continue;
+      for (let dy=0; dy<scale; dy++) for (let dx=0; dx<scale; dx++) {
+        const index=(y+i*scale+dy)*b.w+x+(k*4+j)*scale+dx;
+        if(b.slot[index]===JERSEY) {
+          b.slot[index]=NUM;
+          b.tone[index]=1;
+        }
       }
     }
   }

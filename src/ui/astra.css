@@ -209,7 +209,7 @@
 .kit-label { position:absolute; top:13px; left:13px; display:grid; max-width:40%; gap:7px; }
 .kit-label small { font-size:10px; font-weight:800; color:#c1e7ef; letter-spacing:.035em; }
 .kit-label b { font-size:clamp(18px,5.3vw,26px); line-height:.98; text-transform:uppercase; max-width:95%; overflow-wrap:anywhere; }
-.kit-angle { position:absolute; right:12px; top:12px; font-size:12px; font-weight:800; color:#d3eaef; }
+.kit-angle { position:absolute; left:15px; bottom:58px; font-size:12px; font-weight:800; color:#d3eaef; }
 .kit-number { font-size:124px; position:absolute; top:12%; right:7px; color:#fff1; -webkit-text-stroke:1px #fff3; }
 .kit-view button { color:#eeffff; font-weight:800; border:1px solid #ddf7fa28; border-radius:12px; min-height:44px; background:#0618239c; }
 .kit-view .kit-left,.kit-view .kit-right { position:absolute; top:47%; width:44px; font-size:26px; line-height:1; }
@@ -218,6 +218,19 @@
 .kit-options { position:absolute; inset:auto 0 0; display:flex; background:#061723c4; padding:0 4px; }
 .kit-options button { background:transparent; font-size:13px; flex:1; border:0; border-radius:0; }
 .kit-options button[aria-pressed=true] { color:var(--teal); }
+.kit-view .kit-zoom {
+  position:absolute; top:10px; right:10px; padding:0 12px; font-size:13px;
+  display:inline-flex; align-items:center; justify-content:center; gap:5px;
+}
+.kit-zoom[aria-pressed=true] { color:var(--teal); background:#083438; border-color:#21e3c052; }
+.kit-close .kit-floor { display:none; }
+.kit-close .kit-number { top:16%; }
+.kit-close .kit-label { width:calc(100% - 110px); max-width:none; gap:4px; }
+.kit-close .kit-label b { font-size:clamp(15px,4.8vw,21px); max-width:none; }
+.kit-close .kit-spot { clip-path:polygon(24% 0,76% 0,100% 94%,0 94%); }
+.kit-close .kit-drag { overflow:hidden; bottom:44px; }
+.kit-close .kit-drag img { bottom:0; height:calc(100% - 66px); }
+.kit-close .kit-angle { z-index:1; padding:4px 7px; border-radius:6px; background:#071925d9; pointer-events:none; }
 .kit-view button:active { color:#041213; background:var(--teal); }
 .player-compare { display:grid; gap:7px; min-width:0; grid-template-columns:minmax(0,1fr); }
 .player-compare label { display:flex; align-items:center; gap:8px; }
