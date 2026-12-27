@@ -48,11 +48,20 @@ export async function isolate(context, blocked = []) {
 
 export async function launch() {
   process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = '1';
-  const { chromium } = require('playwright');
+  // Codex (OpenAI) · keep personal installs working and allow a pinned client with system Chrome.
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch (err) {
+    if (err.code !== 'MODULE_NOT_FOUND') throw err;
+    ({ chromium } = require('playwright-core'));
+  }
+  const executablePath = process.env.PS_QA_CHROMIUM ||
+    ['/usr/bin/chromium', '/usr/bin/google-chrome', '/usr/bin/chromium-browser'].find(p => fs.existsSync(p));
   const proxy = process.env.PS_QA_PROXY;
   return chromium.launch({
     headless: true,
-    ...(fs.existsSync('/usr/bin/chromium') ? { executablePath: '/usr/bin/chromium' } : {}),
+    ...(executablePath ? { executablePath } : {}),
     args: ['--no-sandbox', ...(proxy ? ['--proxy-server=' + proxy, '--proxy-bypass-list=localhost;127.0.0.1'] : [])],
   });
 }
