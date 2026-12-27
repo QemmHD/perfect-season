@@ -31,7 +31,7 @@ import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import { animOf, heightM, lookFor, type Memo } from '../pixel/select-soccer';
 import { reducedMotion } from '../../ui/motion';
 import { cameraMode } from '../hud/camera-mode';
-import { artOf, ballR, type Box, camStep, type CamState, controlDirection, type GroundAction, heightK, newCamState, pitchDirection, SPRITE_TILT, spriteScale, WALL_Y } from './camera';
+import { artOf, ballR, type Box, camStep, type CamState, controlDirection, defensiveLens, type GroundAction, heightK, newCamState, pitchDirection, SPRITE_TILT, spriteScale, WALL_Y } from './camera';
 import { aimPoint, coneMult, GH, GHALF, GX, METER, PL, PW, ctrlOf, timingMiss, timingWord, type PassPlan } from './engine';
 import { nearestWithin, type PlayerHit, playerHit, TAP_PLAYER_PX } from './controls';
 import { shotCone, topSpeed } from './ratings';
@@ -52,6 +52,8 @@ export interface SoccerKit {
 
 export interface SoccerOverlay {
   guestId?: string;
+  /** Local solo defense. The violet ball carrier remains under rival control. */
+  defender?: number;
   /** the teammate a pass would go to now (the stick's choice) */
   target: number | null;
   /** the pass the stick would play now (its line on the grass) */
@@ -128,7 +130,7 @@ export class SoccerRenderer {
    * What the host tells the camera and the HUD each frame: the action-safe box, the rects no name tag
    * may print over (the buttons, the stick, the bug, pause), the stoppage attack (Clutch).
    */
-  frameInfo: { safe: Box | null; controls: Box[]; clutch: boolean } = { safe: null, controls: [], clutch: false };
+  frameInfo: { safe: Box | null; controls: Box[]; clutch: boolean; reduced?: boolean } = { safe: null, controls: [], clutch: false };
   /** the floor drawn last, and the camera it was drawn for (redrawn only when that changes) */
   private floorKey = '';
   /** the night vignette and depth haze, drawn once per screen size */
@@ -766,13 +768,14 @@ export class SoccerRenderer {
   }
 
   /** The camera this frame (camera.ts): the safe box, Clutch, reduced motion and a replay's spot. */
-  private aimCamera(a: Attack) {
+  private aimCamera(a: Attack, defender?: number) {
     const now = performance.now();
     const dt = this.lastDraw ? Math.min(0.1, (now - this.lastDraw) / 1000) : 1 / 60;
     this.lastDraw = now;
     // new sprites this frame: five, or three when the last frame ran long (a slow phone catching up)
     this.budget = dt > 0.025 ? 3 : 5;
-    this.cam = camStep(this.camSt, a, { W: this.W, H: this.H, mode: cameraMode('soccer'), safe: this.safe(), clutch: this.frameInfo.clutch, reduced: reducedMotion(), replay: this.replay }, dt, a.t);
+    this.cam = camStep(this.camSt, a, { W: this.W, H: this.H, mode: cameraMode('soccer'), safe: this.safe(), clutch: this.frameInfo.clutch, reduced: this.frameInfo.reduced ?? reducedMotion(), replay: this.replay }, dt, a.t);
+    if (defender !== undefined) this.cam = defensiveLens(this.camSt, this.cam, a, a.bodies[defender], this.safe(), this.hk, dt);
   }
 
   /** Ground rings (V2 C.1.3): 2 px, flat on the grass round his feet. `arc`: the front half only. */
@@ -833,9 +836,10 @@ export class SoccerRenderer {
    * under the thumbs gets a chevron at the action-safe box's edge, pointing at him, with his initial and
    * number. Tapping one passes to him.
    */
-  private edgeArrows(ctx: CanvasRenderingContext2D, a: Attack, c: Body, target:number|null) {
-    const mates = a.bodies.filter((b) => b.side === c.side && b !== c && b.role !== 'gk').map((b) => ({ id: b.id, ...this.lens(b.x, b.y) }));
-    this.arrows = placeArrows(mates, this.safe(), this.W);
+  private edgeArrows(ctx: CanvasRenderingContext2D, a: Attack, c: Body, target:number|null, defending = false) {
+    const mates = a.bodies.filter(b => defending ? b.id === target : b.side === c.side && b !== c && b.role !== 'gk')
+      .map(b => ({ id: b.id, ...this.lens(b.x, b.y) }));
+    this.arrows = placeArrows(mates, this.safe(), this.W, defending);
     for (const { id, x, y, ang } of this.arrows) {
       const b = a.bodies[id];
       const text = b.p.num != null ? (b.p.tag[0] || '') + b.p.num : b.p.tag.slice(0,3);
@@ -873,7 +877,7 @@ export class SoccerRenderer {
     this.tags.length = 0;
     this.stats.draws++;
     ctx.imageSmoothingEnabled = false;
-    this.aimCamera(a);
+    this.aimCamera(a, o.defender);
     if (a.end?.kind === 'G' && this.goalAt === null) this.goalAt = a.t;
     if (!a.end) {
       this.goalAt = null;
@@ -898,13 +902,23 @@ export class SoccerRenderer {
       drawGroundMark(ctx, { x: f.x, y: f.y, shoulderPx: shoulderWidthPx(b.p.ht / 2.54, look?.wt ?? Math.round(23 * heightM(b) ** 2 * 2.2046), drawnM(b) * f.s * this.artK), pitch: pitchAt(this.cam!, b.y), lift: b.h / heightM(b) });
     }
     const c = ctrlOf(a);
-    const ours = o.ours !== false;
+    const defender = o.defender === undefined ? undefined : a.bodies[o.defender];
+    const ours = !defender && o.ours !== false;
     if (!a.end) {
       // gold under the man you control (violet for the rival's taker), teal under the pass's man,
       // a red arc on the defender closing the ball (V2 C.1.3)
       const guest = o.guestId && a.bodies.find(b=>b.p.id===o.guestId);
       if (guest && guest!==c) this.ring(ctx,guest,'#ffffff',0.7);
       this.ring(ctx, c, ours ? RING.gold : RING.rival, 0.62);
+      if (defender) {
+        this.ring(ctx, defender, RING.gold, 0.68);
+        // The teal arc faces the live ball through a block or challenge.
+        if (a.defense?.action && a.defense.id === defender.id) {
+          const f = this.lens(defender.x, defender.y);
+          const ball = this.lens(a.ball.x, a.ball.y);
+          this.ring(ctx, defender, RING.teal, 0.96, Math.atan2(ball.y - f.y, ball.x - f.x));
+        }
+      }
       const turn=a.touchCut;
       if(ours && !this.replay && turn?.by===c.id && turn.expires>=a.t && turn.flightAt===a.ball.flight?.at) {
         const f=this.lens(c.x,c.y);
@@ -947,7 +961,8 @@ export class SoccerRenderer {
           const y = spr.region ? f.y - spr.ay : Math.round(f.y - spr.ay);
           blitSprite(ctx, spr, x, y);
           heads[b.id] = { x: Math.round(f.x), y: y + spr.top };
-          if (b.side === 'A') this.touch.players.push({ id: b.id, x: f.x, y: f.y, top: y + spr.top });
+          if (defender ? b.role === 'def' && b.act !== 'wall' : b.side === 'A')
+            this.touch.players.push({ id: b.id, x: f.x, y: f.y, top: y + spr.top });
           if (b === c) this.stats.ctrlPx = spr.ay - spr.top;
           drew++;
         },
@@ -966,11 +981,12 @@ export class SoccerRenderer {
     this.particles(ctx, a, kitOf);
     if (this.W <= this.H) this.drawOverlay(ctx);
     // the man you're on: his name; his stamina once sprinting has cost some
-    const h = heads[c.id];
+    const controlled = defender ?? c;
+    const h = heads[controlled.id];
     if (h && !a.end) {
-      const f = this.lens(c.x, c.y);
+      const f = this.lens(controlled.x, controlled.y);
       const S = f.s * this.artK;
-      if (a.stamina < 0.99) {
+      if (!defender && a.stamina < 0.99) {
         const w = Math.max(18, Math.round(S * 1.4));
         const hh = Math.max(3, Math.round(S * 0.13));
         const x = Math.round(f.x - w / 2);
@@ -982,9 +998,9 @@ export class SoccerRenderer {
       }
       // his name under his feet (over his head it would hide the ball he's about to play); over his
       // head when under his feet it would print on a button, the stick or the bug (V2 C.3)
-      if (!a.meter) {
-        const spot = ctrlTagSpot(c.p.tag, f.x, f.y, h.y, f.s * this.artK, this.W, this.frameInfo.controls);
-        this.tag(c.p.tag, f.x, spot.ty, ours ? TAG.ours : TAG.rival, 5);
+      if (defender ? !arrowFor(f, this.safe(), this.W, true) : !a.meter) {
+        const spot = ctrlTagSpot(controlled.p.tag, f.x, f.y, h.y, f.s * this.artK, this.W, this.frameInfo.controls);
+        this.tag(controlled.p.tag, f.x, spot.ty, ours || defender ? TAG.ours : TAG.rival, 5);
       }
     }
     // Label each passing option once. Off-screen targets get one numbered
@@ -996,10 +1012,11 @@ export class SoccerRenderer {
     }
     if (o.names && ours) for (const b of a.bodies) if (b.side === 'A' && b !== c && b.id !== o.target && heads[b.id] && !tagged(b)) this.tag(b.p.tag, heads[b.id].x, heads[b.id].y - 15, TAG.white, 1);
     if (o.pass && !a.meter && !a.end) this.passLine(ctx, a, o.pass);
-    if (a.meter) this.aim(ctx, a);
-    if (h && !a.end) this.meter(ctx, a, h);
+    // No rival aim, timing meter or raised shot preview when defending.
+    if (!defender && a.meter) this.aim(ctx, a);
+    if (!defender && h && !a.end) this.meter(ctx, a, h);
     // a free kick's bend: an arrow over the ball the way it will swing
-    if (a.setPiece?.kind === 'freekick' && Math.abs(a.curl) > 0.05 && !a.end) {
+    if (!defender && a.setPiece?.kind === 'freekick' && Math.abs(a.curl) > 0.05 && !a.end) {
       const p0 = this.lens(a.ball.x, a.ball.y, 1.6);
       const dir = a.curl > 0 ? -1 : 1;
       const len = Math.max(14, Math.round(p0.s * 1.4 * Math.abs(a.curl)));
@@ -1012,10 +1029,17 @@ export class SoccerRenderer {
       if (!a.meter) this.tag('BEND', p0.x, p0.y - 22, '#ffd23a', 2);
     }
     // teammates outside the box: arrows at its edge (ours, in open play and at set pieces)
-    if (ours && !a.end && this.W <= this.H) this.edgeArrows(ctx, a, c, o.target);
+    if (defender && !a.end) this.edgeArrows(ctx, a, c, defender.id, true);
+    else if (ours && !a.end && this.W <= this.H) this.edgeArrows(ctx, a, c, o.target);
     else this.arrows.length = 0;
     // every tag at once, stacked where two would print over each other ("FBENDICK", V-3)
     const noTags = [...(o.keepOut ?? []), ...this.arrows.map(({x,y})=>({ x:x-21,y:y-11,w:42,h:22 }))];
+    if (defender) {
+      // A defender often faces downscreen. Keep the chip clear of the
+      // attacking player's next touch in a tight one-on-one.
+      const ball = this.lens(a.ball.x, a.ball.y, a.ball.h);
+      noTags.push({ x: ball.x - 13, y: ball.y - 13, w: 26, h: 26 });
+    }
     for (const t of layoutLabels(this.tags.splice(0), this.W, this.H, noTags)) label(ctx, t.s, t.x, t.y, t.color, this.W);
     ctx.restore();
     if (o.flash > 0) {
@@ -1030,9 +1054,20 @@ export class SoccerRenderer {
     return controlDirection(this.camSt.key === a ? this.cam : null, a, screen, action);
   }
 
+  defensiveRun(a: Attack, id: number, screen: Pt): Pt {
+    return pitchDirection(this.camSt.key === a ? this.cam : null, a.bodies[id], screen);
+  }
+
   runSlope(a: Attack, id: number, screen: Pt): number {
     const d = pitchDirection(this.camSt.key === a ? this.cam : null, a.bodies[id], screen);
     return d.x / Math.max(0.001, d.y);
+  }
+
+  /** The defender's gold edge tab is already selected. Prioritize a
+   * teammate in front of it when the user taps to change shirts. */
+  defenderAt(a: Attack, sx: number, sy: number, r = TAP_PLAYER_PX): number | null {
+    if (!this.cam || this.camSt.key !== a) return null;
+    return playerHit(this.touch.players, sx - this.touch.x, sy - this.touch.y, r);
   }
 
   /** The teammate under a screen point (for tap-to-pass): an edge arrow (22 px, a 44 px target), else
@@ -1047,20 +1082,21 @@ export class SoccerRenderer {
 
 /** Does a teammate at screen point `f` get an edge arrow: off the screen across, above the safe box
  * (under the bug) or well below it (under the thumbs)? */
-export const arrowFor = (f: { x: number; y: number }, box: Box, W: number) => f.x < 6 || f.x > W - 6 || f.y < box.y - 10 || f.y > box.y + box.h + 40;
+export const arrowFor = (f: { x: number; y: number }, box: Box, W: number, defending = false) =>
+  f.x < 6 || f.x > W - 6 || f.y < box.y + (defending ? 5 : -10) || f.y > box.y + box.h + (defending ? -5 : 40);
 
 /**
  * Where the edge arrows go: for each teammate `arrowFor` picks, on the line from the safe box's centre
  * to him, 20 px inside its edge; two never closer than 30 × 24 px (the later moves along the edge).
  * Pure, for camera.test.
  */
-export function placeArrows(mates: readonly { id: number; x: number; y: number }[], box: Box, W: number): { id: number; x: number; y: number; ang: number }[] {
+export function placeArrows(mates: readonly { id: number; x: number; y: number }[], box: Box, W: number, defending = false): { id: number; x: number; y: number; ang: number }[] {
   const m = 23;
   const cx = box.x + box.w / 2;
   const cy = box.y + box.h / 2;
   const out: { id: number; x: number; y: number; ang: number }[] = [];
   for (const f of mates) {
-    if (!arrowFor(f, box, W)) continue;
+    if (!arrowFor(f, box, W, defending)) continue;
     const dx = f.x - cx;
     const dy = f.y - cy;
     const k = Math.min(dx ? (box.w / 2 - m) / Math.abs(dx) : Infinity, dy ? (box.h / 2 - m) / Math.abs(dy) : Infinity);

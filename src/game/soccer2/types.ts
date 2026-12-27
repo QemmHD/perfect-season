@@ -275,6 +275,14 @@ export interface Attack {
   callReady?: number;
   /** Man requested by a swipe or give-and-go. A directionless THRU looks for him first. */
   called?: number;
+  /** Solo defense only, written for one 60 Hz tick. The opponent still owns ctrl. */
+  defense?: {
+    id: number;
+    /** Field direction and strength up to 1. A standing block has zero velocity. */
+    run?: Pt;
+    action?: 'tackle' | 'block' | 'clear';
+    wallJump?: boolean;
+  };
   /** a penalty's keeper told which way to go (a person keeping in a shootout): -1 left, 0 stay, 1 right */
   guess?: number;
   /** restarts earned in this attack (R-2: a corner off a defender or a parry, a quick throw-in), at

@@ -21,6 +21,7 @@ import type { SoccerPlayer, SoccerPos, Squad } from './types';
 import { selectedSquad } from './shape';
 
 export { Soccer2 } from './Soccer2';
+export { soccerStop, type SoccerStopInput } from './stop';
 export type { ShootoutResult } from './Soccer2';
 export { aiAttacksOf, ATTACKS, STOPPAGE, squadOvr, soccerKits };
 export type { Squad, SoccerKits };
