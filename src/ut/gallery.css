@@ -1,0 +1,89 @@
+/* Astra · Codex (OpenAI). The same card dimensions and tokens as the club.
+ * Grid columns adapt to the usable page width, including the app's own scale. */
+.ut-gallery.astra-book { gap: 10px; overscroll-behavior: contain; }
+.astra-book .ut-book-hero {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(108px,36%);
+  gap: 14px; align-items: center;
+  padding: 14px;
+  margin: 5px 0 2px;
+  border-radius: 15px;
+}
+.astra-book .ut-book-hero::after { right: 24%; width: 52px; height: 188px; transform: skewX(-17deg); opacity: .65; }
+.astra-book .ut-book-progress { margin: 0; gap: 5px; min-width: 0; }
+.astra-book .ut-book-progress > span { color: var(--teal); font-size: 9px; font-weight: 900; letter-spacing: .09em; }
+.astra-book .ut-book-progress > b { color: var(--text); font-size: 34px; line-height: 1.12; }
+.astra-book .ut-book-progress > b small { color: #a8c4cb; font-size: 13px; font-family: inherit; font-weight: 700; }
+.astra-book .ut-book-progress i { margin: 2px 0 0; }
+.astra-book .ut-book-progress > small { color: #d1e3e4; line-height: 1.3; font-size: 11px; }
+.astra-book .book-actions { display: grid; gap: 6px; min-width: 0; }
+.astra-book .book-actions .btn { min-height: 44px; padding: 0 5px; font-weight: 900; font-size: 11px; letter-spacing: .035em; line-height: 1.05; }
+.astra-book .book-actions b { display:grid; place-items:center; font-size:11px; font-weight:900; background:#392905; color:var(--gold); height:20px; min-width:20px; padding: 0 3px; border-radius:7px; }
+.astra-book .ut-gallery-search { position: relative; gap: 6px; }
+.astra-book .ut-gallery-search > span { font-size: 9px; }
+.astra-book .ut-gallery-search input { font-size: 16px; min-height: 44px; padding: 9px 12px; border-radius: 11px; }
+.astra-book .ut-gallery-search input::placeholder { color: #95b2bd; font-size: 14px; }
+.astra-book .ut-chips { gap: 5px; padding-block: 1px; }
+.astra-book .ut-chips button.chip { height: 36px; letter-spacing: .025em; font-size: 11px; padding: 0 13px; }
+.astra-book .ut-chips .book-elite { color: var(--gold); border-color: #eab04d82; font-variant-numeric: tabular-nums; }
+.astra-book .ut-chips .book-elite.on { color: #2c1d04; background: var(--gold); }
+.book-summary { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 32px; margin: -4px 0; }
+.book-summary .eyebrow { line-height: 1.32; font-size: 10px; letter-spacing: .07em; }
+.book-summary button {
+  border: 0; color: var(--teal); min-height: 34px; font-size: 11px;
+  background: none; font-weight: 900; letter-spacing: .06em;
+}
+.astra-book .ut-grid { grid-template-columns: repeat(auto-fill,80px); gap: 15px 4px; justify-content:space-between; }
+.astra-book .ut-gridcard.ut-book-card { height: auto; min-width: 0; gap: 6px; }
+.astra-book .ut-book-card .utc { flex: none; }
+.astra-book .ut-book-card.missing .utc { opacity: .83; filter: saturate(.55) brightness(.74); }
+.astra-book .ut-book-card > small { line-height: 1.25; font-size: 9px; letter-spacing: .035em; }
+.astra-book .ut-book-card.owned > small { color:var(--teal); }
+.astra-book .ut-book-card:focus-visible { outline:2px solid var(--teal); outline-offset:2px; border-radius: 12px; }
+.astra-book .ut-gallery-pages { margin: 9px 0 2px; }
+.astra-book .ut-gallery-pages .btn { padding: 0 7px; min-height: 44px; }
+.book-target {
+  padding: 10px 12px; text-align: left;
+  display: flex; align-items: center; justify-content: space-between; gap:8px;
+  min-height: 46px; width: 100%; background: #134042; color: var(--text);
+  border: 1px solid #35e0c47a; border-radius: 11px; font-size: 12px;
+}
+.book-target > b { color: var(--teal); font-size: 22px; }
+.book-target small { display: block; font-size: 11px; color:#c0dadb; margin-top:4px; }
+.book-prizes .note, .book-edition .note { font-size: 13px; line-height: 1.45; margin: 0; }
+.book-prizes .ut-book-goal .btn { min-height: 44px; padding: 0 5px; font-size: 11px; }
+.book-prizes .ut-book-goal { padding: 8px 0 14px; }
+.book-prizes .ut-book-goal small { font-size: 11px; }
+.book-edition.ut-catalog-detail { padding: 19px 16px; gap: 13px; }
+.book-edition .astra-scout, .book-edition .kit-view, .book-edition .scout-note { align-self: stretch; }
+.book-edition .scout-note { text-align: left; width: 100%; margin: 0; }
+.book-edition .kit-view { width: 100%; flex: none; }
+.book-edition .note { color: #b1c9cf; }
+.book-edition .ut-tiername { font-size: 12px; letter-spacing: .1em; }
+.book-copies {
+  display: flex; align-self: stretch; gap: 7px; overflow-x: auto;
+  padding: 0 0 4px; overscroll-behavior: contain; text-align: left;
+}
+.book-copies button {
+  flex: 1 0 90px; display: grid; place-items: center; gap: 3px; min-height: 53px;
+  background: var(--panel-2); border:1px solid var(--line-2); border-radius: 10px;
+  font-size: 14px; color: #d2e6ef; font-variant-numeric: tabular-nums;
+}
+.book-copies button[aria-pressed=true] { background: #123c3d; border-color: var(--teal); color: var(--teal); }
+.book-copies button small { font-size: 10px; font-weight: 800; }
+.book-serial {
+  display:flex; align-items:center; gap:13px; align-self:stretch; padding: 11px 12px;
+  border:1px solid #dcc28773; border-radius:12px; background:linear-gradient(112deg,#302d22,#101f26 65%);
+  font-size: 12px; text-align:left;
+}
+.book-serial > b { color: #ffe392; font-size:22px; line-height:1.05; overflow-wrap:anywhere; min-width:0; }
+.book-serial > span { flex:1; min-width: 0; }
+.book-serial strong { font-size: 13px; }
+.book-serial i { font-style: normal; color:#ba9d69; }
+.book-serial small { display:block; font-size:11px; line-height:1.4; color:#c0d3d6; margin-top:3px; }
+@media (max-width:360px) {
+  .astra-book .ut-book-hero { gap:9px; padding:11px; }
+  .astra-book .ut-book-progress > span { font-size:8px; }
+  .astra-book .ut-book-progress > b { font-size:30px; }
+  .astra-book .book-actions .btn { font-size:10px; }
+}

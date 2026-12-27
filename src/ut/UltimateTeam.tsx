@@ -1758,6 +1758,9 @@ export default function UltimateTeam(props: {
     body = (
       <CollectionGallery
         pool={pool}
+        day={day}
+        inventory={inventory}
+        onInspect={setDetail}
         ut={ut}
         onSets={() => go('sets')}
         onClaim={(id) => {

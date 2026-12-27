@@ -218,7 +218,7 @@ export function UtCard({ rc, w, level = 1, attrs, pose = 'stand', tilt, slot, cl
         )}
         <span className="utc-plate">
           {/* Claude (UI reorganisation): no placeholder stamp while a 90+ copy waits for its number (card details says so) */}
-          {mint ? <CardStamp mint={mint} cardId={l.id} sport={l.sport} /> : null}
+          {mint ? <CardStamp mint={mint} cardId={l.evo?.length && l.variantOf ? l.variantOf.id : l.id} sport={l.sport} /> : null}
           {rc.tier === 'landmark' && l.landmark && <span className="utc-ticker">{l.landmark}</span>}
           <b className="utc-name">{name}</b>
           {attrs && (
