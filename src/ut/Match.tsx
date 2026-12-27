@@ -661,7 +661,7 @@ export default function UtMatch(props: {
 
   const teams = useMemo(() => {
     if (!setup) return null;
-    const base = teamsOf(SPORT, setup.me.sq, setup.rival.sq, setup.seed);
+    const base = teamsOf(SPORT, setup.me.sq, setup.rival.sq, setup.seed, !setup.draft);
     return setup.league && pool
       ? applyLeagueTeams(base, pool, setup.rival.form ?? {}, setup.rival.seasonTeam)
       : base;
