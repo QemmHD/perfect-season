@@ -4,6 +4,7 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HQArrow } from './Clubhouse';
 import { LEVELS, LEVEL_NAME, type Level } from './battles';
 import {
+  fixtureSeason,
   leagueOpponent,
   leagueOverall,
   leagueRequest,
@@ -14,7 +15,10 @@ import {
   seasonGames,
   type LeagueRequest
 } from './league';
-import { gamePlan, leaderStats, leadersFor, lineStats, squadReport, wonOnPens } from './league-scout';
+import {
+  clubScore, clubTotals, gamePlan, latestResults, leaderStats,
+  leadersFor, lineStats, playoffRace, squadReport, wonOnPens
+} from './league-scout';
 import { CupTrophy, PixelPlayer } from './play-art';
 import { pickFor } from '../engine/sport';
 import type { Pool } from './pool';
@@ -29,6 +33,8 @@ const difficultyGuide: Record<Level,string> = {
   legend: 'Top difficulty. Expect tighter windows and very little room for error.'
 };
 const knockout = ['Quarterfinal','Semifinal','Final'];
+const signed = (v: number) => (v > 0 ? '+' : '') + v;
+const trend = (v: number) => v > 0 ? 'league-hot' : v < 0 ? 'league-cold' : '';
 export function LeagueSeasonView({
   ut,
   pool,
@@ -49,7 +55,7 @@ export function LeagueSeasonView({
   const [level, setLevel] = useState<Level>('pro'),
     [creating, setCreating] = useState(false),
     [tab, setTab] = useState('Season'),
-    [selected, setSelected] = useState(1),
+    [selected, setSelected] = useState(0),
     [metric, setMetric] = useState(0),
     [showRest, setShowRest] = useState(false),
     [showPast, setShowPast] = useState(false);
@@ -61,8 +67,10 @@ export function LeagueSeasonView({
     if (page) page.scrollTop = 0;
     const body = page?.closest('.ut-body');
     if (body) body.scrollTop = 0;
-  }, [ut.league?.active.id, tab, creating]);
-  const s = ut.league?.active,
+  }, [ut.league?.active.id, tab, creating, selected]);
+  const active = ut.league?.active;
+  const s = useMemo(() => active && ready && active.phase !== 'complete'
+      ? fixtureSeason(active,clubOvr) : active, [active,ready,clubOvr]),
     standing = useMemo(() => (s ? leagueStandings(s) : []), [s]),
     total = seasonGames(pool.sport),
     soccer = pool.sport === 'soccer',
@@ -144,7 +152,7 @@ export function LeagueSeasonView({
             }
             setCreating(false);
             setTab('Season');
-            setSelected(1);
+            setSelected(0);
             setMetric(0);
             setShowRest(false);
             setShowPast(false);
@@ -170,21 +178,18 @@ export function LeagueSeasonView({
     rank = standing.findIndex((t) => t.id === 0) + 1,
     fixture = nextLeagueGame(s),
     request = leagueRequest(s),
-    opponent = request ? leagueOpponent(pool, ut, request) : null,
+    opponent = request ? leagueOpponent(pool, ut, request, s.clubOvr) : null,
+    shift = opponent ? opponent.rating.ovr - opponent.team.base - (opponent.team.levelOffset ?? 0) : 0,
     done = s.phase === 'complete';
   const results = s.results.filter((g) => g.h === 0 || g.a === 0),
-    lastRound = s.results.length
-      ? s.results.filter(
-          (g) =>
-            g.phase === s.results[s.results.length - 1].phase &&
-            g.round === s.results[s.results.length - 1].round
-        )
-      : [];
+    last = results[results.length - 1],
+    lastRound = latestResults(s),
+    totals = clubTotals(s);
   const schedule = leagueSchedule(s.sport).map((games, i) => {
     const [h, a] = games.find(([h, a]) => h === 0 || a === 0)!;
     return { h, a, round: i, key: s.id + ':r:' + i + ':' + h + ':' + a };
   });
-  const roster = s.teams[selected] ?? s.teams[1],
+  const roster = s.teams[selected || opponent?.team.id || 1],
     summary = leagueSummary(s),
     stats = leaderStats[s.sport],
     stat = stats[metric] ?? stats[0],
@@ -195,9 +200,17 @@ export function LeagueSeasonView({
     playoffs = s.results.filter(g => g.phase === 'playoffs' && (g.h===0 || g.a===0)),
     lastMeet = opponent && results.slice().reverse().find(g =>
       g.a === opponent.team.id || g.h === opponent.team.id),
-    score = (g: (typeof results)[number]) =>
-      (g.winner === 0 ? 'W ' : 'L ') + (g.h === 0 ? g.hs : g.as) + '–' +
-        (g.h === 0 ? g.as : g.hs) + (wonOnPens(s.sport,g) ? ' PEN' : '');
+    score = (g: (typeof results)[number]) => clubScore(s.sport,g);
+  const decision = (g: (typeof results)[number]) => {
+    if (g.forfeit) return <small className="league-pens">FORFEIT</small>;
+    if (g.hs !== g.as) return null;
+    return (
+      <small className="league-pens">
+        {g.winner === 0 ? 'YOU' : s.teams[g.winner].abbr}{' '}
+        {wonOnPens(s.sport, g) ? 'ON PENS' : 'ON TIEBREAK'}
+      </small>
+    );
+  };
   return (
     <div ref={pageRef} className="page hq-page league-page">
       <div className="league-scorecard">
@@ -236,8 +249,12 @@ export function LeagueSeasonView({
           {s.round} / {total} {unit} ·{' '}
           {done ? (s.champion === 0 ? 'League champions' : 'Season complete')
             : s.phase === 'playoffs' ? knockout[s.playoffRound]
-            : !s.round ? 'Top eight qualify' : rank <= 8 ? 'In the playoff places' : 'Chasing the top eight'}
+            : playoffRace(s,standing)}
         </small>
+        {last && <div className="league-recap">
+          <span>{last.phase === 'playoffs' ? knockout[last.round] : 'Last'} {last.h ? 'at' : 'vs'} {s.teams[last.h || last.a].abbr}</span>
+          <b className={last.winner === 0 ? 'league-hot' : 'league-cold'}>{score(last)}</b>
+        </div>}
       </div>
       <div
         className="hq-filter league-tabs"
@@ -301,18 +318,14 @@ export function LeagueSeasonView({
                     <i className="disp">VS</i>
                     <span>
                       <b className="disp num">{opponent.rating.ovr}</b>
-                      <small>AI OVR</small>
+                      <small>AI OVR{shift !== 0 && <strong className={trend(shift)}> {signed(shift)}</strong>}</small>
                     </span>
                   </div>
                   <div className="league-opponent-meta">
                     <span>
                       {opponent.team.w}–{opponent.team.l} RECORD
                     </span>
-                    <span
-                      className={
-                        opponent.team.form >= 0 ? 'league-hot' : 'league-cold'
-                      }
-                    >
+                    <span className={trend(Math.abs(opponent.team.form) < 0.5 ? 0 : opponent.team.form)}>
                       {opponent.team.form >= 0.5
                         ? 'HOT FORM'
                         : opponent.team.form <= -0.5
@@ -360,7 +373,7 @@ export function LeagueSeasonView({
             <section className="league-scout" aria-label="Scouting report">
               <div className="league-face">
                 <PixelPlayer line={plan.rc.line} />
-                <b>{plan.rc.ovr} OVR</b>
+                <b>MATCH {plan.match}</b>
               </div>
               <div>
                 <span className="eyebrow">WATCH · {plan.label}</span>
@@ -396,6 +409,11 @@ export function LeagueSeasonView({
               AI players and teams improve or cool down with results.
               Ratings lock before each {contest}. Your cards stay intact.
             </p>
+            {opponent && <p>
+              {opponent.team.abbr} started at {opponent.rating.ovr - shift} OVR. {shift
+                ? 'Form, your lineup and results have moved the matchup to ' + opponent.rating.ovr + ' OVR.'
+                : 'The matchup is still at that rating.'} OVR includes chemistry. Match ratings reflect individual skills.
+            </p>}
             <p>
               {soccer
                 ? 'Wins come first, then goal difference and goals scored. Every tied match goes to penalties. Shootout kicks decide who wins and don’t count as goals.'
@@ -416,7 +434,7 @@ export function LeagueSeasonView({
                   <span>{g.h === 0 ? 'YOU' : s.teams[g.h].abbr}</span>
                   <b className="num">
                     {g.hs} – {g.as}
-                    {wonOnPens(s.sport,g) && <small className="league-pens">{g.winner === 0 ? 'YOU' : s.teams[g.winner].abbr} ON PENS</small>}
+                    {decision(g)}
                   </b>
                   <span>{g.a === 0 ? 'YOU' : s.teams[g.a].abbr}</span>
                 </div>
@@ -535,9 +553,7 @@ export function LeagueSeasonView({
                     <b className="num">
                       {hoops ? b.hw + ' – ' + b.aw : played ?
                         (played.h===b.h ? played.hs : played.as)+' – '+(played.a===b.a ? played.as : played.hs) : 'VS'}
-                      {played && wonOnPens(s.sport,played) && <small className="league-pens">
-                        {played.winner ? s.teams[played.winner].abbr : 'YOU'} ON PENS
-                      </small>}
+                      {played && decision(played)}
                     </b>
                     <span>{b.a ? s.teams[b.a].abbr : 'YOU'}</span>
                   </div>
@@ -594,78 +610,123 @@ export function LeagueSeasonView({
       )}
       {tab === 'Stats' && (
         <>
-          <div className="hq-panel league-leaders">
-            <h2 className="disp">LEAGUE LEADERS</h2>
-            <div role="group" className="league-categories" aria-label="Statistic">
-              {stats.map((item,i) => (
-                <button type="button" aria-pressed={item === stat} key={item.label} onClick={()=>setMetric(i)}>
-                  {item.label}
-                </button>
-              ))}
-            </div>
-            <p>{stat.label} · AI {stat.average ? 'per game' : 'totals'} · regular season</p>
-            {leaders.length ? (
-              leaders.map(({ p, t, value }, i) => (
-                <div className="league-player" key={t.id + ':' + p.slot}>
-                  <i className="num">{i + 1}</i>
-                  <span>
-                    <b>{p.name}</b>
-                    <small>
-                      {t.abbr} · {p.slot} · {p.stats.games} GP
-                    </small>
-                  </span>
-                  <b className="num">{stat.average ? value.toFixed(1) : value} {stat.unit}</b>
-                </div>
-              ))
-            ) : (
-              <p>{s.round ? 'No results in this category yet.' : 'Play your first ' + contest + ' to start the race.'}</p>
-            )}
+          <div className="league-views" role="group" aria-label="Statistics view">
+            <button type="button" aria-pressed={!selected} onClick={() => setSelected(0)}>
+              League stats
+            </button>
+            <button type="button" aria-pressed={!!selected} onClick={() => setSelected(roster.id)}>
+              Scout roster
+            </button>
           </div>
-          <label className="league-select">
-            <span className="eyebrow">SCOUT A CLUB</span>
-            <select
-              value={roster.id}
-              onChange={(e) => setSelected(Number(e.target.value))}
-            >
-              {s.teams.slice(1).map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="hq-panel">
-            <h2 className="disp">{roster.name}</h2>
-            <p>
-              {roster.w}–{roster.l} · {roster.pf} {soccer ? 'GF' : 'PF'} / {roster.pa} {soccer ? 'GA' : 'PA'} ·{' '}
-              {leagueOverall(s, roster, pool)} OVR
-            </p>
-            {roster.formation && <p>{roster.formation} · STARTING XI</p>}
-            {squadReport(pool,s,roster).map(({player:p,rc}) => {
-              return (
-                <div className="league-player" key={p.slot}>
-                  <span className="league-pos">{p.slot}</span>
-                  <span>
-                    <b>{p.name}</b>
-                    <small>
-                      {lineStats(s.sport,p)} · {p.stats.games} GP
-                    </small>
-                  </span>
-                  <span className="league-player-ovr">
-                    <b className="num">{rc.ovr}</b>
-                    <small
-                      className={
-                        rc.ovr >= p.base ? 'league-hot' : 'league-cold'
-                      }
+          {!selected ? (
+            <>
+              {totals.games > 0 && (
+                <section className="hq-panel league-club" aria-label="Your recorded stats">
+                  <span className="eyebrow">YOUR CLUB · REGULAR SEASON</span>
+                  <div>
+                    {totals.entries.map(entry => (
+                      <span key={entry.label}>
+                        <b className="disp num">{entry.value}</b>
+                        {entry.label}
+                      </span>
+                    ))}
+                  </div>
+                  <small>
+                    {totals.games === s.round
+                      ? 'From ' + totals.games + ' completed ' + (totals.games === 1 ? contest : unit) + '.'
+                      : 'Recorded plays available for ' +
+                        totals.games +
+                        ' of ' +
+                        s.round +
+                        ' ' +
+                        unit +
+                        '.'}
+                  </small>
+                </section>
+              )}
+              <div className="hq-panel league-leaders">
+                <h2 className="disp">LEAGUE LEADERS</h2>
+                <div role="group" className="league-categories" aria-label="Statistic">
+                  {stats.map((item, i) => (
+                    <button
+                      type="button"
+                      aria-pressed={item === stat}
+                      key={item.label}
+                      onClick={() => setMetric(i)}
                     >
-                      {rc.ovr > p.base ? '+' : ''}
-                      {rc.ovr - p.base}
-                    </small>
-                  </span>
+                      {item.label}
+                    </button>
+                  ))}
                 </div>
-              );
-            })}
-          </div>
+                <p>
+                  {stat.label} · simulated AI {stat.average ? 'per game' : 'totals'} · regular season
+                </p>
+                {leaders.length ? (
+                  leaders.map(({ p, t, value }, i) => (
+                    <div className="league-player" key={t.id + ':' + p.slot}>
+                      <i className="num">{i + 1}</i>
+                      <span>
+                        <b>{p.name}</b>
+                        <small>
+                          {t.abbr} · {p.slot} · {p.stats.games} GP
+                        </small>
+                      </span>
+                      <b className="num">
+                        {stat.average ? value.toFixed(1) : value} {stat.unit}
+                      </b>
+                    </div>
+                  ))
+                ) : (
+                  <p>
+                    {s.round
+                      ? 'No results in this category yet.'
+                      : 'Play your first ' + contest + ' to start the race.'}
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <label className="league-select">
+                <span className="eyebrow">SCOUT A CLUB</span>
+                <select value={roster.id} onChange={e => setSelected(Number(e.target.value))}>
+                  {s.teams.slice(1).map(t => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="hq-panel">
+                <h2 className="disp">{roster.name}</h2>
+                <p>
+                  {roster.w}–{roster.l} · {roster.pf} {soccer ? 'GF' : 'PF'} / {roster.pa}{' '}
+                  {soccer ? 'GA' : 'PA'} · {leagueOverall(s, roster, pool)} OVR
+                </p>
+                {roster.formation && <p>{roster.formation} · STARTING XI</p>}
+                <p className="league-rating-key">
+                  Match rating · change from opening day. AI stats are simulated.
+                </p>
+                {squadReport(pool, s, roster).map(({ player: p, match, change }) => {
+                  return (
+                    <div className="league-player" key={p.slot}>
+                      <span className="league-pos">{p.slot}</span>
+                      <span>
+                        <b>{p.name}</b>
+                        <small>
+                          {lineStats(s.sport, p)} · {p.stats.games} GP
+                        </small>
+                      </span>
+                      <span className="league-player-ovr">
+                        <b className="num">{match}</b>
+                        <small className={trend(change)}>{signed(change)}</small>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </>
       )}
       <p className="hq-footnote">

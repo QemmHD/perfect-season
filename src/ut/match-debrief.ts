@@ -77,15 +77,17 @@ export function matchDebrief(sport: UtSport, raw: readonly string[]): Debrief {
             : 'Use Last Play to compare your run gains and pass outcomes. Short gains can keep a drive alive while you wait for an open route.',
     };
   }
+  // S can be a keeper claiming a cross or smothering a pass. W also
+  // includes a goal kick. Neither is shot-attempt telemetry.
   const goals = n('G'),
-    onTarget = n('G', 'S'),
+    keeper = n('S'),
     lost = n('L'),
     offside = n('O');
   return {
     total,
     metrics: [
       { label: 'Goals / attacks', value: goals + ' / ' + total },
-      { label: 'On-target endings', value: onTarget + ' / ' + total },
+      { label: 'Goal or keeper stop', value: (goals + keeper) + ' / ' + total },
       { label: 'Lost / offside', value: lost + ' / ' + offside },
     ],
     title:
@@ -93,17 +95,17 @@ export function matchDebrief(sport: UtSport, raw: readonly string[]): Debrief {
         ? 'Time the final pass'
         : lost >= 2
           ? 'Keep the attack alive'
-          : onTarget / total < 0.5
-            ? 'Find the target'
+          : keeper >= 2
+            ? 'Move the keeper'
             : 'Work the next opening',
     advice:
       offside >= 2
         ? `${offside} attacks ended offside. Release the pass before your runner goes beyond the last defender.`
         : lost >= 2
           ? `${lost} attacks ended with the ball lost. Pass out of pressure and use space before trying the final shot.`
-          : onTarget / total < 0.5
-            ? 'Aim toward an open part of the goal and avoid releasing through a defender. The Last Play readout helps compare your timing and pressure.'
-            : 'A saved shot still reached the target. Change the angle with a pass and compare your next release in Last Play.',
+          : keeper >= 2
+            ? `${keeper} attacks ended with the keeper. Change the angle with a square pass and aim across goal.`
+            : 'Look for an open lane before releasing. Use Last Play to compare your timing and pressure.',
   };
 }
 
@@ -123,7 +125,7 @@ export function defenseDebrief(sport: UtSport, marks: readonly string[]) {
   const line = {
     nba: count(points, 'point') + ' allowed · ' + count(times('TO'), 'turnover'),
     nfl: count(points, 'point') + ' allowed · ' + count(times('INT', 'FUM'), 'takeaway'),
-    soccer: count(points, 'goal') + ' allowed · ' + count(times('S'), 'save'),
+    soccer: count(points, 'goal') + ' allowed · ' + count(times('S'), 'keeper stop'),
   }[sport];
   return { total: valid.length, stops, line };
 }

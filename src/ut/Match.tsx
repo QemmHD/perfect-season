@@ -213,8 +213,9 @@ const END_LABEL: Record<string, string> = pick({
   nfl: HOOPS_FOOTBALL_LABEL,
   soccer: {
     G: 'GOAL',
-    S: 'SAVE',
-    W: 'WIDE',
+    // Includes a keeper claiming a cross (S) or a pass over the end line (W).
+    S: 'GK',
+    W: 'OUT',
     B: 'BLK',
     L: 'LOST',
     O: 'OFF',
@@ -228,11 +229,15 @@ const END_POINTS: Record<string, number> = pick({
   soccer: { G: 1 },
 });
 /** read aloud: soccer's words (its letters mean nothing alone), the other sports' codes as before */
+const spokenAttack: Record<string, string> = {
+  G: 'goal', S: 'keeper stop', W: 'out', B: 'blocked', L: 'ball lost',
+  O: 'offside', T: 'time', FF: 'forfeit',
+};
 const endSpoken = (e: string) =>
   pick({
     nba: e,
     nfl: e,
-    soccer: END_LABEL[e] === '·' ? 'time' : (END_LABEL[e] ?? e).toLowerCase(),
+    soccer: spokenAttack[e] ?? e,
   });
 
 const clock = (s: number) =>
@@ -431,7 +436,7 @@ export default function UtMatch(props: {
       return;
     }
     if (req.league) {
-      const season = leagueOpponent(pool, profileRef.current.ut, req.league);
+      const season = leagueOpponent(pool, profileRef.current.ut, req.league, me.rating.ovr);
       if (!season) {
         setError('This season fixture is no longer active. Return to Play.');
         setStage('error');
@@ -768,6 +773,7 @@ export default function UtMatch(props: {
       event: s.event,
       circuit: s.circuit,
       league: s.league,
+      ...(s.league && { seasonPool: pool, pens, clubEnds: us.ends }),
       cup: s.cup,
       clubOvr: s.me.rating.ovr,
       opponent: s.rival.name,
@@ -1413,7 +1419,7 @@ function ResultView({
           : setup.draft
             ? LABEL.utDraft + ' · Game ' + (setup.draft.game + 1) + ' / ' + DRAFT_GAMES
             : setup.league
-              ? LABEL.clubSeason + ' · league results and standings updated'
+              ? LABEL.clubSeason + ' · Result saved'
               : setup.circuit
                 ? 'Solo ' + LABEL.championsCircuit + ' · Match ' +
                   (setup.circuit.round + 1) +
@@ -1470,7 +1476,10 @@ function ResultView({
         <p className="utm-note">
           {out.how === 'sim' ? 'Simmed. ' : ''}
           {out.pens
-            ? (out.won ? 'Won ' : 'Lost ') + out.pens.us + '–' + out.pens.them + ' on penalties.'
+            ? out.pens.us === out.pens.them
+              ? 'Penalties level at ' + out.pens.us + '–' + out.pens.them + '. ' +
+                (out.won ? 'You won' : 'Your rival won') + ' the squad tiebreak.'
+              : (out.won ? 'Won ' : 'Lost ') + out.pens.us + '–' + out.pens.them + ' on penalties.'
             : out.tiebreak ? (out.won ? 'You won the squad tiebreak.' : 'Your rival won the squad tiebreak.') : ''}
         </p>
       )}

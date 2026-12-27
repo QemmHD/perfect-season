@@ -1,22 +1,27 @@
 // Codex (OpenAI) · game planning from the actual opposition, including the
 // same bounded boosts that go into the match. Pure and safe to open repeatedly.
 import { pickFor } from '../engine/sport';
-import type { LeagueGame, LeaguePlayer, LeagueSeason, LeagueTeam } from './league-state';
-import { leagueBoost } from './league';
-import { withLeagueForm } from './league-form';
-import { rateCard } from './rate';
+import { seasonGames, type LeagueGame, type LeaguePlayer, type LeagueSeason, type LeagueTeam } from './league-state';
+import { leagueLineup } from './league';
+import { matchGrade } from './scouting';
 import { slotsFor } from './squad';
 import type { Pool } from './pool';
 import type { UtSport } from './types';
 
 export function squadReport(pool: Pool, s: LeagueSeason, t: LeagueTeam) {
   const slots = slotsFor(s.sport, t.formation);
+  const lineup = leagueLineup(s, t, pool);
+  const opening = leagueLineup(
+    { ...s, clubOvr: s.anchor, adaptive: 0 },
+    { ...t, form: 0, players: t.players.map(p => ({ ...p, form: 0 })) },
+    pool
+  );
   return t.players.flatMap(player => {
-    const line = pool.byId.get(player.cardId);
+    const rc = lineup[player.slot];
     const spot = slots.find(sl => sl.id === player.slot);
-    if (!line || !spot) return [];
-    const rc = withLeagueForm(rateCard(line, 1, spot.pos ?? undefined), leagueBoost(s,t,player));
-    return [{ player, rc, bench: !spot.weight }];
+    if (!rc || !spot) return [];
+    const match = matchGrade(rc);
+    return [{ player, rc, bench: !spot.weight, match, change: match - matchGrade(opening[player.slot]) }];
   });
 }
 
@@ -40,9 +45,9 @@ const plans: Record<UtSport, Read[]> = {
 };
 export function gamePlan(pool: Pool, s: LeagueSeason, t: LeagueTeam) {
   const reads = plans[s.sport];
-  const picks = squadReport(pool,s,t).flatMap(({player,rc,bench}) => bench ? [] :
+  const picks = squadReport(pool,s,t).flatMap(({player,rc,bench,match}) => bench ? [] :
     reads.filter(r => r.slots.test(player.slot)).flatMap(r =>
-      r.keys.map(k => ({ player, rc, label:r.label, tip:r.tip, skill:k, value:rc.attrs[k] }))
+      r.keys.map(k => ({ player, rc, match, label:r.label, tip:r.tip, skill:k, value:rc.attrs[k] }))
     ));
   return picks.filter(c => Number.isFinite(c.value) && c.value>0)
     .sort((a,b) => b.value-a.value || b.rc.ovr-a.rc.ovr)[0] ?? null;
@@ -102,4 +107,61 @@ export function lineStats(sport: UtSport, p: LeaguePlayer): string {
 }
 
 export const wonOnPens = (sport: UtSport, g: LeagueGame) =>
-  sport === 'soccer' && g.hs === g.as;
+  sport === 'soccer' && g.hs === g.as && !g.forfeit &&
+  (!g.shootout || g.shootout.home !== g.shootout.away);
+
+/** All clubs play once per round. Compare to the other side of the cut.
+ * A tied record can move either way, even on the last matchday. */
+export function playoffRace(s: LeagueSeason, table: LeagueTeam[]) {
+  if (!s.round) return 'Top eight qualify';
+  const inEight = table.findIndex(t => t.id === 0) < 8;
+  const wins = Math.abs(s.teams[0].w - table[inEight ? 8 : 7].w);
+  if (wins > seasonGames(s.sport) - s.round)
+    return inEight ? 'Playoff spot clinched' : 'Out of playoff race';
+  if (wins === 0) return inEight ? 'In on tiebreak' : 'Outside on tiebreak';
+  return wins + (wins === 1 ? ' win ' : ' wins ') + (inEight ? 'above 9th' : 'behind 8th');
+}
+
+/** A club recap always reads our score first, even on the road. */
+export function clubScore(sport: UtSport, g: LeagueGame) {
+  const home = g.h === 0;
+  const score = (g.winner === 0 ? 'W ' : 'L ') + (home ? g.hs : g.as) + '–' + (home ? g.as : g.hs);
+  if (g.forfeit) return score + ' · Forfeit';
+  if (g.hs !== g.as) return score;
+  if (sport !== 'soccer') return score + ' · Tiebreak';
+  const p = g.shootout;
+  if (!p) return score + ' · Pens';
+  const kicks = home ? p.home + '–' + p.away : p.away + '–' + p.home;
+  return score + ' · ' + kicks + (p.home === p.away ? ' pens, tiebreak' : ' pens');
+}
+
+export function clubTotals(s: LeagueSeason) {
+  const totals = [0, 0, 0];
+  let games = 0;
+  for (const g of s.results) {
+    if (g.phase !== 'regular' || (g.h && g.a) || !g.clubStats || g.forfeit) continue;
+    games++;
+    g.clubStats.forEach((value, i) => {
+      totals[i] += value;
+    });
+  }
+  const labels = pickFor(s.sport, {
+    nba: ['2PT made', '3PT made', 'Turnovers'],
+    nfl: ['Touchdowns', 'Field goals', 'Giveaways'],
+    soccer: ['Goals', 'Ball lost', 'Offside']
+  });
+  return { games, entries: labels.map((label, i) => ({ label, value: totals[i] })) };
+}
+
+/** A playoff round can last seven games. Show the most recent score
+ * from each series without dropping the full history from the schedule. */
+export function latestResults(s: LeagueSeason) {
+  const last = s.results[s.results.length - 1];
+  const results = new Map<number, LeagueGame>();
+  if (last) {
+    for (const g of s.results) {
+      if (g.phase === last.phase && g.round === last.round) results.set(Math.min(g.h, g.a), g);
+    }
+  }
+  return [...results.values()];
+}

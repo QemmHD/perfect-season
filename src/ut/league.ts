@@ -3,16 +3,20 @@ import { DRIVES } from '../game/football2/drive';
 import { NBA_TEAMS, NFL_TEAMS } from '../data/teams';
 import { hashString, rng } from '../engine/rng';
 import { pickFor } from '../engine/sport';
-import type { UtSport } from './types';
+import type { RatedCard, UtSport } from './types';
 import { LEVEL, type Level } from './battles';
 import type { Pool } from './pool';
 import type { UtState } from './state';
 import { canPlay, CHEM_BONUS, rateSquad, slotsFor } from './squad';
 import { rateCard } from './rate';
 import { withLeagueForm } from './league-form';
-import { soccerBox, soccerClubs, soccerScore } from './league-soccer';
+import { soccerClubs, soccerScore } from './league-soccer';
+import { leagueBox } from './league-box';
 import {
   emptyLeagueStats,
+  LEAGUE_TEAM_LIMIT,
+  clubNumbers,
+  shootoutOf,
   leagueSize,
   seasonGames,
   SOCCER_GOAL_LIMIT,
@@ -45,9 +49,12 @@ export function leagueSchedule(sport: UtSport): [number, number][][] {
       Array.from({ length: count / 2 }, (_, i) => {
         const a = wheel[i],
           b = wheel[count - 1 - i];
-        // Alternate the fixed club. For soccer, rotate the other venues
-        // with the wheel so nobody spends half a season on the road.
-        const away = sport === 'soccer' && i > 0 ? i % 2 : (r + i) % 2;
+        // Codex (OpenAI): keep every user fixture, including its venue and
+        // key. The other clubs already rotate one place each week. Flipping
+        // by week as well as place left some clubs away for 17 straight.
+        // This parity gives 41/41 over 82, 8/9 over 17, and keeps soccer's
+        // existing 19/19 schedule. Saved results are never regenerated.
+        const away = i === 0 ? r % 2 : (i + (sport === 'soccer' ? 0 : 1)) % 2;
         return away ? [b, a] : [a, b];
       })
     );
@@ -82,7 +89,46 @@ export function leagueBoost(
     10
   );
 }
-export function leagueOverall(
+
+// Read the lineup entering this fixture, even if the user swapped cards
+// since last week's result. Never rebase the season or edit a saved lineup.
+export function fixtureSeason(s: LeagueSeason, clubOvr = s.clubOvr): LeagueSeason {
+  if (!Number.isFinite(clubOvr) || clubOvr < 1 || clubOvr === s.clubOvr) return s;
+  return { ...s, clubOvr: bound(clubOvr, 1, LEAGUE_TEAM_LIMIT) };
+}
+
+/** One source for standings, scouting, strength in the sim and the VS
+ * screen. Reuse the rated pool. Rebuilding hundreds of cards per round
+ * stalls small phones. Only a secondary role needs a different copy. */
+export function leagueLineup(s: LeagueSeason, t: LeagueTeam, pool: Pool) {
+  const slots = slotsFor(s.sport, t.formation);
+  const lineup: Record<string, RatedCard> = {};
+  for (const p of t.players) {
+    const slot = slots.find(sl => sl.id === p.slot);
+    const card = pool.base.get(p.cardId);
+    if (!slot || !card) continue;
+    let rc = card;
+    if (slot.pos && slot.pos !== card.pos && s.sport !== 'soccer') {
+      if (s.sport === 'nfl') rc = rateCard(card.line, 1, slot.pos);
+      else rc = { ...card, pos: slot.pos };
+    }
+    lineup[p.slot] = withLeagueForm(rc, leagueBoost(s, t, p));
+  }
+  return lineup;
+}
+// Pass the same temporary cards to both the matchup and the stat model.
+function teamSnapshot(s: LeagueSeason, t: LeagueTeam, pool?: Pool) {
+  const lineup = pool && t.id && s.sport !== 'soccer' ? leagueLineup(s, t, pool) : undefined;
+  if (lineup) {
+    const rating = rateSquad(s.sport, lineup, t.formation);
+    if (rating.complete) return { lineup, ovr: rating.ovr };
+  }
+  return { lineup, ovr: savedOverall(s, t, pool) };
+}
+export function leagueOverall(s: LeagueSeason, t: LeagueTeam, pool?: Pool) {
+  return teamSnapshot(s, t, pool).ovr;
+}
+function savedOverall(
   s: LeagueSeason,
   t: LeagueTeam,
   pool?: Pool
@@ -97,24 +143,7 @@ export function leagueOverall(
     }, 0);
     return Math.round(sum / Math.max(t.players.length, 1) + CHEM_BONUS);
   }
-  if (pool)
-    return rateSquad(
-      s.sport,
-      Object.fromEntries(
-        t.players.map((p) => [
-          p.slot,
-          withLeagueForm(
-            rateCard(
-              pool.byId.get(p.cardId)!,
-              1,
-              slotsFor(s.sport).find((slot) => slot.id === p.slot)?.pos ??
-                undefined
-            ),
-            leagueBoost(s, t, p)
-          )
-        ])
-      )
-    ).ovr;
+  // Older pool-free offline fixtures only know saved base ratings.
   const slots = slotsFor(s.sport),
     weight = slots.reduce((sum, slot) => sum + slot.weight, 0);
   const form =
@@ -123,7 +152,7 @@ export function leagueOverall(
         sum + (slots.find((slot) => slot.id === p.slot)?.weight ?? 0) * p.form,
       0
     ) / weight;
-  return Math.round(bound(t.base + leagueBoost(s, t) + form, 1, 110));
+  return Math.round(bound(t.base + leagueBoost(s, t) + form, 1, LEAGUE_TEAM_LIMIT));
 }
 function courtOrGridironTeams(
   pool: Pool,
@@ -226,10 +255,7 @@ export function startLeague(
   clubName?: string | null
 ): UtState {
   if (ut.league && ut.league.active.phase !== 'complete') return ut;
-  if (
-    pool.sport === 'soccer' &&
-    (!id || id.length > 80 || !Number.isFinite(ovr) || ovr < 1 || ovr > 110)
-  ) return ut;
+  if (!id || id.length > 80 || !Number.isFinite(ovr) || ovr < 1 || ovr > LEAGUE_TEAM_LIMIT) return ut;
   const teams = pool.sport === 'soccer'
     ? soccerClubs(pool, id, ovr, LEVEL[level].ovr.soccer, favorite, clubName)
     : courtOrGridironTeams(pool, id, ovr, level, favorite);
@@ -297,32 +323,19 @@ export function validLeagueRequest(ut: UtState, req: LeagueRequest): boolean {
     g = s && nextLeagueGame(s);
   return !!s && s.id === req.id && s.round === req.round && g?.key === req.game;
 }
-export function leagueOpponent(pool: Pool, ut: UtState, req: LeagueRequest) {
+export function leagueOpponent(pool: Pool, ut: UtState, req: LeagueRequest, clubOvr?: number) {
   if (!validLeagueRequest(ut, req) || ut.league?.active.sport !== pool.sport)
     return null;
-  const s = ut.league!.active,
+  const s = fixtureSeason(ut.league!.active, clubOvr),
     g = nextLeagueGame(s)!,
     t = s.teams[g.h === 0 ? g.a : g.h];
   if (!t || t.players.some((p) => !pool.byId.has(p.cardId))) return null;
-  const soccer = s.sport === 'soccer';
-  if (soccer && (t.players.length !== 11 || t.players.some((p) => !pool.base.has(p.cardId)))) return null;
   const form = Object.fromEntries(
     t.players.map((p) => [p.cardId, leagueBoost(s, t, p)])
   );
-  const lineup = Object.fromEntries(
-    t.players.map((p) => {
-      const rc = soccer
-        ? pool.base.get(p.cardId)!
-        : rateCard(
-            pool.byId.get(p.cardId)!,
-            1,
-            slotsFor(pool.sport).find((slot) => slot.id === p.slot)?.pos ?? undefined
-          );
-      return [p.slot, withLeagueForm(rc, form[p.cardId])];
-    })
-  );
+  const lineup = leagueLineup(s,t,pool);
   const rating = rateSquad(s.sport, lineup, t.formation);
-  if (soccer && !rating.complete) return null;
+  if (!rating.complete || t.players.length !== rating.size) return null;
   return {
     team: t,
     form,
@@ -338,103 +351,20 @@ export function leagueOpponent(pool: Pool, ut: UtState, req: LeagueRequest) {
     def: bound(LEVEL[s.level].def + s.adaptive * 0.045, -0.6, 1)
   };
 }
-/** AI-only box scores use arcade-length scoring, not invented full-length user statistics. */
-function box(
-  s: LeagueSeason,
-  t: LeagueTeam,
-  points: number,
-  rand: () => number,
-  win: boolean,
-  against: number
-) {
-  if (s.sport === 'soccer') return soccerBox(t, points, against, win, rand);
-  const ps = t.players;
-  for (const p of ps) {
-    p.stats.games++;
-    p.form = bound(
-      p.form * 0.92 + (win ? 0.17 : -0.17) + (rand() - 0.5) * 0.7,
-      -6,
-      6
-    );
-  }
-  if (s.sport === 'nba') {
-    const starters = ps.filter((p) => !p.slot.startsWith('B'));
-    const weights = starters.map((p) =>
-      Math.max(1, p.base + 30 + (rand() - 0.5) * 50)
-    );
-    let remain = points,
-      total = weights.reduce((a, b) => a + b, 0);
-    starters.forEach((p, i) => {
-      const scored =
-        i === starters.length - 1
-          ? remain
-          : Math.min(remain, Math.round((points * weights[i]) / total));
-      remain -= scored;
-      p.stats.points += scored;
-      p.stats.rebounds += Math.floor(rand() * 4);
-      p.stats.assists += Math.floor((scored / 2) * rand() * 0.8);
-      p.form = bound(
-        p.form +
-          bound(
-            ((scored - points / 5) / Math.max(1, points / 5)) * 0.18,
-            -0.25,
-            0.25
-          ),
-        -6,
-        6
-      );
-    });
-  } else {
-    const yards = Math.round(60 + points * 8 + rand() * 65),
-      pass = Math.round(yards * (0.45 + rand() * 0.3)),
-      td =
-        Array.from({ length: DRIVES + 1 }, (_, n) => n)
-          .filter(
-            (n) =>
-              points >= n * 7 &&
-              (points - n * 7) % 3 === 0 &&
-              n + (points - n * 7) / 3 <= DRIVES
-          )
-          .pop() ?? Math.floor(points / 7);
-    const qb = ps.find((p) => p.slot === 'QB'),
-      rb = ps.find((p) => p.slot === 'RB'),
-      wr = ps.filter((p) => /^(WR|TE)/.test(p.slot));
-    if (qb) {
-      qb.stats.yards += pass;
-      qb.stats.touchdowns += Math.ceil(td * 0.6);
-    }
-    if (rb) {
-      rb.stats.yards += yards - pass;
-      rb.stats.touchdowns += Math.floor(td * 0.4);
-    }
-    const kicker = ps.find((p) => p.slot === 'K');
-    if (kicker) kicker.stats.points += Math.max(0, points - td * 6);
-    let passingTds = Math.ceil(td * 0.6);
-    let left = pass;
-    wr.forEach((p, i) => {
-      const y =
-        i === wr.length - 1
-          ? left
-          : Math.min(left, Math.floor((pass / wr.length) * (0.5 + rand())));
-      left -= y;
-      p.stats.yards += y;
-      const receivedTd =
-        i === wr.length - 1
-          ? passingTds
-          : Math.min(passingTds, rand() < 0.5 ? 1 : 0);
-      passingTds -= receivedTd;
-      p.stats.touchdowns += receivedTd;
-      p.form = bound(p.form + bound((y - 45) / 150, -0.25, 0.25), -6, 6);
-    });
-    for (const p of ps.filter((p) => /^(CB|FS|SS|LB|DE|DT)/.test(p.slot))) {
-      p.stats.tackles += Math.floor(1 + rand() * 5);
-      p.stats.sacks += rand() < 0.12 ? 1 : 0;
-    }
-  }
+interface PlayedResult {
+  us: number;
+  them: number;
+  won: boolean;
+  clubOvr?: number;
+  pens?: { us: number; them: number };
+  clubEnds?: string[];
+  quit?: boolean;
+  forfeit?: boolean;
 }
 function playRound(
   s: LeagueSeason,
-  human?: { us: number; them: number; won: boolean }
+  human?: PlayedResult,
+  pool?: Pool
 ): LeagueSeason {
   const next: LeagueSeason = JSON.parse(JSON.stringify(s)),
     games = fixtures(s);
@@ -442,8 +372,8 @@ function playRound(
     const h = next.teams[f.h],
       a = next.teams[f.a],
       random = rng(hashString(f.key)),
-      hr = leagueOverall(s, h),
-      ar = leagueOverall(s, a),
+      { ovr: hr, lineup: home } = teamSnapshot(s,h,pool),
+      { ovr: ar, lineup: away } = teamSnapshot(s,a,pool),
       expect = 1 / (1 + Math.exp(-(hr - ar + 1.4) / 10));
     let hs: number, as: number, winner: number;
     if (human && (f.h === 0 || f.a === 0)) {
@@ -493,6 +423,18 @@ function playRound(
       as,
       winner
     };
+    if (human && (!f.h || !f.a)) {
+      if (s.phase === 'regular' && human.clubEnds && !human.quit && !human.forfeit) {
+        const stats = clubNumbers(s.sport,human.clubEnds,human.us);
+        if (stats) result.clubStats = stats;
+      }
+      if (human.quit || human.forfeit) result.forfeit = true;
+      else if (s.sport === 'soccer' && human.pens) {
+        const { us, them } = human.pens;
+        const shootout = f.h === 0 ? { home: us, away: them } : { home: them, away: us };
+        if (shootoutOf({ ...result, shootout })) result.shootout = shootout;
+      }
+    }
     next.results.push(result);
     if (s.phase === 'regular') {
       for (const [t, score, against] of [
@@ -506,8 +448,12 @@ function playRound(
         t.pa += against;
         t.last = [...t.last, won].slice(-10);
       }
-      if (h.id) box(next, h, hs, random, winner === h.id, as);
-      if (a.id) box(next, a, as, random, winner === a.id, hs);
+      // A forfeit carries the official awarded score for standings only.
+      // It does not prove that anyone played a full game or scored a goal.
+      if (!result.forfeit) {
+        if (h.id) leagueBox(s.sport, h, hs, as, winner === h.id, random, home);
+        if (a.id) leagueBox(s.sport, a, as, hs, winner === a.id, random, away);
+      }
     }
     for (const [t, expected] of [
       [h, expect],
@@ -569,12 +515,13 @@ function playRound(
 export function settleLeague(
   ut: UtState,
   req: LeagueRequest,
-  r: { us: number; them: number; won: boolean; clubOvr?: number }
+  r: PlayedResult,
+  pool?: Pool
 ): UtState {
   if (
     !validLeagueRequest(ut, req) ||
-    (ut.league?.active.sport === 'soccer' &&
-      (typeof r.won !== 'boolean' || (r.clubOvr !== undefined && !Number.isFinite(r.clubOvr)))) ||
+    typeof r.won !== 'boolean' ||
+    (r.clubOvr !== undefined && !Number.isFinite(r.clubOvr)) ||
     (r.us !== r.them && r.won !== (r.us > r.them)) ||
     ![r.us, r.them].every((x) =>
       Number.isInteger(x) && x >= 0 && x <= (ut.league?.active.sport === 'soccer' ? SOCCER_GOAL_LIMIT : 1000)
@@ -582,15 +529,14 @@ export function settleLeague(
   )
     return ut;
   const state = ut.league!;
-  let active = playRound(state.active, r);
-  active.clubOvr = bound(r.clubOvr ?? active.clubOvr, 1, 110);
+  let active = playRound(fixtureSeason(state.active, r.clubOvr), r, pool);
   // Finish AI-only playoff matchdays until the club has an opponent or a champion is crowned.
   for (
     let i = 0;
     i < 30 && active.phase === 'playoffs' && !nextLeagueGame(active);
     i++
   )
-    active = playRound(active);
+    active = playRound(active, undefined, pool);
   return { ...ut, league: { ...state, active } };
 }
 export function leagueSummary(s: LeagueSeason): LeagueArchive {

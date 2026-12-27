@@ -1,6 +1,7 @@
 // Codex: complete seasons, league bookkeeping, real AI attributes and existing-save preservation.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { SPORT } from '../engine/sport';
+import { rng } from '../engine/rng';
 import { freshProfile } from '../lib/profile';
 import {
   applyProgress,
@@ -25,6 +26,8 @@ import {
 import { normalizeLeague } from './league-state';
 import { withLeagueForm } from './league-form';
 import { applyLeagueTeams } from './league-match';
+import { leagueBox } from './league-box';
+import { latestResults } from './league-scout';
 import { teamsOf, squadFromWire } from './teams';
 import { settle } from './play';
 let pool: Pool, started: UtState;
@@ -67,6 +70,17 @@ describe('full club season ' + SPORT, () => {
         expect(round).toHaveLength(n / 2);
         expect(new Set(round.flat()).size).toBe(n);
         expect(round.every(([a, b]) => a !== b)).toBe(true);
+      }
+      for (let i=0; i<n; i++) {
+        const home = rounds.map(r => r.some(([h]) => h === i));
+        const count = home.filter(Boolean).length;
+        expect(Math.abs(count - rounds.length/2)).toBeLessThanOrEqual(0.5);
+        expect(home.map(Number).join('')).not.toMatch(/0000|1111/);
+      }
+      // Club zero keeps its original rotation and every old fixture key.
+      for (const [r,games] of rounds.entries()) {
+        const other = n - 1 - r % (n - 1);
+        expect(games[0]).toEqual(r % 2 ? [other,0] : [0,other]);
       }
       if (sport === 'nfl')
         for (let i = 0; i < n; i++)
@@ -213,6 +227,64 @@ describe('full club season ' + SPORT, () => {
     expect(ut.league!.active.champion).not.toBe(0);
     expect(leagueRequest(ut.league!.active)).toBeNull();
   });
+  it('balances estimated regular-season credits by position and conserves the score', () => {
+    let ut = started;
+    const total: Record<string, number> = {};
+    for (let round = 0; round < seasonGames(SPORT); round++) {
+      const before = ut.league!.active;
+      ut = settleLeague(ut, leagueRequest(before)!, { us: 21, them: 10, won: true }, pool);
+      for (const t of ut.league!.active.teams.slice(1)) {
+        const old = before.teams[t.id];
+        const points = t.pf - old.pf;
+        const credits = t.players.map(({ slot, stats }, i) => {
+          const prior = old.players[i].stats;
+          for (const k of ['points', 'assists', 'rebounds', 'sacks', 'tackles', 'touchdowns'] as const) {
+            const key = slot + k;
+            total[key] = (total[key] ?? 0) + stats[k] - prior[k];
+          }
+          return {
+            slot,
+            points: stats.points - prior.points,
+            assists: stats.assists - prior.assists,
+            yards: stats.yards - prior.yards,
+            td: stats.touchdowns - prior.touchdowns
+          };
+        });
+        if (SPORT === 'nba') {
+          expect(credits.reduce((sum, p) => sum + p.points, 0)).toBe(points);
+          expect(credits.some(p => p.points === 1)).toBe(false);
+          expect(credits.reduce((sum, p) => sum + p.assists, 0)).toBeLessThanOrEqual(
+            Math.floor(points / 2)
+          );
+        } else {
+          const qb = credits.find(p => p.slot === 'QB')!,
+            rb = credits.find(p => p.slot === 'RB')!;
+          const rec = credits.filter(p => /^(WR|TE)/.test(p.slot));
+          expect(rec.reduce((sum, p) => sum + p.yards, 0)).toBe(qb.yards);
+          expect(rec.reduce((sum, p) => sum + p.td, 0)).toBe(qb.td);
+          expect(rec.every(p => p.td <= p.yards)).toBe(true);
+          expect((qb.td + rb.td) * 6 + credits.find(p => p.slot === 'K')!.points).toBe(points);
+        }
+      }
+    }
+    if (SPORT === 'nba') {
+      expect(total.Crebounds).toBeGreaterThan(total.PGrebounds);
+      expect(total.PGassists).toBeGreaterThan(total.Cassists);
+      expect(total.B1points).toBeGreaterThan(0);
+      for (let i = 0; i < 4; i++) ut = advance(ut, true);
+      const latest = latestResults(ut.league!.active);
+      expect(latest.length).toBeLessThanOrEqual(4);
+      expect(new Set(latest.flatMap(g => [g.h, g.a])).size).toBe(latest.length * 2);
+    } else {
+      expect(total.DE1sacks).toBeGreaterThan(total.CB1sacks);
+      expect(total.LB1tackles).toBeGreaterThan(total.CB1tackles);
+      expect(total.RBtouchdowns).toBeGreaterThan(0);
+      const team = structuredClone(started.league!.active.teams[1]);
+      leagueBox('nfl', team, 15, 12, true, rng(1));
+      expect(team.players.find(p => p.slot === 'K')!.stats.points).toBe(15);
+      expect(team.players.every(p => !p.stats.touchdowns)).toBe(true);
+    }
+  }, 30000);
   it('changes actual AI attributes and displayed team ratings without editing canonical or owned cards', () => {
     const ut = advance(started, true),
       s = ut.league!.active,

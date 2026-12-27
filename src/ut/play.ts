@@ -13,6 +13,7 @@ import { rivalsMatch } from './rivals';
 // arcade game, then settles the result here: coins, card XP, the record and the ladder.
 import { battlesThisWeek, RUNGS } from './battles';
 import { awardXp, type UtState } from './state';
+import type { Pool } from './pool';
 
 export interface UtMatchRequest {
   /** unique per match started */
@@ -121,6 +122,10 @@ export function settle(
     event?: { id: string; node: number };
     circuit?: { runId: string; round: number };
     league?: LeagueRequest;
+    /** Local season context. Never serialized into a save or sent online. */
+    seasonPool?: Pool;
+    pens?: { us: number; them: number };
+    clubEnds?: string[];
     cup?: CupRequest;
     clubOvr?: number;
     opponent?: string;
@@ -165,6 +170,7 @@ export function settle(
         r.how !== 'played' ||
         !validLeagueRequest(ut, r.league) ||
         typeof r.won !== 'boolean' ||
+        (r.clubOvr !== undefined && !Number.isFinite(r.clubOvr)) ||
         (soccerSeason && (r.quit || r.forfeit) && r.them - r.us < 3) ||
         ![r.us, r.them].every(
           (x) => Number.isInteger(x) && x >= 0 && x <= (soccerSeason ? SOCCER_GOAL_LIMIT : 1000),
@@ -248,7 +254,7 @@ export function settle(
     ? settleCircuit(settledUt, r.circuit.runId, r.circuit.round, r.won, r.at)
     : { ut: settledUt, coins: 0, prizes: [] };
   const seasonUt = r.league
-    ? settleLeague(circuit.ut, r.league, r)
+    ? settleLeague(circuit.ut, r.league, r, r.seasonPool)
     : circuit.ut;
   const cupUt = r.cup
     ? settleCup(seasonUt, r.cup, {

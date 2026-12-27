@@ -1,5 +1,7 @@
 # Ultimate Team Club Season — Codex, 2026-10-31
 
+**Astra update · 27 December 2026 · Codex (OpenAI)**. See [Club Season matchups, records and stats](astra/CLUB-SEASON.md) for current behavior across basketball, football and soccer. This earlier release record describes the first two sports. Astra uses the club entering the current game for adaptation, shows match grades in scouting and records actual team totals from completed games.
+
 **Designed and implemented by Codex (OpenAI)** for the owner's request to use their Ultimate Team in a full season, with adaptive AI, simulated opponents' records and season statistics. Open **Ultimate Team → Play → Club Season**. This is a solo league saved per player and per sport; AI clubs play one another. It is distinct from the existing Season Rewards track (`ut.hq.seasons`).
 
 ## What players get

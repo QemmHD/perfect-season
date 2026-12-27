@@ -13,7 +13,7 @@ describe('Codex observed match breakdown', () => {
     expect(d.metrics.map((x) => x.value)).toEqual(['2 / 4', '1 / 1', '1']);
     expect(d.title).toBe('Keep the ball safe');
   });
-  it('calls soccer outcomes on-target endings rather than invented shooting percentages', () => {
+  it('summarizes soccer attacks and prioritizes offsides', () => {
     const d = matchDebrief('soccer', ['G', 'S', 'W', 'L', 'O', 'O', 'T']);
     expect(d.metrics.map((x) => x.value)).toEqual(['1 / 7', '2 / 7', '1 / 2']);
     expect(d.title).toBe('Time the final pass');
@@ -25,13 +25,20 @@ describe('Codex observed match breakdown', () => {
       expect(d.metrics).toEqual([]);
     }
   });
+  it('counts goalkeeper claims without assuming a shot on target', () => {
+    const d = matchDebrief('soccer', ['G','S','W','S','B','O','T']);
+    expect(d.metrics[1]).toEqual({ label:'Goal or keeper stop', value:'3 / 7' });
+    expect(d.title).toBe('Move the keeper');
+    expect(d.advice).toContain('2 attacks ended with the keeper');
+    expect(JSON.stringify(d)).not.toMatch(/on.target|saved shot/i);
+  });
 });
 
 describe('interactive defense recap', () => {
   it('counts possessions, not the individual plays that comprise them', () => {
     expect(defenseDebrief('nba', ['X','TO','A','3'])).toEqual({ total:4, stops:2, line:'6 points allowed · 1 turnover' });
     expect(defenseDebrief('nfl', ['FG','INT','DOWNS','FUM'])).toEqual({ total:4, stops:3, line:'3 points allowed · 2 takeaways' });
-    expect(defenseDebrief('soccer', ['G','S','O','FF'])).toEqual({ total:3, stops:2, line:'1 goal allowed · 1 save' });
+    expect(defenseDebrief('soccer', ['G','S','O','FF'])).toEqual({ total:3, stops:2, line:'1 goal allowed · 1 keeper stop' });
     expect(defenseDebrief('nba', ['FF','constructor'])).toBeNull();
   });
 });

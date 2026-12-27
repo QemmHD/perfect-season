@@ -120,12 +120,14 @@ export function soccerClubs(
 
 /** Seven chances at arcade length, with different conversion rates for
  * build-up, counter, wing, corner, free kick, build-up and added time. */
+const chances = [0.28, 0.27, 0.18, 0.075, 0.085, 0.28, 0.23];
+const levelGoals = chances.reduce((sum, chance) => sum + chance, 0);
 export function soccerScore(edge: number, rand: () => number): number {
   const shift = clamp(edge * 0.006, -0.115, 0.17);
   let goals = 0;
   // Rough Pro calibration from seeded Arcade attacks. Set pieces convert
   // less often than open play. Equal teams average 1.4 goals apiece.
-  for (const chance of [0.28, 0.27, 0.18, 0.075, 0.085, 0.28, 0.23]) {
+  for (const chance of chances) {
     if (rand() < clamp(chance + shift, 0.03, 0.6)) goals++;
   }
   return goals;
@@ -138,7 +140,7 @@ const roles: Record<string, [number, number]> = {
   DM: [0.4, 0.95], FB: [0.26, 1.05], CB: [0.32, 0.24], GK: [0, 0.05]
 };
 
-function contributor(team: LeagueTeam, rand: () => number, scorer?: LeaguePlayer) {
+function contributor(team: LeagueTeam, rand: () => number, credit: number[], scorer?: LeaguePlayer) {
   const slots = SOCCER_FORMATIONS[team.formation ?? '4-3-3'];
   const weights = team.players.map((p) => {
     if (p === scorer) return 0;
@@ -147,8 +149,17 @@ function contributor(team: LeagueTeam, rand: () => number, scorer?: LeaguePlayer
     const volume = roles[pos][scorer ? 1 : 0];
     return volume * clamp(1 + (skill + p.form - 70) * 0.025, 0.28, 2);
   });
-  let draw = rand() * weights.reduce((sum, v) => sum + v, 0);
-  return team.players.find((_, i) => (draw -= weights[i]) < 0);
+  const total = weights.reduce((sum, v) => sum + v, 0);
+  let draw = rand() * total;
+  const chosen = weights.findIndex(w => (draw -= w) < 0);
+  if (chosen < 0) return;
+  // Codex (OpenAI). A striker is expected to finish more of the team's
+  // chances than a centre-back. Reward the share above expectation. Each
+  // goal and assist uses its own odds, including the no-self-assist rule.
+  const value = scorer ? 0.33 : 0.52;
+  for (let i = 0; i < weights.length; i++)
+    credit[i] += value * (Number(chosen === i) - weights[i] / total);
+  return team.players[chosen];
 }
 
 /** Regular-season AI credits. Actual played scores and the shootout
@@ -160,25 +171,25 @@ export function soccerBox(
   won: boolean,
   random: () => number
 ) {
+  const credit = t.players.map(() => 0);
   for (const p of t.players) {
     p.stats.games++;
     const keeper = p.slot === 'GK';
     if (keeper && !against) p.stats.cleanSheets = (p.stats.cleanSheets ?? 0) + 1;
     const defend = keeper || /^(LB|RB|LCB|RCB|[CLR]DM)$/.test(p.slot);
-    const back = defend ? clamp((1.1 - against) * 0.17, -0.38, 0.22) : -0.08;
+    const back = defend ? clamp((levelGoals - against) * 0.17, -0.38, 0.22) : 0;
     const decision = (won ? 1 : -1) * (goals === against ? 0.08 : 0.17);
     p.form = clamp(p.form * 0.9 + decision + back + (random() - 0.5) * 0.38, -6, 6);
   }
   for (let i = 0; i < goals; i++) {
-    const scorer = contributor(t, random);
+    const scorer = contributor(t, random, credit);
     if (!scorer) continue;
     scorer.stats.goals = (scorer.stats.goals ?? 0) + 1;
-    scorer.form = Math.min(6, scorer.form + 0.52);
     if (random() > 0.72) continue;
-    const passer = contributor(t, random, scorer);
-    if (passer) {
-      passer.stats.assists++;
-      passer.form = Math.min(6, passer.form + 0.33);
-    }
+    const passer = contributor(t, random, credit, scorer);
+    if (passer) passer.stats.assists++;
   }
+  // Evaluate the whole match at the same strength, then carry performance
+  // into the next fixture. No rerolling of the completed score or winner.
+  t.players.forEach((p, i) => { p.form = clamp(p.form + credit[i], -6, 6); });
 }

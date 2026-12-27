@@ -554,10 +554,10 @@
 }
 .league-face img { width:72px; height:78px; filter:drop-shadow(0 4px 4px #02121780) }
 .league-face b {
-  padding:4px 8px;
+  padding:4px 5px;
   border-radius:6px;
   background:#05141ccc;
-  font: italic 900 13px/1 var(--display);
+  font: italic 900 12px/1 var(--display);
   color:var(--gold);
   white-space:nowrap;
 }
@@ -613,3 +613,57 @@
 }
 .league-page .league-honors + .btn { margin-top:14px }
 .league-page .league-how p { line-height:1.44 }
+
+/* Codex (OpenAI) · recap and the club's own recorded plays. */
+.league-recap {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:4px 10px;
+  color:#cedfe6;
+  font-size:12px;
+  margin-top:9px;
+  padding-top:8px;
+  border-top:1px solid #a5d7ff29;
+}
+.league-recap b { font-variant-numeric:tabular-nums }
+.league-views {
+  display:flex;
+  gap:8px;
+  border-bottom:1px solid var(--line);
+}
+.league-views button {
+  flex:1;
+  min-height:44px;
+  font:800 12px var(--display);
+  color:var(--sub);
+  cursor:pointer;
+  appearance:none;
+  background:transparent;
+  border:none;
+  border-bottom:2px solid transparent;
+}
+.league-views button[aria-pressed=true] { color:var(--teal); border-color:currentColor }
+.league-club > .eyebrow { color:var(--gold) }
+.league-club > div { display:grid; grid-template-columns:repeat(3,1fr); margin:12px 0 }
+.league-club > div span { text-align:center; font-size:11px; color:var(--soft) }
+.league-club > div b { display:block; font-size:25px; margin-bottom:4px; color:var(--text) }
+.league-club > div span + span { border-left:1px solid var(--line) }
+.league-club small, .league-page .hq-panel .league-rating-key { color:var(--sub); font-size:11px; line-height:1.4 }
+.league-page .league-scout h3, .league-player b { overflow-wrap:anywhere }
+.league-schedule-row > b:last-child { max-width:45%; text-align:right }
+.league-player-ovr { margin-block:8px }
+@media (max-height:650px) {
+  .league-page .league-scorecard { padding:10px 14px }
+  .league-page .league-record { margin:6px 0 }
+  .league-page .league-record > b { font-size:38px }
+  .league-page .league-record > span > b { display:inline; font-size:21px }
+  .league-page .league-scorecard > small { margin-top:6px }
+  .league-page .league-next.hq-panel { padding:12px 14px 8px }
+  .league-page .league-next .league-matchup { margin:10px 0 }
+  .league-page .league-next > h2 { margin-block:7px 0; font-size:22px }
+  .league-page .league-next .btn.primary { margin-top:10px }
+  .league-page .league-next .stop-option { margin-top:10px; padding-top:6px }
+  .league-recap { margin-top:6px; padding-top:6px }
+}

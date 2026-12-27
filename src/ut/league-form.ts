@@ -2,7 +2,9 @@
 import { profileQuality } from './rating-quality';
 import type { RatedCard } from './types';
 export function withLeagueForm(rc: RatedCard, boost: number): RatedCard {
-  const delta = Math.max(-10, Math.min(10, boost));
+  // A form change smaller than half a point doesn't change any skill.
+  // Keep the match grade, scouting card and its history in step.
+  const delta = Math.round(Math.max(-10, Math.min(10, boost)));
   if (!delta) return rc;
   const attrs = Object.fromEntries(
     Object.entries(rc.attrs).map(([k, v]) => [
@@ -15,11 +17,12 @@ export function withLeagueForm(rc: RatedCard, boost: number): RatedCard {
     Math.min(
       110,
       Math.round(rc.ovr + delta),
-      // Soccer's calibrated cards are already on the match scale. The
-      // generic quality fallback uses basketball keys that a keeper lacks.
+      // Only limit *extra* OVR. Reapplying the generic quality ceiling
+      // to the base could make a warm player fall below their cold grade.
+      // Soccer already uses the match scale.
       rc.line.sport === 'soccer'
         ? 110
-        : Math.round(profileQuality(rc.line.sport, rc.pos, attrs) + 10)
+        : Math.max(rc.ovr, Math.round(profileQuality(rc.line.sport, rc.pos, attrs) + 10))
     )
   );
   return {

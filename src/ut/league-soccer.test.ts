@@ -1,6 +1,7 @@
 // Codex (OpenAI), Astra. The soccer pool is loaded only in the soccer run.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { SOCCER_TEAMS } from '../data/teams';
+import { rng } from '../engine/rng';
 import { SPORT } from '../engine/sport';
 import { cardSquad } from '../game/soccer2/arcade';
 import { elevenOf, gkReaction, shotSpeed, squadOvr } from '../game/soccer2/ratings';
@@ -17,6 +18,7 @@ import {
   startLeague
 } from './league';
 import { applyLeagueTeams } from './league-match';
+import { soccerBox, soccerScore } from './league-soccer';
 import { normalizeLeague, SOCCER_GOAL_LIMIT } from './league-state';
 import { getPool, type Pool } from './pool';
 import {
@@ -189,6 +191,48 @@ describe.runIf(SPORT === 'soccer')('soccer Club Season', () => {
     const id = rival.h || rival.a;
     expect(win.teams[id].form).toBeLessThan(loss.teams[id].form);
     expect(win.teams[id].players.some((p) => p.form !== 0)).toBe(true);
+  });
+
+  it('rewards performance without a built-in run of form for forwards', () => {
+    const random = rng(554808);
+    let st = 0,
+      gk = 0,
+      n = 0;
+    const striker = [0, 0, 0],
+      keeper = [0, 0, 0],
+      scoredGames = [0, 0, 0],
+      concededGames = [0, 0, 0];
+    for (let repeat = 0; repeat < 3; repeat++) {
+      for (const original of initial.league!.active.teams.slice(1)) {
+        const team = structuredClone(original);
+        const forward = team.players.find(p => p.slot === 'ST')!;
+        const goalie = team.players.find(p => p.slot === 'GK')!;
+        for (let round = 0; round < 38; round++) {
+          const goals = soccerScore(0, random),
+            against = soccerScore(0, random);
+          const won = goals > against || (goals === against && random() < 0.5);
+          const before = forward.stats.goals!;
+          const oldSt = forward.form * 0.9,
+            oldGk = goalie.form * 0.9;
+          soccerBox(team, goals, against, won, random);
+          const scored = Math.min(2, forward.stats.goals! - before),
+            lost = Math.min(2, against);
+          striker[scored] += forward.form - oldSt;
+          keeper[lost] += goalie.form - oldGk;
+          scoredGames[scored]++;
+          concededGames[lost]++;
+        }
+        st += forward.form;
+        gk += goalie.form;
+        n++;
+      }
+    }
+    expect(Math.abs(st / n)).toBeLessThan(0.5);
+    expect(Math.abs(gk / n)).toBeLessThan(0.5);
+    for (const i of [1, 2]) {
+      expect(striker[i] / scoredGames[i]).toBeGreaterThan(striker[i - 1] / scoredGames[i - 1]);
+      expect(keeper[i] / concededGames[i]).toBeLessThan(keeper[i - 1] / concededGames[i - 1]);
+    }
   });
 
   it('records penalties at the actual score and rejects impossible or stale results', () => {
