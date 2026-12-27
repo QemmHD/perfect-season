@@ -99,8 +99,9 @@ UT card attributes and the played UT game use the same final TypeScript rating. 
   cards are drawn at random from every card that fits. Challenges pay packs and cards, not coins.
 - Building one: the team overall of the cards put in shows as you go, with what the empty spots
   have to average to reach the requirement, and the card picker shows the team overall each card
-  would make. Auto-fill never uses the cards that play (basketball: the five starters and the
-  first three off the bench; football: the whole squad); they can still go in by hand.
+  would make. Auto-fill never uses a card in your active squad. This includes all five basketball
+  reserves because each can sub in. Streamlined SBCs and Cup entry checks follow the same rule.
+  You can still choose a squad card by hand for a regular challenge (Codex, Astra).
 
 ## Playing
 

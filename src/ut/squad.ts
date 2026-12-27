@@ -178,12 +178,10 @@ export function refitSquad(squad: Record<string, string>, to: Formation, posOf: 
 export function slotsFor(sport: UtSport, formation: Formation = soccerFormation): SlotDef[] {
   return pickFor(sport, { nba: NBA_SLOTS, nfl: NFL_SLOTS, soccer: SOCCER_FORMATIONS[formation] });
 }
-/**
- * Whether a squad spot is one that plays: in basketball the five and the first three off the bench,
- * in football all of them. Auto-fill keeps these out of challenges.
- */
-export function playsIn(sport: UtSport, slot: string | null): boolean {
-  return !!slot && !(sport === 'nba' && (slot === 'B4' || slot === 'B5'));
+/** All five NBA reserves can sub in. Protect every occupied squad slot,
+ * including B4 and B5, in auto-fill, stream submissions and Cup checks. */
+export function playsIn(_sport: UtSport, slot: string | null): boolean {
+  return !!slot;
 }
 export function linksFor(sport: UtSport, formation: Formation = soccerFormation): [string, string][] {
   return pickFor(sport, { nba: NBA_LINKS, nfl: NFL_LINKS, soccer: SOCCER_LINKS[formation] });
