@@ -6,6 +6,7 @@ import type { SportId } from '../../engine/sport';
 
 export const PREFS_KEY = 'perfect-season:touch-prefs:v1';
 
+export type ModelMode = 'auto' | '3d' | 'classic';
 export type CameraMode = 'live' | 'wide' | 'close';
 
 export interface TouchPrefs {
@@ -17,6 +18,7 @@ export interface TouchPrefs {
   /** bitmask of seen one-line hints, per sport */
   hints?: Partial<Record<SportId, number>>;
   camera?: Partial<Record<SportId, CameraMode>>;
+  models?: ModelMode;
   autoDefend?: Partial<Record<SportId, boolean>>;
 }
 
@@ -37,6 +39,7 @@ function clean(raw: unknown): TouchPrefs {
   const r = raw as Record<string, unknown>;
   const out: TouchPrefs = { v: 1 };
   if (typeof r.offsetMs === 'number' && Number.isFinite(r.offsetMs) && Math.abs(r.offsetMs) <= 250) out.offsetMs = r.offsetMs;
+  if (r.models === 'auto' || r.models === '3d' || r.models === 'classic') out.models = r.models;
   if (r.controls === 'gestures' || r.controls === 'buttons') out.controls = r.controls;
   if (r.meter === 'on' || r.meter === 'off') out.meter = r.meter;
   for (const field of ['hints', 'autoDefend', 'camera'] as const) {

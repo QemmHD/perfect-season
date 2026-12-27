@@ -1,3 +1,4 @@
+import { ModelAtlas } from '../pixel/court3d/atlas';
 // Draws arcade football as pixel art. Sideways it's the classic side-on look (the whole field drawn
 // once, blitted under a camera that follows the ball); upright it's a broadcast camera from behind
 // the offense with perspective, the grass drawn a row at a time. On top: twenty-two rigged players
@@ -5,7 +6,7 @@
 // What each player looks like and which clip or pose he shows is chosen in pixel/select-nfl.ts.
 import { drawBody, SpriteCache, CanvasOut, freeCanvas } from '../pixel/body';
 import { drawField, type FieldCam, fieldAt, fieldCam, fieldFacing, type FieldTheme } from '../pixel/field';
-import { frameAt, mocapJoints, mocapKey } from '../pixel/mocap';
+import { frameAt, mocapJoints, mocapJointsAt, mocapKey } from '../pixel/mocap';
 import { drawGate } from '../pixel/ready';
 import { type ArtScale, ART_C, type ArtSprite, blitSprite, quantPx, toView } from '../pixel/art-scale';
 import { drawGroundMark } from '../pixel/ground';
@@ -66,6 +67,7 @@ interface Lens {
 }
 
 export class FootballRenderer {
+  private readonly models = new ModelAtlas();
   W = 0;
   H = 0;
   zoom = 1;
@@ -81,6 +83,7 @@ export class FootballRenderer {
 
   /** The game's over: hand back every canvas this drew with, now (iOS caps a page's canvas memory). */
   dispose() {
+    this.models.dispose();
     this.sprites.dispose();
     for (const s of this.last.values()) freeCanvas(s.canvas);
     this.last.clear();
@@ -258,6 +261,17 @@ export class FootballRenderer {
     const striding = !!an.clip && (an.clip === 'jog' || an.clip === 'run' || an.clip === 'sprint');
     const heavy = striding ? Math.round(heaviness(b.p.wt, b.p.ht) * 4) / 4 : 0;
     const lean = striding ? sprintLean(b.p.a.SPD ?? 70, Math.hypot(b.vx, b.vy) / Math.max(1, speedOf(b.p))) : 0;
+    if (this.models.active) {
+      const view = { facing: L.facing(dir.x, dir.y), pitch: Math.min(0.9, L.pitch(b.y)) };
+      const size = Math.max(8, (drawnHeight('nfl', b.p.ht) / 36) * s);
+      const mirror = look.app?.hand === 'L' && b.p.pos === 'QB';
+      if (!an.clip) return this.models.add(look, { ...an.pose, lift: 0 }, view, size, mirror);
+      let j = mocapJointsAt(an.clip, an.ct ?? 0, look, { ground: an.ground });
+      if (heavy) j = widen(j, heavy * 0.45, heavy * 0.008);
+      if (lean) j = leanForward(j, lean);
+      if (an.ball) j = ballArm(j, an.ball);
+      return this.models.add(look, j, view, size, mirror);
+    }
     const key = (an.clip ? mocapKey(an.clip, frame, an.ground) + (an.ball ?? '') : an.key) + (heavy ? 'w' + heavy : '') + (lean ? 'l' + lean : '');
     const k = who + '|' + key + '|' + fb + '/' + dirs + '|' + px + '|' + pitch + this.art.keySuffix;
     let spr = this.sprites.get(k);
@@ -579,16 +593,22 @@ export class FootballRenderer {
     const order = [...p.bodies].sort((a, b) => L.near(a.x, a.y) - L.near(b.x, b.y));
     const heads: Record<number, { x: number; y: number }> = {};
     let hand: { x: number; y: number; s: number } | null = null;
+    this.models.begin(this.art.option === 'C');
+    const prepared: { b: Body; f: ReturnType<Lens['at']>; spr: ArtSprite }[] = [];
     for (const b of order) {
       const f = L.at(b.x, b.y);
       if (f.y < -40 || f.y > this.H + 80 || f.x < -60 || f.x > this.W + 60) continue;
       const spr = this.sprite(b, p.t, p, spriteScale(b.p.ht, f.s * art));
+      prepared.push({ b, f, spr });
+    }
+    this.models.flush();
+    for (const { b, f, spr } of prepared) {
       // a spectacular catch: a receiver with the hands for it (SPC 85+) goes up and gets a high ball
       const since = p.t - b.actAt;
       const leap = b.act === 'catch' && b === p.catcher && p.catchInfo?.high && (b.p.a.SPC ?? 0) >= 85 && since < 0.42 ? Math.sin((since / 0.42) * Math.PI) * 0.55 : 0;
       const g = leap ? L.at(b.x, b.y, leap) : f;
-      const x = Math.round(g.x - spr.ax);
-      const y = Math.round(g.y - spr.ay);
+      const x = spr.region ? g.x - spr.ax : Math.round(g.x - spr.ax);
+      const y = spr.region ? g.y - spr.ay : Math.round(g.y - spr.ay);
       // a burner with the ball in the open field (SPD 92+): a short afterimage
       if (b === p.carrier && p.phase === 'run' && (b.p.a.SPD ?? 0) >= 92 && Math.hypot(b.vx, b.vy) > 8.6 && !this.replay) {
         const a0 = ctx.globalAlpha;

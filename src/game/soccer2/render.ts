@@ -1,3 +1,4 @@
+import { ModelAtlas } from '../pixel/court3d/atlas';
 // Soccer v2 drawn as pixel art: implemented by Claude (Anthropic), 2026-11-01, in the style of the
 // football field (football2/render.ts). A broadcast camera with perspective sits behind the attack
 // looking at the goal; the pitch is drawn a row at a time from its top-down picture (persp.ts'
@@ -17,7 +18,7 @@
 // What each player looks like and which clip or pose he shows is chosen in pixel/select-soccer.ts.
 import { drawBody, freeCanvas, type Look, SpriteCache, CanvasOut } from '../pixel/body';
 import { mix, type RGB, rgb } from '../pixel/color';
-import { frameAt, mocapJoints, mocapKey } from '../pixel/mocap';
+import { frameAt, mocapJoints, mocapJointsAt, mocapKey } from '../pixel/mocap';
 import { drawGate } from '../pixel/ready';
 import { drawFloor, type FieldTex, levels, type PCam, pitchAt, project, skyRamp } from '../pixel/persp';
 import { onLine, type PitchTheme } from '../pixel/pitch';
@@ -238,6 +239,7 @@ function crowdWall(home: RGB, trim: RGB, away: RGB, bands: RGB[]): { wall: Uint3
 const drawnM = (b: Body) => (drawnHeight('soccer', b.p.ht / 2.54) * 2.54) / 100;
 
 export class SoccerRenderer {
+  private readonly models = new ModelAtlas();
   W = 0;
   H = 0;
   zoom = 1;
@@ -291,6 +293,7 @@ export class SoccerRenderer {
   ) {}
 
   dispose() {
+    this.models.dispose();
     this.sprites.dispose();
     for (const s of this.last.values()) freeCanvas(s.canvas);
     this.last.clear();
@@ -371,6 +374,14 @@ export class SoccerRenderer {
       this.looks.set(who, look);
     }
     const an = animOf(b, t, look, memo);
+    if (this.models.active) {
+      const view = { facing, pitch: this.tiltAt(b.y) };
+      const size = Math.max(8, drawnM(b) * s);
+      const mirror = look.app?.foot === 'L' && (an.clip === 'kick' || (!an.clip && b.act === 'kick'));
+      const motion = an.clip ? mocapJointsAt(an.clip, an.ct ?? 0, look, { ground: 'clip' }) : { ...an.pose, lift: 0 };
+      this.stats.sprites++;
+      return this.models.add(look, motion, view, size, mirror);
+    }
     const step = an.clip ? (px < 22 ? Math.max(3, an.step ?? 2) : (an.step ?? 2)) : 1;
     const frame = an.clip ? frameAt(an.clip, an.ct ?? 0, step) : 0;
     const key = an.clip ? mocapKey(an.clip, frame, 'clip') : an.key;
@@ -1036,15 +1047,16 @@ export class SoccerRenderer {
     const items: { y: number; draw: () => void }[] = [];
     const heads: Record<number, { x: number; y: number }> = {};
     let drew = 0;
+    this.models.begin(this.art.option === 'C');
     for (const b of a.bodies) {
+      const f = this.lens(b.x, b.y, b.h);
+      if (f.y < -90 || f.y > this.H + 120 || f.x < -90 || f.x > this.W + 90) continue;
+      const spr = this.sprite(b, a.t, this.W > this.H ? this.lens(b.x, b.y).s : spriteScale(this.lens(b.x, b.y).s, this.artK), kitOf(b));
       items.push({
         y: b.y,
         draw: () => {
-          const f = this.lens(b.x, b.y, b.h);
-          if (f.y < -90 || f.y > this.H + 120 || f.x < -90 || f.x > this.W + 90) return;
-          const spr = this.sprite(b, a.t, this.W > this.H ? this.lens(b.x, b.y).s : spriteScale(this.lens(b.x, b.y).s, this.artK), kitOf(b));
-          const x = Math.round(f.x - spr.ax);
-          const y = Math.round(f.y - spr.ay);
+          const x = spr.region ? f.x - spr.ax : Math.round(f.x - spr.ax);
+          const y = spr.region ? f.y - spr.ay : Math.round(f.y - spr.ay);
           blitSprite(ctx, spr, x, y);
           heads[b.id] = { x: Math.round(f.x), y: y + spr.top };
           if (b === c) this.stats.ctrlPx = spr.ay - spr.top;
@@ -1053,6 +1065,7 @@ export class SoccerRenderer {
       });
     }
     if (!ballBehind) items.push({ y: a.ball.y - 0.25, draw: () => this.ball(ctx, a) });
+    this.models.flush();
     items.sort((p, q) => q.y - p.y);
     for (const it of items) it.draw();
     this.particles(ctx, a, kitOf);

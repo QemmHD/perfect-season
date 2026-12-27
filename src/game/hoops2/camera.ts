@@ -152,12 +152,16 @@ export function screenToCourt(c: Pick<Cam3, 'fwd' | 'across'>, x: number, y: num
  * A body's facing as the sprite sheet's direction index: 0 is facing the camera's forward, counting
  * round to the right (the drawing's own convention: atan2(-forward, right)).
  */
-export function facingIndex(c: Pick<Cam3, 'fwd' | 'across'>, face: number, dirs: number): number {
+export function facingAngle(c: Pick<Cam3, 'fwd' | 'across'>, face: number): number {
   const dcx = Math.cos(face);
   const dcz = Math.sin(face);
   const f = dcx * c.fwd.cx + dcz * c.fwd.cz;
   const r = dcx * c.across.cx + dcz * c.across.cz;
-  return (Math.round((Math.atan2(-f, r) / (Math.PI * 2)) * dirs) + dirs) % dirs;
+  return Math.atan2(-f, r);
+}
+
+export function facingIndex(c: Pick<Cam3, 'fwd' | 'across'>, face: number, dirs: number): number {
+  return (Math.round((facingAngle(c, face) / (Math.PI * 2)) * dirs) + dirs) % dirs;
 }
 
 /**

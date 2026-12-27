@@ -1,3 +1,4 @@
+import { ModelAtlas } from '../pixel/court3d/atlas';
 // Draws arcade basketball as fine pixel art through the broadcast camera (camera.ts: high, three-
 // quarter, yawed 12° off the rim line, framed inside the HUD's action-safe box; the same either way
 // up): the court drawn a row at a time, the arena's stands behind the basket, ten rigged players in
@@ -6,7 +7,7 @@
 // What each player looks like and which clip or pose he shows is chosen in pixel/select-nba.ts.
 import { drawBody, type Look, SpriteCache, CanvasOut, freeCanvas } from '../pixel/body';
 import { type CourtTheme, text } from '../pixel/court';
-import { frameAt, mocapJoints, mocapKey } from '../pixel/mocap';
+import { frameAt, mocapJoints, mocapJointsAt, mocapKey } from '../pixel/mocap';
 import { drawGate } from '../pixel/ready';
 import { type ArtScale, ART_C, type ArtSprite, blitSprite, quantPx, toView } from '../pixel/art-scale';
 import { drawGroundMark } from '../pixel/ground';
@@ -21,7 +22,7 @@ import { type Juice, squashStretch } from '../juice';
 import { ballPos, closeoutCap, contestOf, RIM, RIM_H, shotChance, topSpeed } from './engine';
 import { catchChance } from './autopilot';
 import { cameraMode } from '../hud/camera-mode';
-import { type Cam3, CAM, camOf, camStart, camStep, type CamState, depthOf, facingIndex, guardOf, pitchAt, project, type SafeBox, screenToCourt, subjectOf, yawFor } from './camera';
+import { type Cam3, CAM, camOf, camStart, camStep, type CamState, depthOf, facingAngle, facingIndex, guardOf, pitchAt, project, type SafeBox, screenToCourt, subjectOf, yawFor } from './camera';
 import { drawCourtFloor } from './floor';
 import { ArenaTrial } from '../pixel/arena-wasm';
 import { COURT_FONT, drawChip, foldName, type LabelReq, layoutLabels } from './labels';
@@ -56,6 +57,7 @@ const CONTEST_COLOR: Record<Contest, string> = { open: '#3ee08f', light: '#f4d03
 const CONTEST_TEXT: Record<Contest, string> = { open: 'OPEN', light: 'LIGHT', heavy: 'HEAVY', smothered: 'SMOTHERED' };
 
 export class HoopsRenderer {
+  private readonly models = new ModelAtlas();
   W = 0;
   H = 0;
   zoom = 1;
@@ -87,6 +89,7 @@ export class HoopsRenderer {
 
   /** The game's over: hand back every canvas this drew with, now (iOS caps a page's canvas memory). */
   dispose() {
+    this.models.dispose();
     this.arena.stop();
     this.sprites.dispose();
     for (const s of this.last.values()) freeCanvas(s.canvas);
@@ -229,6 +232,16 @@ export class HoopsRenderer {
     const mirror = look.app?.hand === 'L' && b.side === 'O' && (carrying || an.clip === 'jumpshot' || an.clip === 'layup' ||
       b.act === 'pass' || b.act === 'land' || b.act === 'dunk' || b.act === 'contact' || b.act === 'standdunk');
     const ownLift = !!an.clip && an.ground === 'clip';
+    if (this.models.active) {
+      const view = { facing: facingAngle(this.c3, b.face + turn), pitch: Math.min(0.9, pitchAt(this.c3, b.cx, b.cz)) };
+      const size = Math.max(10, (drawnHeight('nba', b.p.ht) / 12) * s);
+      if (!an.clip) return { spr: this.models.add(look, { ...an.pose, lift: 0 }, view, size, mirror), ownLift };
+      let j = mocapJointsAt(an.clip, an.ct ?? 0, look, { ground: an.ground });
+      if (an.dribble !== undefined) j = dribbleArm(j, an.dribble);
+      if (heavy) j = widen(j, heavy * 0.45, heavy * 0.008);
+      if (lean) j = leanForward(j, lean);
+      return { spr: this.models.add(look, j, view, size, mirror), ownLift };
+    }
     const k = who + (mirror ? '|left:' : '|') + key + '|' + fb + '/' + dirs + '|' + px + '|' + pitch + this.art.keySuffix;
     let spr = this.sprites.get(k);
     if (!spr) {
@@ -487,19 +500,20 @@ export class HoopsRenderer {
     const items: { depth: number; draw: () => void }[] = [];
     let handSpot: { x: number; y: number; s: number } | null = null;
     const headOf: Record<number, { x: number; y: number; right: number }> = {};
+    this.models.begin(this.art.option === 'C');
     for (const b of p.bodies) {
+      const carrying = p.handler === b.idx;
+      // a rim hang after a big slam: render only, the engine's man is already coming down
+      const hang = hangOf(p, b);
+      const f0 = this.at(b.cx, b.cz, hang !== null ? Math.max(b.h, hang.h) : b.h);
+      const { spr: s, ownLift } = this.sprite(b, t, carrying, this.kits[b.side === 'O' ? 0 : 1], f0.s, p.ball, hang ? { key: 'hang' + hang.ph, pose: P.dunk(hang.ph, 'hang') } : undefined);
+      // a recorded jump is in the drawing itself: then he stands on the floor spot
+      const f = ownLift ? this.at(b.cx, b.cz) : f0;
       items.push({
         depth: depthOf(this.c3, b.cx, b.cz),
         draw: () => {
-          const carrying = p.handler === b.idx;
-          // a rim hang after a big slam: render only, the engine's man is already coming down
-          const hang = hangOf(p, b);
-          const f0 = this.at(b.cx, b.cz, hang !== null ? Math.max(b.h, hang.h) : b.h);
-          const { spr: s, ownLift } = this.sprite(b, t, carrying, this.kits[b.side === 'O' ? 0 : 1], f0.s, p.ball, hang ? { key: 'hang' + hang.ph, pose: P.dunk(hang.ph, 'hang') } : undefined);
-          // a recorded jump is in the drawing itself: then he stands on the floor spot
-          const f = ownLift ? this.at(b.cx, b.cz) : f0;
-          const x = Math.round(f.x - s.ax);
-          const y = Math.round(f.y - s.ay);
+          const x = s.region ? f.x - s.ax : Math.round(f.x - s.ax);
+          const y = s.region ? f.y - s.ay : Math.round(f.y - s.ay);
           // a burner at full stride (SPD 92+): a short afterimage behind him
           const v = Math.hypot(b.vx, b.vz);
           if (b.p.spd >= 92 && v > 16 && b.h < 0.2 && b.act !== 'shoot' && !this.replay) {
@@ -520,6 +534,7 @@ export class HoopsRenderer {
       });
     }
     items.push({ depth: depthOf(this.c3, RIM.cx, RIM.cz) + 0.4, draw: () => this.drawRim(ctx, 'back', fx.swish) });
+    this.models.flush();
     items.sort((a, b) => b.depth - a.depth);
     for (const it of items) it.draw();
     // the ball: in a flight, on the dribble, or in his hands
