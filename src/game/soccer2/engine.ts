@@ -543,8 +543,25 @@ export function callRun(a: Attack, id: number, slope = 0): boolean {
 /** Swipe sideways on the pitch. The player leans one way, plants his foot and
  * drives the other. He never snaps position, gains immunity or exceeds top speed. */
 export function cutWithBall(a: Attack, side: 1 | -1): boolean {
+  if ((side !== 1 && side !== -1) || a.t < (a.cutReady ?? 0) || a.stamina < 0.16) return false;
+  if (a.ball.owner === null) {
+    const f = a.ball.flight;
+    if (!f || (f.kind !== 'ground' && f.kind !== 'through') || f.to !== a.ctrl || a.passStick === undefined) return false;
+    if (a.phase !== 'live' || a.end || a.setPiece || a.first || a.meter || a.strike || a.kick || a.oneTouch || a.touchCut) return false;
+    const q = ctrlOf(a);
+    if (q.side !== 'A' || a.t < q.stunUntil) return false;
+    // A through runner touches the ball before its center reaches the
+    // planned lead. Account for the 0.8 m trap radius using relative speed.
+    const b = a.ball;
+    const gap = dist(q, b);
+    const closing = ((q.x - b.x) * (b.vx - q.vx) + (q.y - b.y) * (b.vy - q.vy)) / Math.max(0.01, gap);
+    const near = gap <= 0.8 + 0.3 * clamp(closing, 0, 20);
+    if (!near && (meetPoint(a, q, 1.1)?.t ?? Infinity) > 0.3) return false;
+    a.touchCut = { by: q.id, flightAt: f.at, expires: a.t + 0.32, side };
+    return true;
+  }
   const c = freeCarrier(a);
-  if (!c || (side !== 1 && side !== -1) || a.t < (a.cutReady ?? 0) || a.stamina < 0.16) return false;
+  if (!c) return false;
   const skill = agility(c.p);
   a.cut = { at: a.t, by: c.id, side };
   a.cutReady = a.t + 1.38 - skill * 0.37;
@@ -761,6 +778,7 @@ export function pass(a: Attack, how: PassKind | 'loftedThrough', dir: Pt | null,
     const q = ctrlOf(a);
     const near = dist(q, a.ball) < clamp(Math.hypot(a.ball.vx, a.ball.vy) * 0.52, 3.2, 8.5);
     if (!near || q.side !== 'A' || (target !== undefined && (target === q.id || a.bodies[target]?.side !== 'A'))) return false;
+    a.touchCut = undefined;
     a.oneTouch = { by: q.id, flightAt: f.at, expires: a.t + 0.56, kind: how, dir: dir && { ...dir }, target };
     return true;
   }
@@ -838,6 +856,7 @@ function playPass(a: Attack, how: PassKind | 'loftedThrough', dir: Pt | null, fr
   if (to) a.ctrl = to.id;
   a.passStick = free && dir && Math.hypot(dir.x, dir.y) > 0.2 ? norm(dir.x, dir.y) : free ? null : undefined;
   a.oneTouch = undefined;
+  a.touchCut = undefined;
   a.cut = undefined;
   if (first) a.events.push('one-touch');
   a.events.push('windup-pass');
@@ -873,6 +892,7 @@ export function pressShoot(a: Attack): boolean {
   const incoming = !own && !sp && a.ball.flight && a.ball.flight.to === c.id;
   if (!own && !taking && !incoming) return false;
   a.oneTouch = undefined;
+  a.touchCut = undefined;
   a.cut = undefined;
   let green = greenHalf(c.p);
   if (!sp) {
@@ -952,6 +972,7 @@ export function cancelShoot(a: Attack) {
 export function cancelQueued(a: Attack) {
   a.first = null;
   a.oneTouch = undefined;
+  a.touchCut = undefined;
   a.cut = undefined;
   a.called = undefined;
 }
@@ -1461,6 +1482,12 @@ export function step(a: Attack, dt: number, stick: Pt | null) {
   const ball = a.ball;
   const queued = a.oneTouch;
   if (queued && (queued.expires < t || queued.flightAt !== ball.flight?.at || queued.by !== a.ctrl || queued.by !== ball.flight?.to)) a.oneTouch = undefined;
+  const flick = a.touchCut;
+  if (flick) {
+    const f = ball.flight;
+    if (!f || flick.expires < t || flick.flightAt !== f.at || flick.by !== a.ctrl || flick.by !== f.to ||
+      (f.kind !== 'ground' && f.kind !== 'through')) a.touchCut = undefined;
+  }
   // Both a held and an already released first-time strike belong to one pass.
   // An interception, deflection or heavy touch cancels it before the next release.
   const first = a.first ?? (a.meter?.first ? a.meter : null);
@@ -1938,6 +1965,8 @@ function contact(a: Attack, stick: Pt | null) {
     }
     const queued = a.oneTouch;
     a.oneTouch = undefined;
+    const flick = a.touchCut;
+    a.touchCut = undefined;
     if (q.id !== a.ctrl) {
       a.first = null;
       if (a.meter?.first) cancelShoot(a);
@@ -1977,6 +2006,9 @@ function contact(a: Attack, stick: Pt | null) {
     }
     if (f?.to === q.id && stick && a.passStick !== undefined) openFirstTouch(q, stick, a.passStick, speed);
     a.events.push(air ? 'chest' : 'control');
+    // Use the ordinary move only after a clean trap. It spends the same
+    // stamina, honours the same recovery time and leaves the ball live.
+    if (flick?.by === q.id && flick.flightAt === f?.at && !air) cutWithBall(a, flick.side);
     return;
   }
 }

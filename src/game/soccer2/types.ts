@@ -262,6 +262,8 @@ export interface Attack {
   scanAt?: number;
   /** Short planted change of direction, with a stamina cost and a recovery beat. */
   cut?: { at: number; by: number; side: 1 | -1 };
+  /** Sideways flick just before a low pass arrives. Only the named player on this flight can use it. */
+  touchCut?: { by: number; flightAt: number; expires: number; side: 1 | -1 };
   cutReady?: number;
   callReady?: number;
   /** Man requested by a swipe or give-and-go. A directionless THRU looks for him first. */

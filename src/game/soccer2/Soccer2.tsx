@@ -225,6 +225,7 @@ export function Soccer2({
     t0: number;
     player: number | null;
     owner: number | null;
+    incoming: Attack['ball']['flight'];
     piece: Attack['setPiece'];
     drive: boolean;
   } | null>(null);
@@ -417,6 +418,8 @@ export function Soccer2({
         say(w === 'GOOD' ? 'GOOD' : w === 'EARLY' ? 'EARLY' : 'LATE', w === 'GOOD' ? 'plain' : 'bad', 650);
       }
       else if (e === 'control' || e === 'chest') sfx.catch();
+      else if (e === 'cut') sfx.whoosh();
+      else if (e === 'heavy-touch' && swipe.current?.incoming) swipe.current = null;
       else if (e === 'bounce') sfx.bounce();
       else if (e === 'save-catch' || e === 'claim' || e === 'smother') {
         sfx.catch();
@@ -929,9 +932,9 @@ export function Soccer2({
   };
   const cut = (side: -1 | 1) => {
     const a = atkRef.current;
-    if (!a || !live() || !cutWithBall(a, side)) return;
-    sfx.whoosh();
-    haptic('tick');
+    // iOS needs the tick in the trusted gesture. The whoosh follows the
+    // actual move, so an intercepted pass never plays a successful cut.
+    if (a && live() && cutWithBall(a, side)) haptic('tick');
   };
   // keyboard: arrows/WASD run, Space shoot, J pass, K through ball, Shift sprint, Esc pause
   useEffect(() => {
@@ -983,6 +986,7 @@ export function Soccer2({
     if (e.target !== canvasRef.current && e.target !== e.currentTarget) return;
     e.preventDefault();
     const player = playerAt(e.clientX, e.clientY);
+    const f = a.ball.flight;
     swipe.current = {
       id: e.pointerId,
       x0: e.clientX,
@@ -990,6 +994,7 @@ export function Soccer2({
       t0: e.timeStamp,
       player,
       owner: a.ball.owner,
+      incoming: player === null && a.passStick !== undefined && f?.to === a.ctrl && (f.kind === 'ground' || f.kind === 'through') ? f : null,
       piece: a.setPiece,
       drive: false,
     };
@@ -1040,8 +1045,16 @@ export function Soccer2({
       tapPass(e.clientX, e.clientY, s.player);
       return;
     }
-    if (a.setPiece || s.owner !== a.ball.owner) return;
+    if (a.setPiece) return;
     const action = fieldGesture(dx, dy, ms, s.player !== null && s.player !== s.owner);
+    if (action === 'cut' && s.owner === null) {
+      // The receiver may have controlled this same pass during the flick.
+      // A different flight, an unexpected receiver or a loose ball cancels it.
+      const f = s.incoming;
+      if (f?.to === a.ctrl && (f === a.ball.flight || a.ball.owner === a.ctrl)) cut(dx < 0 ? -1 : 1);
+      return;
+    }
+    if (s.owner !== a.ball.owner) return;
     if (action === 'run' && s.player !== null) requestRun(s.player, dx / -dy);
     else if (action === 'cut') cut(dx < 0 ? -1 : 1);
   };

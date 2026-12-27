@@ -147,6 +147,94 @@ describe('Astra passing', () => {
     run(a, 10, ahead);
     expect(q.vy).toBeGreaterThan(2);
   });
+  it('turns a sideways flick just before reception into one real cut in either direction', () => {
+    for (const side of [-1, 1] as const) {
+      const a = open('flow', side, 1);
+      const { q } = incoming(a);
+      const before = a.stamina;
+      expect(cutWithBall(a, side)).toBe(true);
+      expect(a.touchCut?.by).toBe(q.id);
+      expect(cutWithBall(a, side)).toBe(false);
+      expect(a.cut).toBeUndefined();
+      expect(a.stamina).toBe(before);
+      for (let k = 0; k < 30 && a.ball.owner !== q.id; k++) step(a, DT, ahead);
+      expect(a.ball.owner).toBe(q.id);
+      expect(a.touchCut).toBeUndefined();
+      expect(a.cut).toEqual({ by: q.id, at: a.t, side });
+      expect(a.stamina).toBeLessThan(before - 0.09);
+      expect(cutWithBall(a, side)).toBe(false);
+      const { x, y } = q;
+      run(a, 24, ahead);
+      expect((q.x - x) * side).toBeGreaterThan(0.5);
+      expect(q.y - y).toBeGreaterThan(0.5);
+      expect(a.events.filter((event) => event === 'cut')).toHaveLength(1);
+    }
+  });
+  it('keeps the through runner on track until his touch and rejects an early or aerial cut', () => {
+    for (const kind of ['through', 'loftedThrough'] as const) {
+      const a = open('in-stride0');
+      const q = slot(a, 'ST');
+      q.vy = 5;
+      const dir = at(ctrlOf(a), q);
+      expect(pass(a, kind, dir, true)).toBe(true);
+      run(a, 10, dir);
+      expect(a.ball.flight?.to).toBe(q.id);
+      expect(cutWithBall(a, 1)).toBe(false);
+      // An onrushing ball can reach the runner's feet well before it
+      // reaches the planned point in space. Don't wait for a frame-perfect tap.
+      for (let i = 0; i < 180 && dist(q, a.ball) > 2.7; i++) step(a, DT, dir);
+      expect(a.ball.flight?.to).toBe(q.id);
+      expect(cutWithBall(a, 1)).toBe(kind === 'through');
+      run(a, 35, ahead);
+      expect(a.events.includes('cut')).toBe(kind === 'through');
+    }
+  });
+  it('drops a buffered cut if the ball, command or receiving player changes or control fails', () => {
+    for (const how of ['pause', 'pass', 'shoot', 'expire', 'new-ball', 'redirect', 'deflection', 'heavy-touch', 'offside', 'tired']) {
+      const a = open();
+      const { c, q } = incoming(a);
+      expect(cutWithBall(a, -1)).toBe(true);
+      if (how === 'pause') cancelQueued(a);
+      if (how === 'pass') {
+        expect(pass(a, 'ground', at(q, c), true, c.id)).toBe(true);
+        expect(cutWithBall(a, -1)).toBe(false);
+      }
+      if (how === 'shoot') {
+        expect(pressShoot(a)).toBe(true);
+        expect(cutWithBall(a, -1)).toBe(false);
+      }
+      if (how === 'expire') a.touchCut!.expires = a.t;
+      if (how === 'new-ball') a.ball.flight!.at += DT;
+      if (how === 'redirect') a.ball.flight!.to = c.id;
+      if (how === 'deflection') a.ball.flight!.kind = 'clear';
+      if (how === 'heavy-touch') {
+        Object.assign(a.ball, { x: q.x, y: q.y, vx: 19, vy: 0 });
+        a.rand = () => 0.999;
+      }
+      if (how === 'offside') a.offIds = [q.id];
+      if (how === 'tired') a.stamina = 0.02;
+      run(a, 40, ahead);
+      expect(a.touchCut).toBeUndefined();
+      expect(a.events).not.toContain('cut');
+      if (how === 'heavy-touch') expect(a.events).toContain('heavy-touch');
+      if (how === 'offside') expect(a.end?.kind).toBe('O');
+      if (how === 'pass') expect(a.events).toContain('one-touch');
+    }
+  });
+  it('leaves the incoming ball open to an interception and spends no stamina if the defender wins it', () => {
+    const a = open();
+    incoming(a);
+    expect(cutWithBall(a, 1)).toBe(true);
+    const marker = slot(a, 'RCB');
+    Object.assign(marker, { x: a.ball.x, y: a.ball.y, vx: 0, vy: 0, stunUntil: 0, tried: -1 });
+    a.rand = () => 0;
+    run(a, 3, ahead);
+    expect(a.events).toContain('intercept');
+    expect(a.events).not.toContain('cut');
+    expect(a.touchCut).toBeUndefined();
+    expect(a.ball.owner).toBe(marker.id);
+    expect(a.stamina).toBe(1);
+  });
   it('sprints into a give-and-go and keeps a non-sprinting passer available for support', () => {
     for (const sprint of [true, false]) {
       const a = open();

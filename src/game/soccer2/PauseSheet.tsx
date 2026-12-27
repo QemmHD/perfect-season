@@ -81,7 +81,7 @@ export function PauseSheet({ online, rivalName, quitNote = 'It counts as a loss.
                 <b>Give and go.</b> Pass on the sprint. Your player runs for the return.
               </li>
               <li>
-                <b>Beat a marker.</b> Flick sideways on the pitch to cut. Slow down on the stick to shield the ball.
+                <b>Beat a marker.</b> Flick sideways on the pitch to cut. Flick on empty grass just before a low pass arrives to turn on your first touch. Slow down to shield the ball.
               </li>
               <li>
                 <b>Power strike.</b> Swipe up on empty grass and hold. Stay straight for AUTO or slide sideways to aim. Release in the green. Leave room for the longer wind-up.
@@ -111,7 +111,7 @@ export function PauseSheet({ online, rivalName, quitNote = 'It counts as a loss.
               <dt>Call a run</dt>
               <dd>Swipe up on a teammate. Angle the swipe to pick his lane.</dd>
               <dt>Cut</dt>
-              <dd>Flick sideways on the pitch. Each cut costs stamina.</dd>
+              <dd>Flick sideways on grass while dribbling or just before a low pass arrives. Each cut costs stamina.</dd>
               <dt>Power strike</dt>
               <dd>Swipe up on grass and hold for AUTO. Slide to pick a post. Release on green.</dd>
               <dt>Free kick</dt>
