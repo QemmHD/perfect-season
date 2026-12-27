@@ -19,6 +19,9 @@ export interface RegistryReceipt {
   totalAtPull: number | null;
   activeAtPull?: number | null;
 }
+/** A bad row is safe to isolate. Throttling and network failures retry as a batch. */
+export class CopyBatchError extends Error {}
+
 async function request(query: string, body?: unknown): Promise<any> {
   const controller = new AbortController(),
     timer = setTimeout(() => controller.abort(), 15000);
@@ -35,6 +38,7 @@ async function request(query: string, body?: unknown): Promise<any> {
       throw e;
     });
     const data = await r.json();
+    if (r.status === 400 && data?.retryIndividually === true) throw new CopyBatchError(data.error);
     if (!r.ok) throw new Error(data.error || 'Card registry unavailable. Retry your pack.');
     return data;
   } catch (e) {
@@ -85,21 +89,63 @@ export async function openRegisteredPack(sport: UtSport, id: string, kind: strin
     ),
   });
 }
-export async function countSnapshot(sport: UtSport, namespace=registryNamespace(), ids?:string[]):Promise<{counts:Record<string,number>;versions:Record<string,number>}> {
- const result=await request('?sport='+sport+'&ns='+encodeURIComponent(namespace)+(ids?.length?'&ids='+encodeURIComponent(JSON.stringify(ids)):''));
- const valid=(raw:Record<string,unknown>)=>Object.fromEntries(Object.entries(raw??{}).filter(([,v])=>Number.isSafeInteger(v)&&Number(v)>=0)) as Record<string,number>;
- return {counts:valid(result.activeCounts??result.counts),versions:valid(result.versions)};
+// Codex (OpenAI) · an explicit query returning no row is a confirmed zero.
+// A malformed or half-delivered reply must never wipe a previous reading.
+type Counts = Record<string, number>;
+const table = (v: unknown): v is Counts => !!v && typeof v === 'object' && !Array.isArray(v);
+export function readCounts(data: { activeCounts?: unknown; versions?: unknown }, ids: string[]) {
+  const counts: Counts = {}, versions: Counts = {};
+  if (!table(data?.activeCounts) || !table(data?.versions)) throw Error('Incomplete circulation snapshot');
+  for (const id of ids) {
+    const n = data.activeCounts[id], v = data.versions[id];
+    if (n === undefined && v === undefined) {
+      counts[id] = versions[id] = 0;
+    } else {
+      if (!Number.isSafeInteger(n) || n < 0 || !Number.isSafeInteger(v) || v < 1) throw Error('Invalid circulation count');
+      counts[id] = n;
+      versions[id] = v;
+    }
+  }
+  return { counts, versions };
 }
-export async function cardCounts(sport:UtSport,namespace=registryNamespace()):Promise<Record<string,number>> {return (await countSnapshot(sport,namespace)).counts;}
-export interface CopyRequest { uid:string;cardId:string;level:number;reason?:'sold'|'sbc'; }
-export interface CopyReply {uid:string;cardId:string;retired:boolean;mint:import('./types').CardMint;active:number;revision:number;}
-export async function syncCopies(sport:UtSport,copies:CopyRequest[],namespace=registryNamespace()):Promise<CopyReply[]> {
- const content=JSON.stringify({v:1,op:'copies',sport,namespace,copies});
- const result=await request('',{event:sign(27235,[['u',REGISTRY_URL],['method','POST']],content)});
- if(!Array.isArray(result.copies)||result.copies.length!==copies.length)throw Error('Incomplete registry response');
- return result.copies.map((r:CopyReply,i:number)=>{
-  const c=copies[i],m=r.mint;
-  if(r.uid!==c.uid||r.cardId!==c.cardId||typeof r.retired!=='boolean'||!m||!Number.isSafeInteger(m.serial)||m.serial<1||!Number.isSafeInteger(m.totalAtPull)||m.totalAtPull<m.serial||m.namespace!==namespace||typeof m.requestId!=='string'||!Number.isSafeInteger(r.active)||r.active<0||!Number.isSafeInteger(r.revision)||r.revision<1||m.activeAtPull!==r.active)throw Error('Invalid registry copy response');
-  return r;
- });
+
+export async function countSnapshot(sport: UtSport, namespace: string, ids: string[]) {
+  if (!ids.length || ids.length > 40) throw Error('Select 1 to 40 editions');
+  const data = await request('?sport=' + sport + '&ns=' + encodeURIComponent(namespace) + '&ids=' + encodeURIComponent(JSON.stringify(ids)));
+  return readCounts(data, ids);
+}
+export interface CopyRequest {
+  uid: string;
+  cardId: string;
+  level: number;
+  reason?: 'sold' | 'sbc';
+}
+export interface CopyReply {
+  uid: string;
+  cardId: string;
+  retired: boolean;
+  mint: import('./types').CardMint;
+  active: number;
+  revision: number;
+}
+
+export function readReplies(rows: unknown, copies: CopyRequest[], namespace: string): CopyReply[] {
+  if (!Array.isArray(rows) || rows.length !== copies.length) throw Error('Incomplete registry response');
+  return rows.map((r: CopyReply, i) => {
+    const c = copies[i], m = r?.mint;
+    if (!r || r.uid !== c.uid || r.cardId !== c.cardId || typeof r.retired !== 'boolean' ||
+        (c.reason && !r.retired) || !m || !Number.isSafeInteger(m.serial) || m.serial < 1 ||
+        !Number.isSafeInteger(m.totalAtPull) || m.totalAtPull < m.serial || m.namespace !== namespace ||
+        typeof m.requestId !== 'string' || !m.requestId || !Number.isSafeInteger(r.active) ||
+        r.active < 0 || r.active > m.totalAtPull || !Number.isSafeInteger(r.revision) ||
+        r.revision < 1 || m.activeAtPull !== r.active)
+      throw Error('Invalid registry copy response');
+    return r;
+  });
+}
+
+export async function syncCopies(sport: UtSport, copies: CopyRequest[], namespace = registryNamespace()): Promise<CopyReply[]> {
+  const content = JSON.stringify({ v: 2, op: 'copies', sport, namespace, copies });
+  const result = await request('', { event: sign(27235, [['u', REGISTRY_URL], ['method', 'POST']], content) });
+  return readReplies(result.copies, copies, namespace);
 }

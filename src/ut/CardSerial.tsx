@@ -37,8 +37,8 @@ export function CardSerial({ mint, cardId, sport }: { mint: CardMint; cardId: st
         {total}
       </b>
       <small>
-        Your copy is #{mint.serial}. {fresh ? 'Live copies in circulation.' : 'Last confirmed circulation. Reconnect to refresh.'} Your
-        number stays fixed; sold and SBC copies leave the total.
+        Issue #{mint.serial} is yours forever. The second number shows {fresh ? 'how many copies remain.' : 'the last known count.'}{' '}
+        Sales and SBCs reduce that count, even below your issue number.
       </small>
     </div>
   );

@@ -1,9 +1,10 @@
 // Implemented by Codex. See docs/CODEX-UPDATE-LOG.md for ownership, connections and validation.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Sheet } from '../ui/common';
 import { UtCard } from './CardArt';
 import { collectionRewards } from './collection';
-import { cardCounts } from './registry';
+import { registryNamespace } from './registry';
+import { useActiveCount } from './circulation';
 import { packName } from './packs';
 import { byValue, type Pool, seasonText } from './pool';
 import { TIER_NAMES, TIER_ORDER } from './rate';
@@ -17,19 +18,7 @@ export function CollectionGallery({ pool, ut, onClaim, onSets }: { pool: Pool; u
   const [page, setPage] = useState(0);
   const [rewards, setRewards] = useState(false);
   const [detail, setDetail] = useState<RatedCard | null>(null);
-  const [totals, setTotals] = useState<Record<string, number> | null>(null);
-  useEffect(() => {
-    if (!detail || !['goat', 'spotlight'].includes(detail.tier)) return;
-    let live = true;
-    void cardCounts(pool.sport)
-      .then((counts) => {
-        if (live) setTotals(counts);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [detail?.line.id, pool.sport]);
+  const { total } = useActiveCount(pool.sport, registryNamespace(), detail && detail.ovr >= 90 ? detail.line.id : undefined);
   const owned = useMemo(() => new Set(ut.owned.map((c) => c.cardId)), [ut.owned]);
   const seen = useMemo(() => new Set([...(ut.collected ?? []), ...owned]), [ut.collected, owned]);
   const all = useMemo(() => [...pool.base.values()].sort(byValue), [pool]);
@@ -176,9 +165,9 @@ export function CollectionGallery({ pool, ut, onClaim, onSets }: { pool: Pool; u
               <p>
                 {seasonText(detail.line)} · {detail.line.teamName}
               </p>
-              {['goat', 'spotlight'].includes(detail.tier) && (
+              {detail.ovr >= 90 && (
                 <p className="ut-gallery-count num">
-                  {totals === null ? 'Worldwide count requires a connection' : (totals[detail.line.id] ?? 0).toLocaleString() + ' copies in circulation'}
+                  {total === undefined ? 'Worldwide count requires a connection' : total.toLocaleString() + ' copies in circulation'}
                 </p>
               )}
               <p className="note">

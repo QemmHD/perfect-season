@@ -239,7 +239,11 @@ export function App() {
     }
   }, [profile]);
   // soccer cards have no registered serials (the card registry keeps basketball's and football's only)
-  useEffect(() => (pick({ nba: true, nfl: true, soccer: false }) ? startNumberedSync(SPORT, () => persistedProfileRef.current.ut, (fn) => setProfile(p => ({...p,ut:fn(p.ut)}))) : undefined), []);
+  useEffect(() => startNumberedSync(SPORT, () => persistedProfileRef.current.ut,
+    (fn) => setProfile(p => {
+      const ut = fn(p.ut);
+      return ut === p.ut ? p : { ...p, ut };
+    })), []);
   useEffect(() => {
     if (!run || run.mode === '1v1' || !run.draft || !['draft', 'reveal', 'playoffs'].includes(screen)) return;
     if (writeCheckpoint(run, screen as 'draft' | 'reveal' | 'playoffs')) setSaved(readCheckpoint<Run>());

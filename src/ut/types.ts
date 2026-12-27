@@ -96,6 +96,8 @@ export interface CardMint {
   namespace: string;
 }
 export interface CardRetirement {
+  /** Absent on older queues, before soccer and foil circulation. */
+  registry?: 2;
   uid: string;
   cardId: string;
   level: number;
