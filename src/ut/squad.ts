@@ -174,8 +174,9 @@ export function refitSquad(squad: Record<string, string>, to: Formation, posOf: 
   return out;
 }
 
-export function slotsFor(sport: UtSport): SlotDef[] {
-  return pickFor(sport, { nba: NBA_SLOTS, nfl: NFL_SLOTS, soccer: SOCCER_FORMATIONS[soccerFormation] });
+/** A saved opponent's shape is local to its rating. It never changes your editor or your next match. */
+export function slotsFor(sport: UtSport, formation: Formation = soccerFormation): SlotDef[] {
+  return pickFor(sport, { nba: NBA_SLOTS, nfl: NFL_SLOTS, soccer: SOCCER_FORMATIONS[formation] });
 }
 /**
  * Whether a squad spot is one that plays: in basketball the five and the first three off the bench,
@@ -184,8 +185,8 @@ export function slotsFor(sport: UtSport): SlotDef[] {
 export function playsIn(sport: UtSport, slot: string | null): boolean {
   return !!slot && !(sport === 'nba' && (slot === 'B4' || slot === 'B5'));
 }
-export function linksFor(sport: UtSport): [string, string][] {
-  return pickFor(sport, { nba: NBA_LINKS, nfl: NFL_LINKS, soccer: SOCCER_LINKS[soccerFormation] });
+export function linksFor(sport: UtSport, formation: Formation = soccerFormation): [string, string][] {
+  return pickFor(sport, { nba: NBA_LINKS, nfl: NFL_LINKS, soccer: SOCCER_LINKS[formation] });
 }
 
 /** How many of each position a full squad's starters need: the packs draw positions in this mix. */
@@ -244,8 +245,8 @@ export interface LinkInfo {
 }
 
 /** Chemistry 0-100: the links' points over FULL_LINK each, capped; an empty end scores nothing. */
-export function chemistry(sport: UtSport, lineup: Lineup): { chem: number; links: LinkInfo[] } {
-  const links = linksFor(sport).map(([a, b]) => {
+export function chemistry(sport: UtSport, lineup: Lineup, formation?: Formation): { chem: number; links: LinkInfo[] } {
+  const links = linksFor(sport, formation).map(([a, b]) => {
     const ca = lineup[a];
     const cb = lineup[b];
     return { a, b, score: ca && cb ? linkScore(ca, cb) : 0 };
@@ -267,8 +268,8 @@ export interface SquadRating {
   complete: boolean;
 }
 
-export function rateSquad(sport: UtSport, lineup: Lineup): SquadRating {
-  const slots = slotsFor(sport);
+export function rateSquad(sport: UtSport, lineup: Lineup, formation?: Formation): SquadRating {
+  const slots = slotsFor(sport, formation);
   let w = 0;
   let sum = 0;
   let filled = 0;
@@ -280,7 +281,7 @@ export function rateSquad(sport: UtSport, lineup: Lineup): SquadRating {
     if (c) sum += sl.weight * c.ovr;
   }
   const base = w ? sum / w : 0;
-  const { chem, links } = chemistry(sport, lineup);
+  const { chem, links } = chemistry(sport, lineup, formation);
   const raw = base + (CHEM_BONUS * chem) / 100;
   return { ovr: Math.round(raw), raw, base, chem, links, filled, size: slots.length, complete: filled === slots.length };
 }
