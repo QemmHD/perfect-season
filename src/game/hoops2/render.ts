@@ -20,10 +20,12 @@ import { heaviness, leanForward, sprintLean, widen } from '../pixel/style';
 import { type Juice, squashStretch } from '../juice';
 import { ballPos, closeoutCap, contestOf, RIM, RIM_H, shotChance, topSpeed } from './engine';
 import { catchChance } from './autopilot';
+import { cameraMode } from '../hud/camera-mode';
 import { type Cam3, CAM, camOf, camStart, camStep, type CamState, depthOf, facingIndex, guardOf, pitchAt, project, type SafeBox, screenToCourt, subjectOf, yawFor } from './camera';
 import { drawCourtFloor } from './floor';
 import { ArenaTrial } from '../pixel/arena-wasm';
 import { COURT_FONT, drawChip, foldName, type LabelReq, layoutLabels } from './labels';
+import { drawWings, wings, wingAt, type Wing } from './outlets';
 import type { Body, Contest, Possession } from './types';
 
 /** moved to pixel/select-nba.ts (players-2); re-exported for the screens and tools that import them here */
@@ -113,6 +115,7 @@ export class HoopsRenderer {
     this.clutch = false;
     this.meterShown = null;
     this.prevBall = null;
+    this.wingMarks = [];
     this.memos.clear();
   }
   private budget = 0;
@@ -185,7 +188,7 @@ export class HoopsRenderer {
     const man = ref !== null ? p.bodies[ref] : null;
     const yaw = this.replay ? this.cs.yaw : man ? yawFor(man, guardOf(p, man.idx), this.cs.yaw) : this.cs.yaw;
     const zoom = this.replay ? CAM.replay : this.clutch && !this.reduced ? CAM.clutch : 1;
-    this.cs = camStep(this.cs, { W: this.W, H: this.H, box: this.box, rim: { ...RIM, h: RIM_H }, subject: sub, yaw, zoom, spot: this.replay }, dt, this.reduced);
+    this.cs = camStep(this.cs, { W: this.W, H: this.H, box: this.box, rim: { ...RIM, h: RIM_H }, subject: sub, mode: cameraMode('nba'), yaw, zoom, spot: this.replay }, dt, this.reduced);
     this.c3 = camOf(this.cs, this.W, this.H, this.box);
   }
   private prevBall: { x: number; y: number; real: number } | null = null;
@@ -416,10 +419,12 @@ export class HoopsRenderer {
     if (shaped) ctx.restore();
   }
 
-  /** One frame. `real` keeps the crowd and the ball's spin moving between plays. */
+  private wingMarks: Wing[] = [];
   /** Pick a real teammate's projected body, so tapping him passes directly. */
   teammateAt(p: Possession,x:number,y:number,radius:number):number|null {
     if(!this.c3)return null;
+    const wing=wingAt(this.wingMarks,x,y);
+    if(wing!==null && wing!==p.handler && p.bodies[wing]?.side==='O') return wing;
     let nearest=radius,target:number|null=null;
     for(const b of p.bodies)if(b.side==='O'&&b.idx!==p.handler){const foot=this.at(b.cx,b.cz),head=this.at(b.cx,b.cz,b.h+b.p.ht/12);const d=Math.hypot(x-foot.x,y-(head.y+foot.y)/2);if(d<nearest){nearest=d;target=b.idx;}}
     return target;
@@ -561,7 +566,7 @@ export class HoopsRenderer {
     if (p.target !== null && p.handler !== null && !p.meter && !p.finish) {
       const m = p.bodies[p.target];
       const h = headOf[p.target];
-      if (h && m) {
+      if (h && m && h.x >= 9 && h.x <= this.W - 9) {
         const f = this.at(m.cx, m.cz);
         ctx.strokeStyle = '#19e3c9';
         ctx.lineWidth = 2;
@@ -596,12 +601,22 @@ export class HoopsRenderer {
         }
       }
     }
+    // Distant outlet arrows double as pass targets. Keep the normal court tap
+    // when a teammate is visible, including the one-touch window on a catch.
+    this.wingMarks = !this.replay && !p.end && !p.meter && !p.finish && (p.handler !== null || p.ball?.kind === 'pass')
+      ? wings(p.bodies.filter(b => b.side === 'O' && b.idx !== (p.handler ?? p.ball?.who)).map(b => {
+          const foot = this.at(b.cx,b.cz);
+          const head = this.at(b.cx,b.cz,b.h+b.p.ht/12);
+          return { idx:b.idx, x:foot.x, y:(head.y+foot.y)/2, selected:p.target === b.idx, text:b.p.num === null ? b.p.pos : String(b.p.num) };
+        }), this.W, this.box)
+      : [];
+    drawWings(ctx, this.wingMarks);
     // every chip this frame, placed by priority so none covers another (labels.ts)
     ctx.font = COURT_FONT;
     const area = {
       top: this.box.hudBottom ?? this.box.safeTop,
       bottom: this.box.safeBottom || this.H,
-      heads: Object.values(headOf),
+      heads: [...Object.values(headOf), ...this.wingMarks.map(m => ({x:m.x,y:m.y-7}))],
       width: (text: string) => Math.ceil(ctx.measureText(text).width) + 14,
     };
     for (const q of layoutLabels(this.chips, this.W, this.H, area)) drawChip(ctx, q);

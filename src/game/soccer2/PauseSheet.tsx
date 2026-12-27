@@ -2,6 +2,7 @@
 // PLAY, CONTROLS and the playtime line, then QUIT (solo: ut contract B, the host decides what a quit
 // means) or FORFEIT (online: your rival wins at once). Each way out asks once more. Glass panel, no
 // backdrop blur (V2 C.3's in-match cost rule), no slide under reduced motion.
+import { CameraSwitch } from '../hud/CameraSwitch';
 import React, { useEffect, useRef, useState } from 'react';
 
 type View = 'main' | 'how' | 'controls' | 'quit' | 'forfeit';
@@ -36,6 +37,7 @@ export function PauseSheet({ online, rivalName, quitNote = 'It counts as a loss.
             <button type="button" ref={first} className="sc2-sheet-btn primary" onClick={onResume}>
               RESUME
             </button>
+            <CameraSwitch />
             <button type="button" className="sc2-sheet-btn" onClick={() => setView('how')}>
               HOW TO PLAY
             </button>
@@ -70,7 +72,10 @@ export function PauseSheet({ online, rivalName, quitNote = 'It counts as a loss.
                 <b>Shoot.</b> Hold SHOOT, drag your thumb on it to aim, let go as the meter hits the green. No drag: it picks the open side.
               </li>
               <li>
-                <b>Pass.</b> PASS goes where the stick points; hold it to lob or cross. THRU plays a runner in; hold it to loft it over the line.
+                <b>One touch.</b> Tap a teammate to pass. Tap the next teammate as the ball arrives to play it first time.
+              </li>
+              <li>
+                <b>Runs.</b> Watch for teal arrows. Use THRU to play a runner into space or hold it to lift the ball over the line.
               </li>
               <li>
                 <b>Set pieces.</b> Swipe on the pitch to bend a free kick, or tap BEND. Leave one and it is taken for you after 12 s.
@@ -93,7 +98,7 @@ export function PauseSheet({ online, rivalName, quitNote = 'It counts as a loss.
               <dt>C · THRU</dt>
               <dd>Tap: into a runner's path. Hold: lofted over the line.</dd>
               <dt>Tap a teammate</dt>
-              <dd>Pass straight to him.</dd>
+              <dd>Pass to him. Tap another teammate just before the catch for a one-touch pass.</dd>
               <dt>Free kick</dt>
               <dd>B crosses, C plays it short, D or a swipe bends it.</dd>
               <dt>Keyboard</dt>

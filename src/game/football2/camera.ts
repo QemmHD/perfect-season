@@ -19,6 +19,7 @@
 //
 // Sideways (landscape) keeps the classic side-on camera (field.ts fieldCam), the audit's
 // readability reference; only the follow lives here.
+import type { CameraMode } from '../hud/prefs';
 import { type PCam, pcam, project } from '../pixel/persp';
 import type { Body, Play, Pt } from './types';
 
@@ -55,6 +56,7 @@ export interface CamInput {
   p: Play;
   /** the slingshot's landing spot while it's drawn back */
   aim: Pt | null;
+  mode?: CameraMode;
   safe: SafeBox | null;
   reduced: boolean;
   /** Clutch staging (V2 §B.0.4): the camera sits 6% tighter */
@@ -104,35 +106,66 @@ export function inTraffic(p: Play): boolean {
   return near >= 2;
 }
 
-/**
- * The framing this frame wants, before the safe box is enforced: the line of scrimmage on its row
- * before the snap (centred on the ball, so the formation is), the ball or its carrier once it's live.
- */
+// Astra (Codex, OpenAI). Read all five receivers before the snap. A little negative
+// space outside the numbers is important on a phone: the name chip is a tap target.
+// A caller choosing reduced motion gets a single fixed lens and no velocity lead.
 export function wantOf(c: CamInput): Want {
-  const { p } = c;
+  const { p, mode, reduced } = c;
   if (c.replay) return { fx: clamp(c.replay.x, 12, FIELD_W - 12), fy: Math.min(c.replay.y + 2, 104), row: FRAME.liveRow, zoom: 1.3 };
-  const pre = p.phase === 'pre';
-  if (pre) {
+  const wide = mode === 'wide';
+  const close = mode === 'close';
+  const reading = reduced ? 1 : wide ? 0.79 : close ? 0.935 : 0.88;
+  if (p.phase === 'pre') {
     const lx = c.look?.x ?? 0;
     const ly = c.look?.y ?? 0;
-    return { fx: clamp(p.bx + lx, 10, FIELD_W - 10), fy: clamp(p.los + ly, p.los - 8, p.los + 30), row: FRAME.preRow, zoom: 1 };
+    return { fx: clamp(p.bx + lx, 10, FIELD_W - 10), fy: clamp(p.los + ly, p.los - 8, p.los + 30), row: FRAME.preRow, zoom: reading };
   }
-  const ball = p.ball && p.phase === 'air' ? ballSpot(p) : null;
-  const at = ball ?? p.carrier ?? p.qb;
-  // the pocket: hold the line of scrimmage where it was and let the drop happen under it
-  const pocket = p.phase === 'drop';
-  const fy = pocket ? Math.max(at.y + 2, p.los - 1) : at.y + 1;
+  if (p.phase === 'drop') {
+    // Hold the pocket steady. Do not chase every shuffle while choosing a receiver.
+    const dx = p.qb.x - p.bx;
+    return {
+      fx: p.bx + Math.sign(dx) * Math.max(0, Math.abs(dx) - 0.8) * 0.7,
+      fy: Math.min(104, Math.max(p.qb.y + 2, p.los - 1)),
+      row: (FRAME.preRow + FRAME.liveRow) / 2,
+      zoom: reading,
+    };
+  }
+  if (p.phase === 'air' && p.ball) {
+    // Move along the actual trajectory and reveal the catch point shortly before
+    // arrival. Going straight from QB to target caused a second pan at the catch.
+    const b = p.ball;
+    const now = ballSpot(p);
+    const k = reduced ? 0 : clamp(0.15 / Math.max(0.15, b.t1 - p.t), 0, 1);
+    return {
+      fx: clamp(now.x + (b.to.x - now.x) * k, 8, FIELD_W - 8),
+      fy: Math.min(now.y + (b.to.y - now.y) * k + 1, 104),
+      row: FRAME.liveRow,
+      zoom: reduced ? 1 : wide ? 0.82 : 0.94,
+    };
+  }
+  const runner = p.carrier ?? p.qb;
+  const leadX = reduced ? 0 : clamp(runner.vx * 0.24, -2.1, 2.1);
+  const leadY = reduced ? 0 : clamp((runner.vy - 2) * 0.16, -0.7, 1.35);
+  const edge = wide ? 11 : close ? 8 : 9.5;
   let zoom = 1;
-  if (!c.reduced) {
-    if (inTraffic(p)) zoom = ZOOM.max;
-    if (c.clutch) zoom *= ZOOM.clutch;
+  if (!reduced) {
+    const traffic = inTraffic(p);
+    const speed = clamp(Math.hypot(runner.vx, runner.vy) / 9, 0, 1);
+    // Wider on a breakaway so the safety is visible, closer in traffic. Wide
+    // keeps its downfield view even if two tacklers converge on the carrier.
+    zoom = wide ? 0.84 : close ? (traffic ? 1.27 : 1.2 - 0.05 * speed) : traffic ? ZOOM.max : 1.04 - 0.07 * speed;
+    if (c.clutch && !wide) zoom *= ZOOM.clutch;
   }
-  return { fx: clamp(pocket ? p.bx + (at.x - p.bx) * 0.6 : at.x, 12, FIELD_W - 12), fy: Math.min(fy, 104), row: pocket ? (FRAME.preRow + FRAME.liveRow) / 2 : FRAME.liveRow, zoom };
+  return {
+    fx: clamp(runner.x + leadX, edge, FIELD_W - edge),
+    fy: Math.min(runner.y + 1 + leadY, 104),
+    row: FRAME.liveRow, zoom,
+  };
 }
 
 function ballSpot(p: Play): Pt {
   const b = p.ball!;
-  const k = clamp((p.t - b.t0) / (b.t1 - b.t0), 0, 1);
+  const k = clamp((p.t - b.t0) / Math.max(0.001, b.t1 - b.t0), 0, 1);
   return { x: b.from.x + (b.to.x - b.from.x) * k, y: b.from.y + (b.to.y - b.from.y) * k };
 }
 
@@ -182,6 +215,28 @@ export function fit(c: CamInput, w: Want): Want {
   return { ...w, zoom, fy };
 }
 
+// A deep or crossing throw used to be fitted on the vertical axis alone. Intersect
+// the visible field intervals at both depths. During flight the ball, not the QB
+// behind it, is the priority. At the sideline the ball still has a margin even
+// during a hard juke. Apply after damping to bound lag on a slow frame.
+function keepAcross(c: CamInput, w: Want): number {
+  const {p} = c;
+  if (c.replay || c.look || p.phase === 'pre' || p.phase === 'dead' || p.end) return w.fx;
+  const primary = p.phase === 'air' && p.ball ? ballSpot(p) : p.carrier ?? p.qb;
+  const secondary = landing(p) ?? c.aim;
+  const cam = lensFor(c.W, c.H, w.fx, w.fy, w.row, w.zoom);
+  const range = (q: Pt) => (c.W / 2 - Math.min(35, c.W * 0.09)) / project(cam, q.x, q.y).s;
+  const r = range(primary);
+  let lo = primary.x - r;
+  let hi = primary.x + r;
+  if (secondary) {
+    const t = range(secondary);
+    lo = clamp(secondary.x - t, lo, hi);
+    hi = clamp(secondary.x + t, lo, hi);
+  }
+  return clamp(w.fx, lo, hi);
+}
+
 /**
  * The camera's state between frames: it eases toward what the play wants (the zoom quicker when
  * it's pulling back for a throw), and makes the PCam the renderer draws with.
@@ -201,7 +256,13 @@ export class FootballCamera {
 
   /** Move toward this frame's framing over `dt` seconds of real time; returns the lens to draw with. */
   update(c: CamInput, dt: number): PCam {
+    // Stay at the spot after the whistle. An incompletion otherwise snaps the
+    // picture back to the passer instead of showing where the ball came down.
+    if (this.seen && (c.p.end || c.p.phase === 'dead') && !c.replay) {
+      return lensFor(c.W, c.H, this.fx, this.fy, this.row, this.zoom);
+    }
     const w = fit(c, wantOf(c));
+    w.fx = keepAcross(c, w);
     const pre = c.p.phase === 'pre';
     // each new play lines up at once (the camera doesn't sweep back across the field after a whistle)
     if (!this.seen || (pre && !this.wasPre && !c.look)) {
@@ -210,8 +271,9 @@ export class FootballCamera {
     } else {
       const k = (rate: number) => 1 - Math.exp(-rate * Math.max(0, Math.min(0.1, dt)));
       const look = pre && c.look ? 18 : 0;
-      this.fx += (w.fx - this.fx) * k(look || 4.8);
-      this.fy += (w.fy - this.fy) * k(look || 6);
+      const flying = c.p.phase === 'air';
+      this.fx += (w.fx - this.fx) * k(look || (flying ? 9.5 : 5.8));
+      this.fy += (w.fy - this.fy) * k(look || (flying ? 8.2 : 6.8));
       this.row += (w.row - this.row) * k(3);
       if (c.reduced) this.zoom = c.replay ? 1.3 : 1;
       else this.zoom += (w.zoom - this.zoom) * k(w.zoom < this.zoom ? 7 : 2.5);
@@ -221,6 +283,7 @@ export class FootballCamera {
       if (Math.abs(w.row - this.row) < 0.0005) this.row = w.row;
       if (!c.reduced && Math.abs(w.zoom - this.zoom) < 0.0005) this.zoom = w.zoom;
     }
+    this.fx = keepAcross(c, this);
     this.wasPre = pre;
     return lensFor(c.W, c.H, this.fx, this.fy, this.row, this.zoom);
   }

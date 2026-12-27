@@ -14,6 +14,7 @@ import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import type { Look } from '../pixel/body';
 import { animOf, ballArm, lookFor, type Memo } from '../pixel/select-nfl';
 import { ballNow, dist, FIELD_W, flightTime, isLine, maxThrow, peakOf, projectRoute, sight, speedOf, throwErrorRadius, windupOf } from './engine';
+import { cameraMode } from '../hud/camera-mode';
 import { ART, FootballCamera, FRAME, lensFor, type SafeBox } from './camera';
 import { airBall, Bounce, football, groundRing, laneArrow, LineFlash, pressureArc, RING } from './overlay';
 import { heaviness, leanForward, sprintLean, widen } from '../pixel/style';
@@ -440,7 +441,7 @@ export class FootballRenderer {
       this.side.fy = this.follow.y;
     } else {
       const dt = this.camAt ? real - this.camAt : 0;
-      this.persp = this.cam.update({ W: this.W, H: this.H, p, aim: o.aim, safe: o.frame?.safe ?? null, reduced, clutch: o.frame?.clutch, replay: this.replay, look: o.frame?.look ?? null }, dt);
+      this.persp = this.cam.update({ W: this.W, H: this.H, p, mode: cameraMode('nfl'), aim: o.aim, safe: o.frame?.safe ?? null, reduced, clutch: o.frame?.clutch, replay: this.replay, look: o.frame?.look ?? null }, dt);
     }
     this.camAt = real;
     this.lens = this.makeLens();
@@ -540,7 +541,11 @@ export class FootballRenderer {
     if (guest && !p.end) groundRing(ctx,L,guest,0.88*art,'#ffffff',0.96);
     const lead = p.phase === 'pre' ? p.qb : p.carrier;
     if (lead && !this.replay && !p.end) groundRing(ctx, L, lead, 0.6 * art, RING.you);
-    const goingTo = !this.replay && p.phase === 'drop' && o.aim ? this.receiverFor(p, o.aim) : p.phase === 'air' && p.ball && !p.ball.away ? this.receiverFor(p, p.ball.to) : null;
+    const goingTo = !this.replay && p.phase === 'drop' && o.aim
+      ? this.receiverFor(p, o.aim)
+      : p.phase === 'air' && p.ball && !p.ball.away
+        ? p.ball.target === undefined ? this.receiverFor(p, p.ball.to) : { b: p.bodies[p.ball.target], at: p.ball.to }
+        : null;
     if (goingTo) groundRing(ctx, L, goingTo.b, 0.55 * art, RING.target);
     if (!this.replay) pressureArc(ctx, L, p);
     // a tackler gathering to dive: a ring that tightens and reddens as he's about to go

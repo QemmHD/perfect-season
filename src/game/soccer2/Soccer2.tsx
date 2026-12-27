@@ -1114,11 +1114,16 @@ export function Soccer2({
 
   // the toast line (V-3: it replaces the hint over the goal): the countdown, a tip, the attack's line
   // before the whistle; nothing while SHOOT is held or a meter is up
+  // Live calls use the one-line slot above your thumbs. Reserve the centre
+  // for dead-ball celebrations, when there is no longer a runner to read.
+  const liveCall = playing && a && !a.end && pop && !pop.sub ? pop : null;
   const toast: { text: string; kind: 'plain' | 'good' | 'bad' | 'perfect'; timer?: boolean } | null =
     autoplayHook || !a || paused || shooting || a.meter
       ? null
       : countdown !== null && playing
         ? { text: 'AUTO KICK · in ' + countdown, kind: 'bad', timer: true }
+        : liveCall
+          ? { text: liveCall.text, kind: liveCall.tone === 'green' ? 'perfect' : liveCall.tone === 'big' ? 'good' : liveCall.tone }
         : ui === 'intro'
           ? { text: clutchLine ? clutchLine + ' · ' + SCENARIO_HINTS[a.scenario] : scenarioToast(a.scenario), kind: 'good' }
           : ui === 'so-intro'
@@ -1230,7 +1235,7 @@ export function Soccer2({
       />
       {!autoplayHook && ui !== 'final' && ui !== 'loading' && <PauseButton onPress={pause} />}
       {inSo && soView && <PenTally view={soView} rivalName={rivalShown} />}
-      {pop && (
+      {pop && !liveCall && (
         <div key={pop.id} className={'hg2-pop ' + pop.tone} role="status">
           {pop.text}
           {pop.sub && <small>{pop.sub}</small>}

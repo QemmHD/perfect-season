@@ -27,6 +27,7 @@ import { drawGroundMark, MARK_COLOR } from '../pixel/ground';
 import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import { animOf, heightM, lookFor, type Memo } from '../pixel/select-soccer';
 import { reducedMotion } from '../../ui/motion';
+import { cameraMode } from '../hud/camera-mode';
 import { artOf, ballR, type Box, camStep, type CamState, heightK, newCamState, SPRITE_TILT, spriteScale, WALL_Y } from './camera';
 import { aimPoint, coneMult, GH, GHALF, GX, METER, PL, PW, ctrlOf, timingMiss, timingWord, type PassPlan } from './engine';
 import { nearestWithin, TAP_PLAYER_PX } from './controls';
@@ -880,7 +881,7 @@ export class SoccerRenderer {
     this.lastDraw = now;
     // new sprites this frame: five, or three when the last frame ran long (a slow phone catching up)
     this.budget = dt > 0.025 ? 3 : 5;
-    this.cam = camStep(this.camSt, a, { W: this.W, H: this.H, safe: this.safe(), clutch: this.frameInfo.clutch, reduced: reducedMotion(), replay: this.replay }, dt, a.t);
+    this.cam = camStep(this.camSt, a, { W: this.W, H: this.H, mode: cameraMode('soccer'), safe: this.safe(), clutch: this.frameInfo.clutch, reduced: reducedMotion(), replay: this.replay }, dt, a.t);
   }
 
   /** Ground rings (V2 C.1.3): 2 px, flat on the grass round his feet. `arc`: the front half only. */
@@ -897,6 +898,43 @@ export class SoccerRenderer {
     ctx.strokeStyle = color;
     ctx.lineWidth = 2;
     ctx.stroke();
+  }
+
+  /** A pair of small chevrons on the grass ahead of an active run. The marker
+   * follows the run direction and is never another button or a name chip. */
+  private runs(ctx: CanvasRenderingContext2D, a: Attack, carrier: Body) {
+    const safe = this.safe();
+    for (const b of a.bodies) {
+      if (b === carrier || b.side !== 'A' || !b.run || b.stunUntil > a.t) continue;
+      const q = this.lens(b.x, b.y);
+      const target = this.lens(b.run.x, b.run.y);
+      const dx = target.x - q.x;
+      const dy = target.y - q.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 34) continue;
+      // On runs away from camera clear the head, on lateral cuts clear the hips.
+      const d = Math.min(dist, 19 + 24 * Math.max(0, -dy / dist));
+      const x = Math.round(q.x + d * dx / dist);
+      const y = Math.round(q.y + d * dy / dist);
+      if (x < safe.x+12 || x > safe.x+safe.w-12 || y < safe.y+13 || y > safe.y+safe.h-13) continue;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.atan2(dy, dx));
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (const offset of [0, 5]) {
+        ctx.moveTo(offset - 4, -4);
+        ctx.lineTo(offset, 0);
+        ctx.lineTo(offset - 4, 4);
+      }
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(3,39,43,0.87)';
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#75ffdc';
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   /**
@@ -976,6 +1014,7 @@ export class SoccerRenderer {
       if (ours && o.target !== null && a.bodies[o.target]) this.ring(ctx, a.bodies[o.target], RING.teal, 0.55);
       const carrier = a.ball.owner !== null ? a.bodies[a.ball.owner] : null;
       if (ours && carrier && carrier.side === 'A') {
+        if (!a.meter && !a.setPiece && !this.replay) this.runs(ctx, a, carrier);
         let near: Body | null = null;
         let nd = 3.5;
         for (const b of a.bodies)

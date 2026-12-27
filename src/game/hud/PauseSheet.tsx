@@ -1,6 +1,7 @@
 // The pause sheet (V2 A.5, NBA-09): RESUME, the sport's own items, and QUIT. Offline, Quit asks once
 // ("it counts as a loss") and then calls onQuit. Online the match can't stop, so the sheet says the
 // game keeps going and offers Resume (and Forfeit, with its own confirm, once a sport wires it).
+import { CameraSwitch } from './CameraSwitch';
 import React, { type ReactNode, useEffect, useRef, useState } from 'react';
 
 export function PauseSheet({
@@ -52,6 +53,7 @@ export function PauseSheet({
             <button ref={resumeRef} type="button" className="ps-hud-sheet-btn primary" onClick={onResume}>
               RESUME
             </button>
+            <CameraSwitch />
             {children && <div className="ps-hud-sheet-items">{children}</div>}
             {leave && (
               <button type="button" className="ps-hud-sheet-btn danger" onClick={() => setConfirm(true)}>

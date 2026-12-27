@@ -23,6 +23,7 @@
 // (`SPRITE_TILT`) so the controlled man is 34 px tall at 393 (V2 C.1.2); the goal frame, the ball's height
 // and anything else with a height are lifted by the same factor (`HEIGHT_K`), so a keeper still fits
 // under his crossbar.
+import type { CameraMode } from '../hud/prefs';
 import { type PCam, pcam, project } from '../pixel/persp';
 import { GH, GHALF, GX, PL, PW } from './engine';
 import type { Attack, Body, Pt } from './types';
@@ -156,6 +157,7 @@ export interface CamView {
   H: number;
   /** V2's action-safe box (v2/geometry safeBox), canvas px */
   safe: Box;
+  mode?: CameraMode;
   /** the stoppage attack: 6% tighter */
   clutch?: boolean;
   /** reduced motion: zoom steps cut at once (one change) */
@@ -171,6 +173,8 @@ export interface CamState {
   ay: number;
   /** the zoom in effect (a multiple of zoomStep) and when it last changed (attack seconds) */
   zoom: number;
+  /** The continuous lens interpolates between the tactical decisions counted below. */
+  lensZoom?: number;
   zoomAt: number;
   /** zoom changes so far (the harness counts them) */
   changes: number;
@@ -262,7 +266,7 @@ export function zoomWanted(a: Attack, view: CamView): number {
   const t = throughTarget(a);
   if (!t) return 1;
   const c = subjectOf(a);
-  const s0 = baseScale(view.W) * (view.clutch ? CAM.clutch : 1);
+  const s0 = scaleOf(view, 1);
   // the widest zoom step that frames both him and the target
   for (let z = 1; z >= CAM.zoomMin - 1e-9; z -= CAM.zoomStep) {
     const s = s0 * z;
@@ -292,7 +296,23 @@ export function frameFor(a: Attack, view: CamView, s: number): { ax: number; ay:
   const v = Math.hypot(c.vx, c.vy);
   const k = v * CAM.lookT > CAM.lookMax ? CAM.lookMax / (v * CAM.lookT) : 1;
   const toGoal = Math.max(1e-6, Math.hypot(GX - c.x, PL - c.y));
-  const look = { x: c.x + c.vx * CAM.lookT * k + ((GX - c.x) / toGoal) * CAM.lookGoal, y: c.y + c.vy * CAM.lookT * k + ((PL - c.y) / toGoal) * CAM.lookGoal };
+  // Codex (OpenAI), Astra. Lead a carry but never whip the lens on a change of
+  // direction. In flight the controller already points to the next man. Keep the
+  // pass in frame as it travels, instead of jumping to him on the first tick.
+  const speedLead = CAM.lookT * k * (view.reduced ? 0.15 : view.mode === 'wide' ? 0.48 : 0.77);
+  const look = {
+    x: c.x + c.vx * speedLead + ((GX - c.x) / toGoal) * CAM.lookGoal,
+    y: c.y + c.vy * speedLead + ((PL - c.y) / toGoal) * CAM.lookGoal,
+  };
+  const flight = a.ball.flight;
+  const pass = !a.setPiece && a.ball.owner === null && flight && flight.to !== null;
+  if (pass) {
+    const ball = a.ball;
+    const dist = Math.hypot(c.x - ball.x, c.y - ball.y);
+    const share = Math.min(0.56, dist / 22);
+    look.x += (ball.x - look.x) * share;
+    look.y += (ball.y - look.y) * share;
+  }
   const sp = a.setPiece;
   const centre = GX + (look.x - GX) * CAM.follow;
   let ax = W / 2 + (c.x - centre) * s;
@@ -335,6 +355,13 @@ export function frameFor(a: Attack, view: CamView, s: number): { ax: number; ay:
     if (ok(gy)) ys = gy;
   }
   const hard = { x: xs, y: ys };
+  // A ball in flight comes before speculative outlets. Refrain from imposing
+  // another hard clamp here: a long cross is allowed to pan through the frame.
+  if (pass) {
+    const ball = spansFor(W, H, c, s, { x:a.ball.x, y:a.ball.y, h:a.ball.h * hk, box:inner(box) });
+    if (ok(meet(xs,ball.x))) xs = meet(xs,ball.x);
+    if (ok(meet(ys,ball.y))) ys = meet(ys,ball.y);
+  }
   // a through ball's man and his two options (across and along), then every other teammate ahead of
   // him (across only): each kept if he still fits
   const opts = optionsOf(a, c);
@@ -356,7 +383,11 @@ export function frameFor(a: Attack, view: CamView, s: number): { ax: number; ay:
 }
 
 /** The scale in effect (px per metre at the carrier): base × zoom × Clutch. */
-export const scaleOf = (view: CamView, zoom: number) => baseScale(view.W) * zoom * (view.clutch ? CAM.clutch : 1);
+export const scaleOf = (view: CamView, zoom: number) => {
+  const wide = view.mode === 'wide';
+  const preset = wide ? 0.84 : view.mode === 'close' ? 1.135 : 1;
+  return baseScale(view.W) * zoom * preset * (view.clutch && !wide && !view.reduced ? CAM.clutch : 1);
+};
 
 /**
  * One frame of the camera: the zoom (quantised, rate-limited), the eased framing, the carrier held
@@ -369,10 +400,12 @@ export function camStep(st: CamState, a: Attack, view: CamView, dt: number, t: n
     // landscape: the earlier camera, eased
     const want = landscapeTarget(a);
     const zt = view.replay ? 1.3 : a.setPiece?.kind === 'corner' ? 0.68 : 1;
-    st.landZoom += (zt - st.landZoom) * 0.08;
+    const time = Math.max(0, Math.min(6, dt * 60));
+    const mode = view.mode === 'wide' ? 0.84 : view.mode === 'close' ? 1.14 : 1;
+    st.landZoom += (zt * (view.replay ? 1 : mode) - st.landZoom) * (1 - Math.pow(0.92, time));
     if (!st.land || st.key !== a) st.land = want;
     st.key = a;
-    st.land = { x: st.land.x + (want.x - st.land.x) * 0.07, y: st.land.y + (want.y - st.land.y) * 0.08 };
+    st.land = { x: st.land.x + (want.x - st.land.x) * (1 - Math.pow(0.93, time)), y: st.land.y + (want.y - st.land.y) * (1 - Math.pow(0.92, time)) };
     return landscapeCam(W, H, st.land.x, st.land.y, st.landZoom);
   }
   if (view.replay) {
@@ -382,6 +415,7 @@ export function camStep(st: CamState, a: Attack, view: CamView, dt: number, t: n
     return anchoredCam(W, H, p, W / 2, view.safe.y + view.safe.h * 0.55, s);
   }
   const fresh = st.key !== a;
+  if (fresh) st.settle = 0;
   // the zoom: whole steps toward what the frame wants, one step at most every zoomGap s (a new attack
   // or reduced motion: straight there, one change)
   const want = Math.round(zoomWanted(a, view) / CAM.zoomStep) * CAM.zoomStep;
@@ -394,7 +428,10 @@ export function camStep(st: CamState, a: Attack, view: CamView, dt: number, t: n
     st.zoomAt = t;
     st.changes++;
   }
-  const s = scaleOf(view, st.zoom);
+  const lens = st.lensZoom ?? st.zoom;
+  const kZoom = 1 - Math.exp(-(st.zoom < lens ? 10 : 5) * Math.max(0, Math.min(0.12, dt)));
+  st.lensZoom = fresh || view.reduced || Math.abs(lens - st.zoom) < 0.0001 ? st.zoom : lens + (st.zoom - lens) * kZoom;
+  const s = scaleOf(view, st.lensZoom);
   const goal = frameFor(a, view, s);
   const sub = subjectOf(a);
   if (!fresh && st.subj && st.subj !== sub && st.subjAt && st.sPrev) {
@@ -417,8 +454,9 @@ export function camStep(st: CamState, a: Attack, view: CamView, dt: number, t: n
     st.key = a;
   } else {
     const n = Math.max(0, Math.min(6, dt * 60));
-    st.ax += (goal.ax - st.ax) * (1 - Math.pow(1 - CAM.ease.x, n));
-    st.ay += (goal.ay - st.ay) * (1 - Math.pow(1 - CAM.ease.y, n));
+    const pace = view.mode === 'wide' || view.reduced ? 0.85 : a.ball.flight?.to != null ? 1.16 : 1;
+    st.ax += (goal.ax - st.ax) * (1 - Math.pow(1 - CAM.ease.x, n * pace));
+    st.ay += (goal.ay - st.ay) * (1 - Math.pow(1 - CAM.ease.y, n * pace));
   }
   // the easing never lets the man on the ball leave the safe box, the stands grow past 12% or (inside
   // 30 m) the goal mouth leave the frame

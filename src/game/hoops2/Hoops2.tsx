@@ -1155,7 +1155,7 @@ export function Hoops2({
               <b>SHOOT</b> hold and release at the top · tap to fake · swipe sideways to cross or euro-step, up to spin, down to step back
             </li>
             <li>
-              <b>PASS</b> aim and tap · hold to lob · or tap a teammate
+              <b>PASS</b> aim and tap · hold to lob · tap a teammate or his number at the edge
             </li>
             <li>
               <b>ON THE CATCH</b> hold SHOOT just before it arrives or tap PASS to swing it on

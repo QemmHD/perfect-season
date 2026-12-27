@@ -1268,7 +1268,7 @@ export function Football2({
   };
 
   // ---- pause: the button, the menu, and an automatic pause when the page is hidden ----
-  const canPause = !autoplayHook && !practice && (ui === 'pre' || ui === 'fourth' || ui === 'live' || ui === 'after' || ui === 'kick');
+  const canPause = !autoplayHook && (ui === 'pre' || ui === 'fourth' || ui === 'live' || ui === 'after' || ui === 'kick');
   const canPauseRef = useRef(canPause);
   canPauseRef.current = canPause;
   const pause = () => {

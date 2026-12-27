@@ -13,6 +13,7 @@
 // its own across axis it has panned, and `b`, how far along its own forward axis. Panning on its
 // own axes is what keeps the zoom fixed: a pan across never changes any point's depth.
 import { ballPos } from './engine';
+import type { CameraMode } from '../hud/prefs';
 import type { Body, Possession } from './types';
 
 export interface Pt2 {
@@ -180,6 +181,12 @@ export interface Subject {
   flying: boolean;
   /** a jump shot's in the air: hold on the shooter, tilt toward the rim */
   shot: boolean;
+  /** A live dribble can lead the pan. Never lead a jump shot or the meter. */
+  lead?: Pt2;
+  /** A fixed bearing from the gather through release keeps the stick and meter stable. */
+  locked?: boolean;
+  /** Passing options in play, used for a soft lateral pan only. */
+  outlets?: readonly Pt2[];
 }
 
 export interface CamState {
@@ -202,6 +209,7 @@ export interface Frame {
   /** the yaw wanted (± CAM.yaw by `yawFor`), the zoom (1, Clutch, replay) */
   yaw: number;
   zoom: number;
+  mode?: CameraMode;
   /** a replay's spot: pinned at the middle, ignoring the rim */
   spot?: Pt2 | null;
 }
@@ -256,10 +264,14 @@ export function camTarget(st: CamState, fr: Frame): Target {
   } else bLo = Math.min(bLo, bRim);
   const b = Math.min(Math.max(bRim, bLo), bHi);
   // across: a dead zone round the subject, leaning toward a ball in the air
-  const follow = sub.flying && !sub.shot ? dot(at, c.across) * (1 - CAM.ballShare) + dot(sub.ball, c.across) * CAM.ballShare : dot(at, c.across);
+  const lead = sub.lead && !sub.locked && fr.mode !== 'wide' ? dot(sub.lead, c.across) : 0;
+  const follow = sub.flying && !sub.shot
+    ? dot(at, c.across) * (1 - CAM.ballShare) + dot(sub.ball, c.across) * CAM.ballShare
+    : dot(at, c.across) + lead;
+  const dead = sub.flying && !sub.shot ? 0.7 : fr.mode === 'close' ? 1.75 : CAM.dead;
   let a = st.ready ? st.a : follow;
-  if (follow > a + CAM.dead) a = follow - CAM.dead;
-  else if (follow < a - CAM.dead) a = follow + CAM.dead;
+  if (follow > a + dead) a = follow - dead;
+  else if (follow < a - dead) a = follow + dead;
   // the subject, then the rim (it's the target), inside the screen's sides
   const cb = makeCam(W, H, box, fr.yaw, fr.zoom, 0, b, 0);
   let aLo = -Infinity;
@@ -272,7 +284,22 @@ export function camTarget(st: CamState, fr: Frame): Target {
     if (aLo > aHi) aLo = aHi = (aLo + aHi) / 2;
   };
   keep(at, 0, CAM.edge);
+  if (sub.flying && !sub.shot) keep(sub.ball, 0, CAM.edge * 0.55);
   keep(fr.rim, fr.rim.h, CAM.rimEdge);
+  // Prefer a view with the complete passing lane. Minor pans are cheap. A
+  // distant man in the opposite corner should never pull the handler off centre.
+  if (sub.outlets?.length && !sub.locked) {
+    const reach = fr.mode === 'wide' ? 5 : fr.mode === 'close' ? 1.4 : 3.6;
+    let lo = -Infinity, hi = Infinity;
+    for (const outlet of sub.outlets) {
+      const pa = dot(outlet, c.across);
+      const r = ((W / 2 - 23) * project(cb, outlet.cx, outlet.cz, 4).z) / cb.f;
+      lo = Math.max(lo, pa - r);
+      hi = Math.min(hi, pa + r);
+    }
+    const best = lo <= hi ? Math.max(lo, Math.min(hi, a)) : (lo + hi) / 2;
+    a = Math.max(a - reach, Math.min(a + reach, best));
+  }
   a = Math.min(Math.max(a, aLo), aHi);
   return { a, b, tilt, aLo, aHi, bLo, bHi };
 }
@@ -280,22 +307,34 @@ export function camTarget(st: CamState, fr: Frame): Target {
 /** One frame of the follow: time-based damping (1 − e^(−k·dt)), the same end at 30 or 60 fps;
  * then held inside the frame's bounds. */
 export function camStep(st: CamState, fr: Frame, dt: number, reduced = false): CamState {
+  // Codex (OpenAI), Astra. Use a steady rail for Wide and reduced motion. Live
+  // and Close can swing slightly around a defender. Keep a gathered shot still.
+  const fixed = reduced || fr.mode === 'wide';
+  if (!fr.spot) {
+    const view = fr.mode === 'wide' ? 0.855 : fr.mode === 'close' ? 1.125 : 1;
+    const yaw = fixed ? CAM.yaw * 0.45 : st.ready && fr.subject.locked ? st.yaw : fr.yaw;
+    fr = { ...fr, yaw, zoom: view * (fixed ? 1 : fr.zoom) };
+  }
   const clampTo = (t: Target, a: number, b: number) => ({ a: Math.min(Math.max(a, t.aLo), t.aHi), b: Math.min(Math.max(b, t.bLo), t.bHi) });
   if (!st.ready) {
     const zoom = fr.zoom * farZoom(fr);
     const t = camTarget({ ...st, yaw: fr.yaw, zoom }, { ...fr, zoom });
-    return { a: t.a, b: t.b, yaw: fr.yaw, zoom, tilt: t.tilt, ready: true };
+    return { a: t.a, b: t.b, yaw: fr.yaw, zoom, tilt: fixed ? 0 : t.tilt, ready: true };
   }
   const k = reduced ? 2 : 1;
   const ease = (rate: number) => 1 - Math.exp(-rate * k * Math.max(0, Math.min(0.25, dt)));
-  const yaw = st.yaw + (fr.yaw - st.yaw) * ease(CAM.kYaw);
+  // Cap an orbit so a defender crossing behind the handler cannot pull the floor
+  // sideways in a single frame. Stop changing orientation on a release.
+  const maxTurn = Math.max(0, Math.min(0.1, dt)) * 0.82;
+  const yaw = st.yaw + Math.min(maxTurn, Math.max(-maxTurn, (fr.yaw - st.yaw) * ease(CAM.kYaw)));
   const zoom = st.zoom + (fr.zoom * farZoom(fr) - st.zoom) * ease(CAM.kZoom);
   // a turn of the yaw orbits the camera round the rim: the rim keeps its place on screen (and its
   // size), so a turn never reads as a pan or a zoom
   const o = orbit(st, yaw, fr.rim);
   const t = camTarget({ ...st, ...o, yaw, zoom }, { ...fr, yaw, zoom });
-  const held = clampTo(t, o.a + (t.a - o.a) * ease(CAM.kA), o.b + (t.b - o.b) * ease(CAM.kB));
-  return { ...held, yaw, zoom, tilt: st.tilt + (t.tilt - st.tilt) * ease(CAM.kB), ready: true };
+  const track = fr.subject.flying && !fr.subject.shot ? 10 : fr.mode === 'close' ? 6 : CAM.kA;
+  const held = clampTo(t, o.a + (t.a - o.a) * ease(track), o.b + (t.b - o.b) * ease(CAM.kB));
+  return { ...held, yaw, zoom, tilt: st.tilt + ((fixed ? 0 : t.tilt) - st.tilt) * ease(CAM.kB), ready: true };
 }
 
 /** The zoom for how far out the play is: 1 within CAM.fixedWithin of the rim (the ball's distance
@@ -358,18 +397,30 @@ export function hidden(c: Cam3, a: Pt2, b: Pt2, width: number = CAM.shoulders): 
   return (ix * iy) / Math.max(1e-6, (F.x1 - F.x0) * (F.y1 - F.y0));
 }
 
-/** What the camera follows in a possession: the shooter while his shot is up, else the man with the
- * ball, the man boxing out in a rebound race, or the catcher of a pass in the air. */
+/**
+ * Frame the actual pass, then ease ahead to the catch. Using the destination
+ * as soon as the ball left the hand used to cut away from a cross-court pass
+ * while the ball and the player were both still on the opposite wing.
+ */
 export function subjectOf(p: Possession): Subject {
   const bp = ballPos(p);
   const ball = { cx: bp.cx, cz: bp.cz };
-  const shot = p.ball?.kind === 'shot';
-  let man: Body | null = null;
-  if (shot) man = p.bodies[p.ball!.who];
-  else if (p.handler !== null) man = p.bodies[p.handler];
-  else if (p.rebounder !== undefined) man = p.bodies[p.rebounder];
-  else if (p.ball && (p.ball.kind === 'pass' || p.ball.kind === 'lob')) man = p.bodies.find((b) => b.side === 'O' && Math.hypot(b.cx - p.ball!.to.cx, b.cz - p.ball!.to.cz) < 3) ?? null;
-  return { at: man ? { cx: man.cx, cz: man.cz } : null, ball, flying: !!p.ball, shot };
+  const b = p.ball;
+  const shot = b?.kind === 'shot';
+  if (b && (b.kind === 'pass' || b.kind === 'lob')) {
+    const span = Math.max(0.01, b.t1 - b.t0);
+    const u = Math.min(1, Math.max(0, (p.t - b.t0) / span));
+    const f = Math.min(1, u + Math.min(0.24, 0.14 / span) * Math.sin(Math.PI * u));
+    const at = { cx: b.from.cx + f * (b.to.cx - b.from.cx), cz: b.from.cz + f * (b.to.cz - b.from.cz) };
+    return { at, ball, flying: true, shot: false, locked: true };
+  }
+  const idx = shot ? b!.who : p.handler ?? p.rebounder;
+  const man = idx == null ? null : p.bodies[idx];
+  const at = man ? { cx: man.cx, cz: man.cz } : null;
+  const locked = !!p.meter || shot;
+  const lead = man && !b && !locked ? { cx: man.vx * 0.112, cz: man.vz * 0.112 } : undefined;
+  const outlets = man && !locked && !b ? p.bodies.filter(q => q.side === man.side && q !== man) : undefined;
+  return { at, ball, flying: !!b, shot, lead, locked, outlets };
 }
 
 /** The man guarding a body: the nearest man on the other side (the one his silhouette can stack
