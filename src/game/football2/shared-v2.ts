@@ -424,10 +424,9 @@ export function haptic(kind: HapticKind) {
   vibrate(PATTERNS[kind]);
 }
 
-/** The PERFECT chime for the `streak`-th perfect in a row; today the existing two-note coin cue. */
+/** The same timing cue as the other two sports. */
 export function perfectChime(streak: number) {
-  void streak;
-  sfx.coin();
+  sfx.perfect(streak);
 }
 
 // ---------- C21: playtime (ut's lib/playtime.ts) ----------

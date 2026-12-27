@@ -415,8 +415,10 @@ export function Soccer2({
       else if (e === 'shot' || e === 'header') {
         sfx.kick();
         swell(0.5);
-      } else if (e === 'release-green') say('PERFECT!', 'green', 700);
-      else if (e === 'release' && a.release) {
+      } else if (e === 'release-green') {
+        sfx.perfect();
+        say('PERFECT!', 'green', 700);
+      } else if (e === 'release' && a.release) {
         const w = timingWord(a.release.off, a.release.green);
         say(w === 'GOOD' ? 'GOOD' : w === 'EARLY' ? 'EARLY' : 'LATE', w === 'GOOD' ? 'plain' : 'bad', 650);
       }
@@ -472,7 +474,7 @@ export function Soccer2({
       } else if (e === 'throw-in') say('THROW-IN', 'plain', 900, 'QUICK ONE');
       else if (e === 'goal') {
         fxRef.current.flash = 0.45;
-        sfx.kick();
+        // The strike sounded at the player's foot. Only the crowd reacts here.
         sfx.roar();
         swell(1);
         vibrate([30, 40, 30]);
@@ -901,6 +903,7 @@ export function Soccer2({
     pauseAt.current = performance.now();
     clearInput();
     timers.pause();
+    crowd.stop(0);
     setPaused(true);
   };
   const resume = () => {
@@ -911,6 +914,10 @@ export function Soccer2({
     if (rp) rp.start += performance.now() - pauseAt.current;
     juice.shift(performance.now() - pauseAt.current);
     timers.resume();
+    const c = crowdRef.current;
+    c.swellTill = 0;
+    c.at = 0;
+    crowd.start(c.level, 'pitch');
     setPaused(false);
   };
   // the phone locks or the app goes to the background: pause (never play on unseen)

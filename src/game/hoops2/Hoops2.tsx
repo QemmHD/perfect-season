@@ -535,7 +535,7 @@ export function Hoops2({
       } else if (e === 'catch' || e === 'oop-catch') sfx.catch();
       else if (e === 'jab-go' || e === 'cross-plant' || e === 'rise' || e.startsWith('cut:')) squeak();
       else if (e === 'release-green') {
-        sfx.coin();
+        sfx.perfect();
         vibrate(15);
         const grade = p.lastShot?.contest;
         say(grade && grade !== 'open' ? 'PERFECT TIMING · ' + grade.toUpperCase() : 'PERFECT TIMING', 'green', 800);
