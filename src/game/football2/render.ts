@@ -76,6 +76,15 @@ interface Lens {
   pitch(y: number): number;
 }
 
+/** The left stick is larger on the shared defensive HUD than on offense.
+ * Leave room for the ring and the carrier's body. A positive lead looks
+ * downfield. Avoid spending the whole side view on a very narrow phone. */
+export function pocketLead(side: FieldCam, defending: boolean, inset: number): number {
+  const ringRight = defending ? 84 + 60 : 70 + 52;
+  const left = Math.min(side.W * 0.44, Math.max(0, inset) + ringRight + 18);
+  return (side.ax - left) / side.k;
+}
+
 export class FootballRenderer {
   private readonly models = new ModelAtlas();
   W = 0;
@@ -107,6 +116,7 @@ export class FootballRenderer {
   /** the slingshot's drawn back this frame: the quarterback cocks his arm */
   private aiming = false;
   private follow: Pt | null = null;
+  private pocketLead = Infinity;
   /** each player's drawing last frame, and how many new drawings this frame may still make */
   private last = new Map<string, ArtSprite>();
   private budget = new SpriteBudget();
@@ -473,12 +483,28 @@ export class FootballRenderer {
     // follow the play: sideways the classic follow, upright the broadcast camera (camera.ts)
     if (this.side) {
       const want = this.target(p, o.aim);
+      const linedUp = this.playSeen !== p && p.phase === 'pre';
+      if (!this.follow || linedUp) {
+        // Read at setup or a fresh formation only. The iOS notch changes
+        // where the stick sits, even when the canvas spans the whole screen.
+        const host = ctx.canvas.parentElement;
+        const inset = host ? parseFloat(getComputedStyle(host).getPropertyValue('--sal')) || 0 : 0;
+        this.pocketLead = pocketLead(this.side, !!o.defender, inset);
+      }
       if (o.defender?.show) {
         const d = o.defender.b;
         want.x += Math.max(-5, Math.min(5, (d.x - want.x) * 0.35));
       }
-      if (!this.follow) this.follow = want;
+      if (!this.follow || linedUp) this.follow = want;
       this.follow = { x: this.follow.x + (want.x - this.follow.x) * 0.08, y: this.follow.y + (want.y - this.follow.y) * 0.1 };
+      // Bound the eased position too. Backpedaling and a large cutback
+      // can otherwise carry the ball underneath the stick for a full beat.
+      if (!this.replay && !o.aim && !p.placeKick && p.phase !== 'dead' && !p.ball)
+        this.follow.y = Math.min(this.follow.y, (p.carrier ?? p.qb).y + this.pocketLead);
+      // The defender's controls remain visible for a fourth-down kick.
+      // Keep the approach in view, then let the lens follow the flight.
+      if (o.defender && p.placeKick && (p.phase === 'pre' || (p.ball && p.t <= p.ball.t0)))
+        this.follow.y = Math.min(this.follow.y, p.rb.y + this.pocketLead);
       this.side.fx = this.follow.x;
       this.side.fy = this.follow.y;
     } else {
@@ -755,7 +781,7 @@ export class FootballRenderer {
       const { b, hot } = o.defender;
       const name = b.p.id.startsWith('depth:') ? b.slot + ' ' + (b.p.num ?? '') : b.p.tag;
       const h = heads[b.id], safe = o.frame?.safe;
-      if (h && (!safe || (h.y > safe.top + (this.side ? 54 : 20) && h.y < safe.bottom)))
+      if (h && (!safe || (h.y > safe.top + 20 && h.y < safe.bottom)))
         tag(b, hot ? '#ffffff' : '#ffe08a', name, 11);
     } else if (!o.defender && p.carrier && p.phase === 'run') tag(p.carrier, '#ffe08a');
     if (read?.committed) tag(read.defender, '#ff8a3a', '!', 32);
