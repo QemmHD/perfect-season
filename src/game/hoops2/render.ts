@@ -247,6 +247,8 @@ export class HoopsRenderer {
     if (guard) {
       sub.defender = guard;
       sub.outlets = [guard];
+      sub.steering = !this.defense?.pressing && p.guard?.idx === guard.idx && !!p.guard.target &&
+        !p.ball && !p.finish && !p.meter && !p.end;
     }
     const ref = p.ball?.kind === 'shot' ? p.ball.who : p.handler;
     const man = ref !== null ? p.bodies[ref] : null;
