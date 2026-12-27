@@ -131,3 +131,7 @@ UT card attributes and the played UT game use the same final TypeScript rating. 
 - Per sport, in the profile: `ut: { owned: OwnedCard[], squad, packsOpened, sbcDone, xp... }`.
 - Cards are referenced by id; the card data loads lazily only when UT opens.
 - `OwnedCard`: `{ uid, cardId, level, xp, at }`.
+
+## Astra sale safety by Codex (OpenAI)
+
+Club detail, Duplicate Storage and pack confirmation preserve the original selection. Locked copies stay visible and are excluded from the bulk quote. `src/ut/quick-sale.ts` checks ownership, level, edition, lock, squad, storage and price in the profile update. Only still-matching copies are paid for, counted, removed and retired. A stored copy exchanged into the lineup stays safe. Deliberate sales of an equipped card still use the explicit squad warning. `CardDetail` checks the owned edition at its level for the 90+ registration notice and suppresses it on test pages.

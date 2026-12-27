@@ -679,7 +679,14 @@
   margin-top: 14px;
 }
 .adm-test .eyebrow { color: var(--cyan, #5debd3); }
-.adm-test > div { display: flex; gap: 10px; }
+.adm-test > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin .adm-test .adm-test-spotlight {
+  flex: 0 0 100%;
+  background:linear-gradient(110deg, #143440, #102b45 55%, #2c224c);
+  border:1px solid #64efe563;
+}
+.adm-test-spotlight > span:last-child { display:grid; gap:2px; text-align:left; }
+.adm-test-spotlight small { font-family:var(--body); font-weight:600; letter-spacing:0; text-transform:none; }
 .adm-test .btn {
   min-width: 0;
   padding: 6px 10px;

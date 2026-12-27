@@ -3,9 +3,8 @@
 // Touch Skills binds the selected receiver until a lob on lift or a bullet on hold.
 // The landing reticle marks the QB's current read unless the user is aiming on open field.
 //
-// Everything moves by ref once a frame (`place`), so the chips never re-render the game. Chips
-// whose 44×44 hit areas overlap fan out when a touch lands in the overlap, so every receiver can be
-// picked even in a stack.
+// Everything moves by ref once a frame (`place`). Codex (OpenAI) · Astra. Separate
+// touch targets before the first tap. A line keeps each offset chip tied to its receiver.
 import React, { forwardRef, useImperativeHandle, useRef } from 'react';
 import type { Body, Pt } from './types';
 import './pass-controls.css';
@@ -39,7 +38,7 @@ export interface IconPlace {
   /** the clock now (ms), for the fan-out */
   now: number;
   /** the band the chips stay in (css px, their bottom edges): under the score bug, above the toast line (nfl-3) */
-  bounds?: { top: number; bottom: number } | null;
+  bounds?: { top: number; bottom: number; left?: number; right?: number } | null;
 }
 
 export interface IconsHandle {
@@ -77,11 +76,46 @@ export function fanOut(xs: number[], ys: number[], width: number): number[] {
   return out.map((x) => x - over + under);
 }
 
+/** Fit the five eligible receivers, including surname widths. Two opposing passes
+ * reserve enough room at both screen edges before centring a stack over its players.
+ * Vertically separate labels stay at their players' x coordinates. */
+export function spaceReceivers(xs: number[], ys: number[], half: number[], left: number, right: number): number[] {
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const pack = (direction: number) => {
+    const ids = direction > 0 ? order : [...order].reverse();
+    const cap = xs.map((_, i) => (direction > 0 ? right : -left) - half[i] - 4);
+    const positions: number[] = [];
+    for (let k = ids.length - 1; k >= 0; k--) {
+      const i = ids[k];
+      for (let q = k + 1; q < ids.length; q++) {
+        const j = ids[q];
+        if (Math.abs(ys[i] - ys[j]) < ICON_HIT + 1)
+          cap[i] = Math.min(cap[i], cap[j] - half[i] - half[j] - 4);
+      }
+    }
+    for (let k = 0; k < ids.length; k++) {
+      const i = ids[k];
+      let floor = (direction > 0 ? left : -right) + half[i] + 4;
+      for (let q = 0; q < k; q++) {
+        const j = ids[q];
+        if (Math.abs(ys[i] - ys[j]) < ICON_HIT + 1)
+          floor = Math.max(floor, positions[j] + half[i] + half[j] + 4);
+      }
+      positions[i] = Math.max(floor, Math.min(cap[i], xs[i] * direction));
+    }
+    return positions;
+  };
+  const forward = pack(1), backward = pack(-1);
+  return xs.map((_, i) => Math.round((forward[i] - backward[i]) * 0.5));
+}
+
 export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: boolean; onThrow: (id: number) => void }>(function ReceiverIcons({ receivers, show, onThrow }, ref) {
   const chips = useRef(new Map<number, HTMLButtonElement>());
   const reticle = useRef<HTMLDivElement>(null);
   const centres = useRef(new Map<number, Pt>());
   const widths = useRef(new Map<number, number>());
+  const guides = useRef(new Map<number, SVGLineElement>());
+  const cap = useRef(0);
   /** each placed chip's half touch width: a long surname is wider than 44 px and all of it throws */
   const halves = useRef(new Map<number, number>());
   // Only a tap that missed the current hit areas can use a just-painted
@@ -95,22 +129,38 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
       // each chip's pointer tip sits 4 px over his head; its 44×44 touch area rises from there
       const lo = bounds ? bounds.top + ICON_HIT : -Infinity;
       const hi = bounds ? bounds.bottom : Infinity;
-      const ys = ids.map((id) => Math.max(lo, Math.min(hi, heads[id].y - 4)));
+      const ys = ids.map((id) => Math.round(Math.max(lo, Math.min(hi, heads[id].y - 4))));
       const fanned = now < fanUntil.current;
-      const W = window.innerWidth;
-      // a chip wider than its touch area (a long surname) is kept whole on screen
+      const left = bounds?.left ?? 0, right = window.innerWidth - (bounds?.right ?? 0);
+      const limit = Math.max(ICON_HIT, Math.floor((right - left - 8 - 4 * (receivers.length - 1)) / Math.max(1, receivers.length)));
+      if (limit !== cap.current) {
+        cap.current = limit;
+        widths.current.clear();
+        for (const el of chips.current.values()) el.style.setProperty('--chip-limit', limit + 'px');
+      }
       const half = ids.map((id) => {
         const el = chips.current.get(id)!;
         if (!widths.current.has(id)) widths.current.set(id, (el.firstElementChild as HTMLElement | null)?.offsetWidth ?? ICON_HIT);
-        return Math.max(ICON_HIT, widths.current.get(id)!) / 2 + 4;
+        return Math.min(limit, Math.max(ICON_HIT, widths.current.get(id)!)) / 2;
       });
-      const fx = (fanned ? fanOut(xs, ys, W) : xs).map((x, i) => Math.max(half[i], Math.min(W - half[i], x)));
+      const fx = spaceReceivers(xs, ys, half, left, right);
       centres.current.clear();
       halves.current.clear();
       for (const b of receivers) {
         const el = chips.current.get(b.id);
         if (!el) continue;
         const i = ids.indexOf(b.id);
+        const line = guides.current.get(b.id);
+        const shifted = i >= 0 && Math.hypot(fx[i] - xs[i], ys[i] - heads[b.id].y + 4) > 7;
+        if (line) {
+          line.style.visibility = shifted ? '' : 'hidden';
+          if (shifted) {
+            line.setAttribute('x1', String(fx[i]));
+            line.setAttribute('y1', String(ys[i] - 2));
+            line.setAttribute('x2', String(Math.round(xs[i])));
+            line.setAttribute('y2', String(Math.round(heads[b.id].y - 2)));
+          }
+        }
         if (i < 0) {
           el.style.visibility = 'hidden';
           continue;
@@ -119,9 +169,10 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
         el.style.transform = 'translate(' + Math.round(fx[i]) + 'px,' + Math.round(ys[i]) + 'px)';
         el.classList.toggle('pick', pick === b.id);
         el.classList.toggle('tight', tight && pick === b.id);
-        el.classList.toggle('fanned', fanned && Math.abs(fx[i] - xs[i]) > 1);
+        el.classList.toggle('fanned', shifted);
+        el.classList.toggle('spread', shifted && !fanned);
         centres.current.set(b.id, { x: fx[i], y: ys[i] - ICON_HIT / 2 });
-        halves.current.set(b.id, half[i] - 4);
+        halves.current.set(b.id, half[i]);
       }
       const at = performance.now();
       if (!ids.length || fanned) painted.current.length = 0;
@@ -185,6 +236,15 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
   return (
     <div className="fb2-icons" aria-label="Choose a receiver or drag back on open field to aim">
       <div ref={reticle} className="fb2-reticle" aria-hidden="true" />
+      <svg className="fb2-chip-guides" aria-hidden="true">
+        {receivers.map((b) => (
+          <line key={b.id} stroke={SLOT_COLOR[b.slot]} style={{ visibility: 'hidden' }}
+            ref={(line) => {
+              if (line) guides.current.set(b.id, line);
+              else guides.current.delete(b.id);
+            }} />
+        ))}
+      </svg>
       {receivers.map((b) => (
         <button
           key={b.id}
@@ -202,7 +262,7 @@ export const ReceiverIcons = forwardRef<IconsHandle, { receivers: Body[]; show: 
             if (e.detail === 0) onThrow(b.id);
           }}
         >
-          <span>{chipLabel(b)}</span>
+          <span><b>{chipLabel(b)}</b></span>
         </button>
       ))}
     </div>

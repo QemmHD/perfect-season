@@ -117,6 +117,7 @@ import { ownedCardsForPack } from './acquisition';
 import { claimCollection, collectionRewards } from './collection';
 import { openRegisteredPack } from './registry';
 import { registeredOpening } from './promo';
+import { quickSale } from './quick-sale';
 import { Store } from './Store';
 import type { OwnedCard, RatedCard, CardMint } from './types';
 // Claude 2026-11-01: UT content drop 2 (docs/UT-CONTENT-2.md)
@@ -1138,49 +1139,26 @@ export default function UltimateTeam(props: {
 
   // ---------- the club ----------
 
-  const quickSell = (uids: string[]) => {
-    // Claude: a locked (favourite) copy is never sold
-    const locked = lockedSet(ut);
-    const cards = [...new Set(uids)]
-      .filter((u) => !locked.has(u))
-      .map((u) => byUid.get(u))
-      .filter((c): c is ClubCard => !!c);
-    if (!cards.length) {
-      if (uids.some((u) => locked.has(u)))
-        onToast(
-          'Locked cards can’t be sold. Unlock them in the card’s details first.',
-        );
+  // The confirmation is a snapshot. Recheck it in the profile update and
+  // report only what committed, including partial or fully cancelled sales.
+  const [saleBefore, setSaleBefore] = useState<UtState['sold'] | null>(null);
+  useEffect(() => {
+    if (!saleBefore) return;
+    setSaleBefore(null);
+    const n = ut.sold.cards - saleBefore.cards;
+    const paid = ut.sold.coins - saleBefore.coins;
+    if (n <= 0) {
+      onToast('Your cards changed. No cards sold.');
       return;
     }
-    const coins = cards.reduce((a, c) => a + quickSellValue(c.rc), 0);
-    const gone = new Set(cards.map((c) => c.uid));
-    update((p) => {
-      const current = new Set(p.ut.owned.map((c) => c.uid));
-      const sold = cards.filter(
-        (c) => current.has(c.uid) && !isLocked(p.ut, c.uid),
-      );
-      if (!sold.length) return p;
-      const proceeds = sold.reduce((sum, c) => sum + quickSellValue(c.rc), 0);
-      return {
-        ...p,
-        coins: p.coins + proceeds,
-        ut: {
-          ...removeCards(p.ut, gone, 'sold'),
-          sold: {
-            cards: p.ut.sold.cards + sold.length,
-            coins: p.ut.sold.coins + proceeds,
-          },
-        },
-      };
-    });
     sfx.coin();
-    onToast(
-      'Sold ' +
-        (cards.length === 1 ? cards[0].rc.line.name : cards.length + ' cards') +
-        ' for ' +
-        coins.toLocaleString('en-US') +
-        ' coins.',
-    );
+    onToast('Sold ' + n + (n === 1 ? ' card' : ' cards') + ' for ' + paid.toLocaleString('en-US') + ' coins.');
+  }, [saleBefore, ut.sold, onToast]);
+
+  const quickSell = (quote: readonly ClubCard[]) => {
+    if (!pool || saleBefore) return;
+    setSaleBefore(ut.sold);
+    update(p => quickSale(p, pool, quote));
   };
 
   // ---------- the squad ----------
@@ -1770,6 +1748,7 @@ export default function UltimateTeam(props: {
         key={view}
         club={view === 'storage' ? stored : club}
         storage={view === 'storage'}
+        locked={lockedSet(ut)}
         onInspect={setDetail}
         onSell={quickSell}
         onTracker={view === 'club' ? () => go('tracker') : undefined}
@@ -2087,6 +2066,7 @@ export default function UltimateTeam(props: {
         <CardDetail
           key={detailCard.uid}
           cc={detailCard}
+          ownedOvr={pool ? ratedOf(pool, detailCard.oc)?.ovr : undefined}
           openPlayer={returnedFromCamp===detailCard.uid}
           onTrial={props.onTrial && (() => props.onTrial?.(detailCard))}
           club={club}
@@ -2104,7 +2084,7 @@ export default function UltimateTeam(props: {
                 }
               : undefined
           }
-          onSell={() => quickSell([detailCard.uid])}
+          onSell={(quote) => quickSell([quote])}
           locked={isLocked(ut, detailCard.uid)}
           onLock={() => {
             const was = isLocked(ut, detailCard.uid);
@@ -2161,7 +2141,10 @@ export default function UltimateTeam(props: {
               coins: cards.reduce((a, c) => a + quickSellValue(c.rc), 0),
             };
           })()}
-          onSellDupes={(uids) => quickSell(uids)}
+          onSellDupes={(uids) => quickSell(uids.flatMap(uid => {
+            const card = byUid.get(uid);
+            return card?.storage ? [card] : [];
+          }))}
         />
       )}
     </div>

@@ -18,6 +18,7 @@ const LABELS: Record<string, string> = {
   oop: 'Alley-oop',
   inside: 'Inside Zone',
   outside: 'Outside Zone',
+  option: 'Read Option',
   verts: 'Four Verticals',
   curls: 'Curl Flats',
   posts: 'Double Post',
@@ -100,10 +101,21 @@ export function footballFeedback(
   const e = p.end,
     run = p.call === 'run';
   const gain = e ? Math.round(e.gain) : 0;
+  const read = p.option;
+  const choice = read && (read.keep ? 'QB keeper' : 'RB handoff');
+  const advice = read && (read.crash
+    ? read.keep
+      ? 'You read the crash. Follow the tackle around the end, then cut upfield.'
+      : 'The end cut inside. Tap KEEP after the snap to take the QB around him.'
+    : read.keep
+      ? 'The end stayed wide. Wait for the handoff to attack inside him.'
+      : 'You read the contain. Let the guards open the inside lane before you burst.');
   const next = settlement?.flag
     ? 'The flag changed this play. Check the new down and distance before choosing your next call.'
-    : e?.kind === 'sack'
-      ? 'Get the ball out sooner, slide away from the rush with the stick, or RUN IT before it reaches the quarterback.'
+    : advice || (e?.kind === 'sack'
+      ? p.evade
+        ? 'EVADE buys a short window. Get the ball out to your nearest open receiver or tap RUN IT.'
+        : 'When the red arc appears, aim the stick away from the rush and tap EVADE. You can still throw.'
       : e?.kind === 'int'
         ? 'Check the defender in the throwing lane, not just the receiver. Touch and lob can clear underneath coverage.'
         : run && p.stamina < 0.25
@@ -114,13 +126,14 @@ export function footballFeedback(
               ? 'Lead the receiver into space. Under pressure, take the shorter throw, step away with the stick, or throw it away outside the tackles.'
               : gain >= 10
                 ? 'Keep exploiting that space. Use a different concept if the next coverage takes it away.'
-                : 'Keep the next down manageable; mix runs with quick throws instead of forcing every play deep.';
+                : 'Mix runs with quick throws to keep the next down manageable.');
   return {
     title: 'Last play',
     result: settlement?.flag ? settlement.text : (e?.text ?? 'Play complete'),
     facts: [
-      { label: run ? 'Run' : 'Concept', value: words(run ? p.run : p.concept) },
-      { label: 'Defense', value: words(p.coverage) + ' coverage' },
+      { label: run ? 'Run' : 'Concept', value: choice || words(run ? p.run : p.concept) },
+      read ? { label: 'Read Option', value: read.crash ? 'End crashed' : 'End stayed wide' }
+        : { label: 'Defense', value: words(p.coverage) + ' coverage' },
       {
         label: settlement?.flag ? 'Gain before flag' : 'Gain',
         value: (gain > 0 ? '+' : '') + gain + ' yd',

@@ -12,7 +12,7 @@ import {
 } from "./catalog";
 import { SPORT } from "../engine/sport";
 import { NS_SUFFIX, KIND_APP } from "../net/nostr";
-import { openPack, packName, packDefs } from "../ut/packs";
+import { openPack, packName, packDefs, packRand, registeredPack } from "../ut/packs";
 import { testOpening } from "./pack-preview";
 import { getPool, type Pool } from "../ut/pool";
 import { giftEvent, giftOf } from "../net/gifts";
@@ -37,7 +37,9 @@ describe("Codex admin studio " + SPORT, () => {
     const samples = [sample,icon];
     if (Object.values(pool.buckets.goat).flat().length > 0) {
       const goat = testOpening(pool,{kind:"admin-goat"},"showcase");
-      expect(goat.cards[0].rc.tier).toBe("goat");
+      expect(goat.cards).toHaveLength(SPORT === 'nba' ? 8 : 16);
+      expect(goat.cards.slice(0,-1).every(c=> c.rc.tier === 'gold')).toBe(true);
+      expect(goat.cards[goat.cards.length-1].rc.tier).toBe("goat");
       samples.push(goat);
     } else expect(() => testOpening(pool,{kind:"admin-goat"},"showcase")).toThrow();
     for (const s of samples) {
@@ -45,6 +47,28 @@ describe("Codex admin studio " + SPORT, () => {
       expect(s.cards.every(c => c.uid.startsWith("preview/") && !c.mint)).toBe(true);
     }
     expect(JSON.stringify(catalogOf(SPORT))).toBe(before);
+  });
+  it("shares the real Spotlight chase thresholds and full pack composition without minting", () => {
+    if (SPORT === 'soccer') {
+      expect(() => testOpening(pool, {kind:'spotlight'}, '0')).toThrow();
+      return;
+    }
+    const seen = new Set<string>();
+    for (let i=0; i < 50000 && seen.size < 5; i++) {
+      const id = 'preview/' + i;
+      const roll = Math.floor(packRand(id + '/preview-chase')() * 1_000_000);
+      const tier = roll < 500 ? 'goat' : roll < 200500 ? 'spotlight' : roll < 220500 ? 'legend' : roll < 500500 ? 'promo' : 'gold';
+      if (seen.has(tier)) continue;
+      seen.add(tier);
+      const pack = testOpening(pool, {kind:'spotlight'}, String(i));
+      expect(pack.cards).toHaveLength(SPORT === 'nba' ? 8 : 16);
+      const last = pack.cards[pack.cards.length-1].rc;
+      expect(last.tier).toBe(tier);
+      expect(pack.cards.map(c=>c.rc)).toEqual(registeredPack(pool,'spotlight',id,tier === 'gold'? null : last.line.id));
+      expect(pack.cards.every(c=> c.uid.startsWith(id + '/') && !c.mint)).toBe(true);
+      expect(pack.mint).toBeUndefined();
+    }
+    expect(seen.size).toBe(5);
   });
   it("validates finite prices and bounded complete recipes", () => {
     const c = defaultCatalog(SPORT);

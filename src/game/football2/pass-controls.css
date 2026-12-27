@@ -268,6 +268,15 @@
      A-D (4, later in the page) */
   z-index: 4;
 }
+.fb2 .fb2-chip-guides {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
 .fb2 .fb2-icon {
   position: absolute;
   left: 0;
@@ -283,6 +292,8 @@
   -webkit-tap-highlight-color: transparent;
 }
 .fb2 .fb2-icon span {
+  box-sizing: border-box;
+  max-width: var(--chip-limit, 100vw);
   position: absolute;
   left: 50%;
   bottom: 6px;
@@ -298,6 +309,12 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.6),
     0 2px 0 rgba(0, 0, 0, 0.45),
     0 4px 10px rgba(0, 0, 0, 0.4);
+}
+.fb2 .fb2-icon span b {
+  display: block;
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .fb2 .fb2-icon span::after {
   content: '';
@@ -316,7 +333,8 @@
     0 0 12px var(--chip),
     0 4px 10px rgba(0, 0, 0, 0.4);
 }
-.fb2 .fb2-icon.fanned span {
+/* Automatically spaced labels already have a route-coloured leader line. */
+.fb2 .fb2-icon.fanned:not(.spread) span {
   outline: 2px dashed rgba(255, 255, 255, 0.85);
 }
 .fb2 .fb2-icon.pick.tight span {
@@ -357,6 +375,21 @@
 .fb2 .fb2-ctl > * { pointer-events: none; }
 .fb2 .fb2-ctl { font-stretch: 82%; }
 .fb2 .fb2-ctl.b { font-size: clamp(10px, 2.78vw, 11px); letter-spacing: 0; }
+.fb2 .fb2-ctl.b.evade.hot,
+.fb2 .fb2-ctl.a.option.keep {
+  outline: 3px solid #fff3b3;
+  outline-offset: 2px;
+}
+.fb2 .fb2-ctl.a.option.give {
+  color: white;
+  border-color: #cad9dc;
+  background: radial-gradient(circle at 36% 26%, #5c7782, #354955 55%, #192633 100%);
+  box-shadow: inset 0 3px 4px #bed3dc52, 0 4px 0 #152831, 0 10px 20px #0007;
+}
+.fb2 .fb2-ctl.a.option small {
+  letter-spacing: 0;
+  opacity: 1;
+}
 .fb2 .v2-stick.ghost .v2-stick-label[data-preset="move"] {
   top: 50%;
   bottom: auto;

@@ -155,3 +155,45 @@ Madden NFL Mobile was the main reference for the interaction design. This is an 
 - EA's [Mobile Player Traits](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/madden-nfl-26-mobile-player-traits), [Season Team Training](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/madden-nfl-26-mobile-season-team-training) and [Mobile 27 introduction](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/welcome-to-madden-nfl-27-mobile) describe conditional abilities and team progression. Existing Perfect Season abilities continue to apply. Movement uses individual attributes, including bounded values above 99 where the existing rating scale allows them.
 - EA's full-game [Madden 26 gameplay notes](https://www.ea.com/games/madden-nfl/madden-nfl-26/news/madden-26-gridiron-notes-gameplay-deep-dive) and [Madden 27 gameplay notes](https://www.ea.com/games/madden-nfl/madden-nfl-27/news/madden-27-gameplay) informed secondary comparisons for blocking leverage, scramble reactions and the catch decision. The [HB](https://www.ea.com/games/madden-nfl/ratings/positions-ratings/halfback/HB) and [QB](https://www.ea.com/games/madden-nfl/ratings/positions-ratings/quarterback/QB) public ratings illustrate different skill profiles within a position. They do not provide a mobile OVR conversion or the simulation equations.
 - [NFL Next Gen Stats passing definitions](https://nextgenstats.nfl.com/stats/passing/2024/REG/all) informed the separation of time, distance and completions in the diagnostics. Perfect Season's four-drive arcade rules and scripted controls make its results different from NFL season averages.
+
+## Read Option and pocket escape
+
+Codex (OpenAI), Astra. These are local simulation decisions on a live snap, implemented in `src/game/football2/`. Profile saves, backend calls, cards, rewards and multiplayer payloads stay unchanged. No art, code or audio from other games.
+
+### On a phone
+
+* In a game, open **BOOK** and choose **Read Option**. In a running drill it appears next to the normal running play. Flip to run the same decision to the opposite sideline. The two paths show the running back inside and the QB outside.
+* Watch the defender in the red ring. If he attacks the handoff, tap **KEEP** before the exchange. The QB pulls around him. If he stays wide, leave KEEP alone. The back takes it inside. A held stick steers the carrier as soon as the exchange finishes. Without input the carrier initially follows the drawn lane. A bad read can be rescued by a good cut. A correct read can still be stopped by a second defender.
+* On a pass, tap **EVADE** to step away from a rusher or aim it with the stick. This spends the one pocket step for that snap. Receivers stay live. A rushed pass costs accuracy until the QB plants. Contact can still be a sack. **RUN IT** or crossing the line commits to running. **AWAY** still requires being outside the tackle box.
+* Both input presets use these actions. The existing sound and haptic preferences apply. Pause → Controls explains both reads.
+
+### How the decisions work
+
+`Football2.tsx` adds one manual playbook entry without changing `drive.ts` suggestions, opponent auto choices, fourth-down actions or drill type restrictions. `PlayTray.tsx` draws the two paths. `overlay.ts` uses the same QB landmark as the runner and marks the free end on the projected turf. The cue follows the defender's visible lateral movement. It does not expose a roll before the snap.
+
+`engine.ts` draws one additional seeded decision only on a Read Option run. The backside tackle climbs to the weak linebacker while the slot and wideout stalk the defensive backs. The unblocked end either attacks the give or holds outside. Recognition and difficulty set his recovery time. The exchange takes 0.8 seconds. On a keep, the back finishes his fake and defenders take time to redirect. Tackles, acceleration, stamina, slides and moves still follow the existing physical rules. Forward passes remain illegal on this designed run.
+
+On a pass, EVADE becomes available at the same 0.30 seconds as a throw, after any queued throw. The 0.28-second step uses QB agility and acceleration. With no directional input it reacts to the same physical rusher as the pressure arc. The extra throw dispersion fades over 0.51 seconds with less error for strong throws under pressure. `types.ts` keeps this state on the snap only. `PauseMenu.tsx` and `src/game/play-feedback.ts` teach the controls and explain the actual decision.
+
+### Comparison and sources
+
+* EA's [Madden NFL Mobile guide](https://help.ea.com/en/articles/madden-nfl/madden-nfl-mobile/how-to-play/), [Mobile 26 introduction](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/madden-nfl-26-mobile-how-to-play) and [Mobile 26 VS guide](https://www.ea.com/games/madden-nfl/madden-nfl-mobile/news/madden-nfl-26-mobile-vs-mode) informed the emphasis on a small core of familiar calls, reading pressure and adjusting a play. The [older EA forum Mobile FAQ](https://forums.ea.com/discussions/madden-nfl-mobile-en/madden-nfl-mobile-faq/8936215) describes analog pocket movement and receiver tap/hold. Perfect Season already offered those through its stick and Touch Skills preset. Previously, all three designed runs had predetermined handoffs and the available QB choices under pressure were moving, throwing or committing to a run.
+* NFL.com film analysis of the [zone read](https://www.nfl.com/news/zone-read-option-leads-to-big-results-for-tebow-broncos-09000d5d823f11ac), [Washington's exchange](https://www.nfl.com/news/robert-griffin-iii-washington-redskins-running-hybrid-offense-0ap1000000061966) and [defensive responses](https://www.nfl.com/news/colin-kaepernick-led-offense-failing-san-francisco-49ers-in-201-0ap2000000281316) informed the unblocked end, exchange and defensive recovery. KEEP and EVADE, the timings, on-field cues and all calculations are original. No claim of identical controls, ratings or algorithms in Madden Mobile.
+
+### Results in the pinned Gold matchup
+
+Each difficulty used 192 seeds, once per decision and its alternative, with every other play mirrored. At the 35, centre the ball at 26.67, call `lineUp` on Slants and `option`, use `rng(hashString('astra-option:' + i))` for i from 0 to 191, then `step(p, 1/60, null)` with no movement or skills. On each running snap, compare a tap at 0.50 seconds to a handoff. On passes, compare standing still to tapping EVADE at the first pressure reading of at least 0.43. Each row has 109 crashing ends and 83 wide ends.
+
+| Level | QB vs crash | RB vs crash | RB vs wide | QB vs wide | Still standing 0.6 s after pressure, stationary → EVADE |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rookie (−0.5) | +2.73 yd | −1.77 yd | +5.41 yd | −0.33 yd | 42.2% → 71.9% |
+| Pro (0) | +2.62 yd | −1.82 yd | +5.26 yd | −0.47 yd | 35.9% → 72.4% |
+| Legend (1) | +2.37 yd | −2.17 yd | +5.85 yd | −0.47 yd | 34.9% → 71.9% |
+
+These are unrounded simulation gains averaged before penalties and rounded for presentation. They are sensitive to big runs. For example, the share of correct QB keeps gaining over three yards drops from 36.7% to 17.4% across these settings. The corresponding handoffs are 80.7% and 78.3%. The pressure runs deliberately never released the ball, so all ended in a sack. EVADE bought about 0.2 s on average. Scripted outcomes do not measure a person's reaction time.
+
+### Receiver spacing
+
+Codex (OpenAI) also updated `ReceiverIcons.tsx`, `Football2.tsx` and `pass-controls.css` to separate all five hit targets before the first tap. Packing in both directions places a crossing group near its original centre. A fine line in the route colour connects displaced labels to their receiver. Side insets and full surname widths count. Overlong names ellipsize when required for a 44 px hit box, while assistive names retain the player's full name. No timing change to receiver input or the existing fallback for a late event.
+
+Focused checks live in `src/game/football2/option.test.ts`, `receiver-icons.test.ts` and `src/game/play-feedback.test.ts`. The option tests cover pre-snap flips, both directions, a visible end read, default handoff, keeper, steering, passing costs, queued throws, sacks and all three difficulty inputs. The spacing test includes right-edge piles, separation across vertical levels and landscape safe areas. Feedback explains the end's actual move and preserves accepted-flag priority.

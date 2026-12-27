@@ -103,7 +103,7 @@ export interface Body {
 
 export type Call = 'pass' | 'run';
 export type Concept = 'verts' | 'slants' | 'smash' | 'flood' | 'dagger' | 'mesh' | 'curls' | 'posts';
-export type RunPlay = 'inside' | 'outside' | 'power';
+export type RunPlay = 'inside' | 'outside' | 'power' | 'option';
 export type PassType = 'bullet' | 'touch' | 'lob';
 
 export interface Ball {
@@ -165,6 +165,9 @@ export interface Play {
   call: Call;
   concept: Concept;
   run: RunPlay;
+  /** Live-snap decisions only. No change to accounts, drive history or multiplayer messages. */
+  option?: { edge: number; crash: boolean; keep: boolean };
+  evade?: { at: number; dir: Pt };
   coverage: 'man' | 'zone';
   los: number;
   bx: number;

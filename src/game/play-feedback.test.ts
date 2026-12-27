@@ -75,6 +75,28 @@ describe('actual-play coach feedback', () => {
     // nfl-3 (P-4): burst is the stick's ring now, not a BURST button
     expect(read.next).toContain('Save the burst');
   });
+  it('teaches what the end did, the real decision and the pocket escape without adding rows', () => {
+    const p = {
+      call: 'run', run: 'option', coverage: 'man', stamina: 1,
+      option: { crash: true, edge: 11, keep: false },
+      end: { kind: 'tackle', text: 'TACKLED', gain: -2 },
+    } as unknown as Play;
+    const give = footballFeedback(p);
+    expect(give.facts).toHaveLength(4);
+    expect(give.facts).toContainEqual({ label: 'Run', value: 'RB handoff' });
+    expect(give.facts).toContainEqual({ label: 'Read Option', value: 'End crashed' });
+    expect(give.next).toContain('KEEP');
+    p.option!.keep = true;
+    p.option!.crash = false;
+    const keep = footballFeedback(p);
+    expect(keep.facts).toContainEqual({ label: 'Run', value: 'QB keeper' });
+    expect(keep.next).toContain('Wait for the handoff');
+    expect(footballFeedback(p, { text: 'FLAG', flag: { kind: 'hold', by: 'O' } }).next).toContain('flag changed');
+    const sack = { ...p, option: undefined, call: 'pass', concept: 'mesh', end: { kind: 'sack', gain: -4 } } as unknown as Play;
+    expect(footballFeedback(sack).next).toContain('tap EVADE');
+    sack.evade = { at: 2.1, dir: { x: -1, y: 0 } };
+    expect(footballFeedback(sack).next).toContain('nearest open receiver');
+  });
   it('distinguishes an accepted flag from the raw play gain', () => {
     const read = footballFeedback(
       {

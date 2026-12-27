@@ -32,14 +32,14 @@ const PAGE = 48;
 /** The filters stay as they were for the rest of the visit. */
 let saved: { pos: string; tier: TierF; team: string; dec: string; sort: Sort } = { pos: 'all', tier: 'all', team: 'all', dec: 'all', sort: 'ovr' };
 
-export function Club({ club, storage = false, onInspect, onSell, onTracker }: { club: ClubCard[]; storage?: boolean; onInspect: (uid: string) => void; onSell: (uids: string[]) => void; onTracker?: () => void }) {
+export function Club({ club, storage = false, locked, onInspect, onSell, onTracker }: { club: ClubCard[]; storage?: boolean; locked?: ReadonlySet<string>; onInspect: (uid: string) => void; onSell: (cards: ClubCard[]) => void; onTracker?: () => void }) {
   const [f, setF] = useState(saved);
   const set = (k: Partial<typeof f>) => {
     const next = { ...f, ...k };
     saved = next;
     setF(next);
   };
-  const [sellDupes, setSellDupes] = useState(false);
+  const [sellDupes, setSellDupes] = useState<ClubCard[] | null>(null);
   const [sheet, setSheet] = useState(false);
   const [shown, setShown] = useState(PAGE);
   const moreRef = useRef<HTMLDivElement>(null);
@@ -65,7 +65,7 @@ export function Club({ club, storage = false, onInspect, onSell, onTracker }: { 
     else out.sort((a, b) => (b.rc.attrs[f.sort] ?? -1) - (a.rc.attrs[f.sort] ?? -1) || byValue(a.rc, b.rc));
     return out;
   }, [club, f]);
-  const dupes = storage ? club : [];
+  const dupes = sellDupes ?? (storage ? club.filter(c => !locked?.has(c.uid)) : []);
   const dupeCoins = dupes.reduce((a, c) => a + quickSellValue(c.rc), 0);
   // a new filter or sort starts from the top; nearing the end of what's shown brings the next page
   useEffect(() => setShown(PAGE), [f]);
@@ -120,7 +120,7 @@ export function Club({ club, storage = false, onInspect, onSell, onTracker }: { 
             </button>
           ) : (
             dupes.length > 0 && (
-              <button className="ut-link ut-club-act" onClick={() => setSellDupes(true)}>
+              <button className="ut-link ut-club-act" onClick={() => setSellDupes(dupes)}>
                 SELL {dupes.length} SPARE{dupes.length === 1 ? '' : 'S'}
               </button>
             )
@@ -244,16 +244,16 @@ export function Club({ club, storage = false, onInspect, onSell, onTracker }: { 
       )}
       {sellDupes && (
         <Confirm
-          title="Sell all stored copies?"
+          title="Sell unlocked spares?"
           body={'Quick-sell ' + dupes.length + ' spare ' + (dupes.length === 1 ? 'copy' : 'copies') + ' (your club copies stay safe) for ' + dupeCoins.toLocaleString('en-US') + ' coins. This can’t be undone.'}
           yes={'SELL · ' + dupeCoins.toLocaleString('en-US')}
           no="KEEP"
           tone="gold"
           onYes={() => {
-            setSellDupes(false);
-            onSell(dupes.map((d) => d.uid));
+            setSellDupes(null);
+            onSell(sellDupes);
           }}
-          onNo={() => setSellDupes(false)}
+          onNo={() => setSellDupes(null)}
         />
       )}
     </div>

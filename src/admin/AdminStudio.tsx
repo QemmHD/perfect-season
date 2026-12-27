@@ -242,6 +242,10 @@ export function PackStudio({
           <div className="adm-test">
             <span className="eyebrow">TEST A SPECIAL PACK</span>
             <div>
+              {SPORT !== "soccer" && <button aria-label="SPOTLIGHT" className="btn adm-test-spotlight" disabled={trying} onClick={() => tryPack({kind:"spotlight"})}>
+                <PackArt kind="spotlight" label="SPOTLIGHT" sport={SPORT} small />
+                <span>SPOTLIGHT<small>20% Spotlight · 0.05% GOAT</small></span>
+              </button>}
               {SPORT !== "soccer" && <button className="btn" disabled={trying} onClick={() => tryPack({kind:"admin-goat"})}>
                 <PackArt kind="admin-goat" label="GOAT" sport={SPORT} small /> GOAT
               </button>}
@@ -249,7 +253,7 @@ export function PackStudio({
                 <PackArt kind="admin-icon" label="ICON" sport={SPORT} small /> ICON
               </button>
             </div>
-            <small>Watch the reveal without issuing rewards.</small>
+            <small>Preview only · No coins spent or cards issued</small>
           </div>
           <button
             className="btn gold"

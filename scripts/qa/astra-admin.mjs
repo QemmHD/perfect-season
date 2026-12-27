@@ -47,11 +47,21 @@ try {
         await back.waitFor();
         assert.equal(await dialog.locator('.ut-mint-receipt,.ut-storage-receipt').count(),0);
         assert.equal(await dialog.getByText('SEE CLUB').count(),0);
+        if (kind==='goat'||kind==='spotlight') {
+          const grid=dialog.locator('.ut-reveal-grid');
+          assert.equal(await grid.locator(':scope > *').count(),sport==='nba'?8:16);
+          assert.equal(await grid.evaluate(el=>el.getBoundingClientRect().right<=innerWidth+1 && el.getBoundingClientRect().left>=-1),true);
+        }
         await snap('grid-'+kind);
         await back.click();
         await dialog.waitFor({state:'detached'});
       };
-      if (sport !== 'soccer') await previews('goat',button('GOAT'));
+      if (sport !== 'soccer') {
+        await previews('spotlight',button('SPOTLIGHT'));
+        await previews('goat',button('GOAT'));
+      } else {
+        assert.equal(await button('GOAT').count() + await button('SPOTLIGHT').count(),0);
+      }
       await previews('icon',button('ICON'));
       await library.getByRole('button',{name:/Captains Pack/}).click();
       await page.getByText('Pack details',{exact:false}).click();
