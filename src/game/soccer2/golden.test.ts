@@ -23,10 +23,13 @@ import type { Attack, Scenario, Squad } from './types';
  *  2. soccer-1 R-2 (2026-11-16): parries go away from the goal line (round the post only from
  *     outside ±(GHALF − 0.3), wide by HAN); corners off a defender or a parry, goal kicks, quick
  *     throw-ins, at most two restarts an attack.
+ *  3. Astra by Codex (OpenAI), 2026-12-27. Seeded opening shapes, stride and pass physics, pressure,
+ *     glancing tackles, finishing, keepers and autopilot decisions change the attacks and matches.
+ *     Shootouts are unchanged. Protocol bump needed for cross-version games (soccer DRAFT and UT v4).
  */
 const GOLDEN = {
-  attacks: '0dde30cbc63300',
-  matches: '07f3dde0f40f62',
+  attacks: '0e45a01b6a4f83',
+  matches: '12924dee2dc022',
   shootouts: '13ebc2208d1307',
 };
 

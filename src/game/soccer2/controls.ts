@@ -25,6 +25,15 @@ export function classify(dx: number, dy: number, ms: number): Stroke {
   return 'drag';
 }
 
+/** Astra (Codex, OpenAI). Only the open field produces gestures. A tap, long
+ * press, small thumb drift or a diagonal between the two actions does nothing. */
+export function fieldGesture(dx: number, dy: number, ms: number, mate: boolean): 'cut' | 'run' | 'drive' | null {
+  if (ms < 0 || ms > 840 || !Number.isFinite(dx + dy + ms)) return null;
+  if (-dy >= (mate ? 36 : 58) && -dy > Math.abs(dx) * 1.16) return mate ? 'run' : 'drive';
+  if (Math.abs(dx) >= 46 && Math.abs(dx) > Math.abs(dy) * 1.4 && ms <= 330) return 'cut';
+  return null;
+}
+
 /* ---------- the four buttons ---------- */
 
 export type SlotId = 'A' | 'B' | 'C' | 'D';

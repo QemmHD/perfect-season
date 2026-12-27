@@ -123,13 +123,14 @@ export function jumpReach(p: SoccerPlayer, htCm = p.ht): number {
 
 /**
  * A tackle's chance to win the ball: DEF (and a little PHY) against DRI (and a little PHY), a
- * logistic around even, bounded to 10-90%. Sprinting with the ball costs the dribbler 6 points of
- * control; the defense's difficulty is worth up to 5.
+ * logistic around even, bounded to 10–90%. A 10-point gap gives a
+ * modest advantage. Sprinting with the ball costs 6 points of control.
+ * The difficulty is worth up to 5.
  */
 export function tackleWin(def: SoccerPlayer, att: SoccerPlayer, sprinting: boolean, defIQ: number): number {
   const d = 100 * rt(def.a.DEF) + 18 * (rt(def.a.PHY) - 0.5) + 5 * defIQ;
   const c = 100 * rt(att.a.DRI) + 12 * (rt(att.a.PHY) - 0.5) - (sprinting ? 6 : 0);
-  return clamp(1 / (1 + Math.exp(-(d - c) / 11)), 0.1, 0.9);
+  return clamp(1 / (1 + Math.exp(-(d - c) / 38)), 0.1, 0.9);
 }
 /** How far a defender reaches for a passing ball (m), and his chance to cut it out at a speed. */
 export function interceptReach(p: SoccerPlayer): number {

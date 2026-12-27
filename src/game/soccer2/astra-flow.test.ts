@@ -1,0 +1,568 @@
+// Codex (OpenAI), Astra. All ball movement here comes from the fixed-step game.
+import { describe, expect, it } from 'vitest';
+import { fieldGesture } from './controls';
+import { rivalLevel } from './autopilot';
+import { aiProgress, aiProgressFor, cardPlayer, cardSquad } from './arcade';
+import { agility, receivingSpeed, tackleWin } from './ratings';
+import {
+  callRun,
+  cancelQueued,
+  ctrlOf,
+  cutWithBall,
+  dist,
+  kickOff,
+  meetPoint,
+  offsideLine,
+  pass,
+  passPlan,
+  PL,
+  pressDrive,
+  pressShoot,
+  releaseShoot,
+  setSprint,
+  setupAttack,
+  shotPressure,
+  step,
+  TOP,
+} from './engine';
+import { cardsFor, squadFor } from './squads.test-util';
+import type { Attack, Body, Pt } from './types';
+
+const DT = 1 / 60;
+const stop = { x: 0, y: 0 };
+const ahead = { x: 0, y: 1 };
+function open(seed = 'flow', side = 1, defIQ = 0) {
+  const a = setupAttack('build', squadFor('east', 78), squadFor('west', 78), seed, { side, defIQ });
+  kickOff(a);
+  for (const q of a.bodies) if (q.side === 'D') q.stunUntil = 1e6;
+  return a;
+}
+const slot = (a: Attack, key: string) => a.bodies.find((b) => b.slot === key)!;
+const at = (from: Body, q: Body) => ({ x: (q.x - from.x) / dist(q, from), y: (q.y - from.y) / dist(q, from) });
+function run(a: Attack, frames: number, stick: Pt = stop) {
+  for (let n = 0; n < frames && !a.end; n++) step(a, DT, stick);
+}
+function incoming(a: Attack) {
+  const c = ctrlOf(a);
+  const q = slot(a, 'RCM');
+  const dir = at(c, q);
+  expect(pass(a, 'ground', dir, true, q.id)).toBe(true);
+  for (let i = 0; i < 120 && dist(q, a.ball) > 3; i++) step(a, DT, dir);
+  expect(a.ball.flight?.to).toBe(q.id);
+  return { c, q };
+}
+
+describe('Astra passing', () => {
+  it('plays a through ball into the stride on either wing, with a matching preview', () => {
+    for (const side of [-1, 1]) {
+      for (const kind of ['through', 'loftedThrough'] as const) {
+        let count = 0;
+        for (let i = 0; i < 16; i++) {
+          const a = open('in-stride' + i, side);
+          const q = slot(a, 'ST');
+          const start = q.y;
+          q.vy = 5;
+          const dir = at(ctrlOf(a), q);
+          const plan = passPlan(a, 'through', dir)!;
+          expect(plan.to).toBe(q);
+          expect(plan.spot.y).toBeGreaterThan(start + 4);
+          expect(pass(a, kind, dir, true)).toBe(true);
+          expect(a.kick?.lead).toEqual(plan.spot);
+          for (let k = 0; k < 180 && !a.end && a.ball.owner !== q.id; k++) step(a, DT, dir);
+          if (a.ball.owner === q.id && q.y > start + 3) count++;
+        }
+        expect(count).toBeGreaterThanOrEqual(12);
+      }
+    }
+  });
+  it('honours a tapped teammate even if another player overlaps his passing direction', () => {
+    const a = open();
+    const c = ctrlOf(a);
+    const q = slot(a, 'ST');
+    const decoy = slot(a, 'CM');
+    decoy.x = (q.x + c.x) / 2;
+    decoy.y = (q.y + c.y) / 2;
+    expect(pass(a, 'ground', at(c, q), true, c.id)).toBe(false);
+    expect(pass(a, 'ground', at(c, q), true, slot(a, 'GK').id)).toBe(false);
+    expect(pass(a, 'ground', at(c, q), true, q.id)).toBe(true);
+    expect(a.kick?.to).toBe(q.id);
+  });
+  it('sees the gap to the side of a marking defender, keeping the pass in the same channel', () => {
+    const a = open();
+    const q = slot(a, 'ST');
+    const dir = at(ctrlOf(a), q);
+    const before = passPlan(a, 'through', dir)!;
+    const marker = slot(a, 'RCB');
+    marker.x = (a.ball.x + before.spot.x) / 2;
+    marker.y = (a.ball.y + before.spot.y) / 2;
+    marker.stunUntil = 0;
+    const plan = passPlan(a, 'through', dir)!;
+    expect(plan.to).toBe(q);
+    expect(Math.abs(plan.spot.x - before.spot.x)).toBeGreaterThan(1);
+    expect(Math.abs(plan.spot.x - before.spot.x)).toBeLessThan(4);
+  });
+  it('queues exactly one first-time pass for the receiver and releases it from his touch', () => {
+    const a = open();
+    const { c, q } = incoming(a);
+    expect(pass(a, 'ground', at(q, c), true, c.id)).toBe(true);
+    expect(a.kick).toBeNull();
+    expect(a.oneTouch?.by).toBe(q.id);
+    for (let k = 0; k < 45 && !a.kick; k++) step(a, DT, at(q, c));
+    expect(a.kick?.by).toBe(q.id);
+    expect(a.kick?.to).toBe(c.id);
+    expect(a.oneTouch).toBeUndefined();
+    expect(dist(q, a.ball)).toBeLessThan(1);
+    run(a, 10);
+    expect(a.ball.flight?.from).toBe(q.id);
+    expect(a.ball.flight?.to).toBe(c.id);
+    expect(a.events.filter((e) => e === 'one-touch')).toHaveLength(1);
+  });
+  it('never plays a ghost return after a pause, a changed action or an expired buffer', () => {
+    for (const how of ['pause', 'shoot', 'expire', 'new-ball']) {
+      const a = open();
+      const { c, q } = incoming(a);
+      expect(pass(a, 'ground', at(q, c), true, c.id)).toBe(true);
+      if (how === 'pause') cancelQueued(a);
+      if (how === 'expire') a.oneTouch!.expires = a.t;
+      if (how === 'new-ball') a.ball.flight!.at += DT;
+      if (how === 'shoot') {
+        expect(pressShoot(a)).toBe(true);
+        expect(releaseShoot(a, null)).toBe(true);
+      }
+      run(a, 45);
+      expect(a.oneTouch).toBeUndefined();
+      expect(a.events).not.toContain('one-touch');
+    }
+  });
+  it('aims the exit before the pass arrives, staying on the receiving run', () => {
+    const a = open();
+    const { q } = incoming(a);
+    for (let i = 0; i < 90 && a.ball.owner !== q.id; i++) step(a, DT, ahead);
+    expect(a.ball.owner).toBe(q.id);
+    expect(q.fy).toBeGreaterThan(0.95);
+    run(a, 10, ahead);
+    expect(q.vy).toBeGreaterThan(2);
+  });
+  it('sprints into a give-and-go and keeps a non-sprinting passer available for support', () => {
+    for (const sprint of [true, false]) {
+      const a = open();
+      const c = ctrlOf(a);
+      const receiver = slot(a, 'RCM');
+      setSprint(a, sprint);
+      run(a, 18, ahead);
+      a.events.length = 0;
+      const here = c.y;
+      expect(pass(a, 'ground', at(c, receiver), true, receiver.id)).toBe(true);
+      setSprint(a, false);
+      run(a, 8, ahead);
+      if (sprint) {
+        expect(c.run?.y).toBeGreaterThan(here + 10);
+        expect(a.events).toContain('run');
+        expect(a.called).toBe(c.id);
+      } else expect(c.run).toBeNull();
+    }
+  });
+  it('reports a playable meet point with the actual height and pace of the through ball', () => {
+    const a = open();
+    const q = slot(a, 'ST');
+    q.vy = 5;
+    expect(pass(a, 'loftedThrough', at(ctrlOf(a), q), true, q.id)).toBe(true);
+    run(a, 8);
+    const m = meetPoint(a, q)!;
+    expect(m.v).toBeGreaterThan(1);
+    const p = a.path!.find((p) => Math.abs(p.t + a.pathAt - a.t - m.t) < 0.00001)!;
+    expect(m.h).toBe(p.h);
+    expect(m.v).toBe(p.v);
+  });
+  it('uses a skilled first touch to hook a slipping pass without vacuuming in fast or distant balls', () => {
+    function collect(dri: number, speed: number, distance: number) {
+      const a = open('slipping');
+      const q = slot(a, 'RCM');
+      const from = a.ctrl;
+      a.ctrl = q.id;
+      q.p.a.DRI = dri;
+      Object.assign(a.ball, {
+        owner: null,
+        x: q.x,
+        y: q.y + distance,
+        vx: 0,
+        vy: speed,
+        h: 0,
+        vh: 0,
+        flight: { kind: 'ground', from, to: q.id, at: a.t },
+      });
+      run(a, 1);
+      return a.ball.owner === q.id;
+    }
+    expect(collect(95, 5, 0.85)).toBe(true);
+    expect(collect(45, 5, 0.85)).toBe(false);
+    expect(collect(95, 14, 0.65)).toBe(false);
+    expect(collect(95, 5, 1.05)).toBe(false);
+  });
+});
+
+describe('Astra touch commands', () => {
+  it('requires a clear direction and distance and ignores taps, drag drift, slow cuts and diagonals', () => {
+    for (const mate of [false, true]) {
+      expect(fieldGesture(9, 5, 90, mate)).toBeNull();
+      expect(fieldGesture(44, -4, 125, mate)).toBeNull();
+      expect(fieldGesture(-62, 2, 440, mate)).toBeNull();
+      expect(fieldGesture(81, -80, 200, mate)).toBeNull();
+      expect(fieldGesture(1, 95, 120, mate)).toBeNull();
+      expect(fieldGesture(2, -107, 920, mate)).toBeNull();
+      expect(fieldGesture(-72, 14, 135, mate)).toBe('cut');
+      expect(fieldGesture(-38, -77, 168, mate)).toBe(mate ? 'run' : 'drive');
+    }
+    expect(fieldGesture(7, -45, 122, false)).toBeNull();
+    expect(fieldGesture(7, -45, 122, true)).toBe('run');
+  });
+  it('calls one angled run, rejects spam, checks the offside line, then releases the runner', () => {
+    for (const side of [-1, 1]) {
+      const a = open('slope', side);
+      const q = slot(a, 'ST');
+      const line = offsideLine(a);
+      q.y = line - 2.5;
+      const x = q.x;
+      expect(callRun(a, a.ctrl)).toBe(false);
+      expect(callRun(a, slot(a, 'GK').id)).toBe(false);
+      expect(callRun(a, q.id, side * 0.45)).toBe(true);
+      expect((q.run!.x - x) * side).toBeGreaterThan(5);
+      expect(callRun(a, slot(a, 'CM').id)).toBe(false);
+      run(a, 66);
+      expect((q.x - x) * side).toBeGreaterThan(2);
+      expect(q.y).toBeLessThanOrEqual(line + 0.15);
+      const next = slot(a, 'CM');
+      expect(callRun(a, next.id)).toBe(true);
+      expect(q.run).toBeNull();
+    }
+  });
+  it('finds a requested run on neutral THRU and respects a different direction or a cancelled call', () => {
+    for (const side of [-1, 1]) {
+      const a = open('target', side);
+      const c = ctrlOf(a);
+      const forward = slot(a, 'ST');
+      const wide = slot(a, 'LW');
+      expect(callRun(a, wide.id)).toBe(true);
+      expect(passPlan(a, 'through', null)?.to).toBe(wide);
+      expect(passPlan(a, 'through', at(c, forward))?.to).toBe(forward);
+      cancelQueued(a);
+      expect(a.called).toBeUndefined();
+      run(a, 32);
+      expect(callRun(a, wide.id)).toBe(true);
+      expect(pass(a, 'through', null, true)).toBe(true);
+      expect(a.kick?.to).toBe(wide.id);
+      expect(a.called).toBeUndefined();
+    }
+  });
+  it('plants before the cut, costs stamina, recovers and stays player controlled', () => {
+    for (const side of [-1, 1] as const) {
+      const a = open();
+      const q = ctrlOf(a),
+        x = q.x;
+      expect(cutWithBall(a, side)).toBe(true);
+      expect(a.stamina).toBeLessThan(0.9);
+      run(a, 3, ahead);
+      expect((q.x - x) * side).toBeLessThan(0);
+      run(a, 17, ahead);
+      expect((q.x - x) * side).toBeGreaterThan(0.24);
+      expect(a.cut).toBeUndefined();
+      expect(cutWithBall(a, side)).toBe(false);
+      run(a, 68);
+      expect(cutWithBall(a, side)).toBe(true);
+      cancelQueued(a);
+      a.stamina = 0.09;
+      run(a, 2);
+      expect(a.cut).toBeUndefined();
+      expect(pressDrive(a)).toBe(false);
+    }
+  });
+  it('makes a green power strike faster, slower to load and less forgiving than a normal shot', () => {
+    function shot(drive: boolean) {
+      const a = open();
+      expect(drive ? pressDrive(a) : pressShoot(a)).toBe(true);
+      const { top, green } = a.meter!;
+      expect(cutWithBall(a, 1)).toBe(false);
+      expect(callRun(a, slot(a, 'ST').id)).toBe(false);
+      a.used = a.clock - 0.1;
+      run(a, Math.ceil(top / DT));
+      expect(releaseShoot(a, { x: 0.55, y: -0.45 }, a.t - top)).toBe(true);
+      const s = a.strike!.info;
+      expect(s.greened).toBe(true);
+      expect(!!s.driven).toBe(drive);
+      return { top, green, speed: s.speed, cone: s.cone, stamina: a.stamina };
+    }
+    const normal = shot(false),
+      driven = shot(true);
+    expect(driven.top).toBeGreaterThan(normal.top + 0.1);
+    expect(driven.green).toBeLessThan(normal.green);
+    expect(driven.speed).toBeGreaterThan(normal.speed * 1.09);
+    expect(driven.cone).toBeGreaterThan(normal.cone);
+    expect(driven.stamina).toBeLessThan(normal.stamina);
+  });
+  it('leaves set pieces to their existing aiming, crossing and bend controls', () => {
+    for (const kind of ['corner', 'freekick', 'penalty'] as const) {
+      const a = setupAttack(kind, squadFor('east', 78), squadFor('west', 78), kind);
+      kickOff(a);
+      expect(callRun(a, 1)).toBe(false);
+      expect(cutWithBall(a, 1)).toBe(false);
+      expect(pressDrive(a)).toBe(false);
+      expect(pressShoot(a)).toBe(kind !== 'corner');
+    }
+  });
+});
+
+describe('Astra finishing and defensive reads', () => {
+  it('turns a glancing tackle into a live race, clearing the dribbler’s charged shot', () => {
+    const a = open('poke');
+    const c = ctrlOf(a);
+    const d = slot(a, 'RCB');
+    d.stunUntil = 0;
+    d.x = c.x;
+    d.y = c.y + 0.95;
+    d.commit = 0;
+    expect(pressShoot(a)).toBe(true);
+    a.rand = () => tackleWin(d.p, c.p, false, a.defIQ);
+    run(a, 1);
+    expect(a.events).toContain('poke');
+    expect(a.end).toBeNull();
+    expect(a.meter).toBeNull();
+    expect(a.ball.flight?.kind).toBe('clear');
+    expect(a.ball.last).toBe(d.id);
+    expect(a.ball.owner).toBeNull();
+    expect(Math.hypot(a.ball.vx, a.ball.vy)).toBeGreaterThan(4);
+    expect(releaseShoot(a, null)).toBe(false);
+    run(a, 2);
+    expect(a.ctrl).toBe(c.id);
+    expect(a.ball.owner).toBeNull();
+    const teammate = slot(a, 'CM');
+    teammate.x = a.ball.x;
+    teammate.y = a.ball.y + 0.35;
+    run(a, 1);
+    expect(a.ball.owner).toBe(teammate.id);
+    expect(a.ctrl).toBe(teammate.id);
+    expect(a.lastShot).toBeNull();
+  });
+  it('cushions a late press before charging under control', () => {
+    const a = open();
+    const { q } = incoming(a);
+    while (dist(q, a.ball) > 1.35 && a.ball.flight && a.t < 3) run(a, 1);
+    expect(pressShoot(a)).toBe(true);
+    expect(a.meter?.first).toBe(true);
+    run(a, 10);
+    expect(a.ball.owner).toBe(q.id);
+    expect(a.meter?.first).toBe(false);
+    expect(a.meter?.top).toBe(TOP);
+    expect(a.strike).toBeNull();
+  });
+  it('drops held, released and cushioned shots on broken passes or a change of control', () => {
+    for (const kind of ['held', 'released', 'heavy', 'lost']) {
+      const a = open();
+      const { q } = incoming(a);
+      expect(pressShoot(a)).toBe(true);
+      if (kind === 'released') expect(releaseShoot(a, null)).toBe(true);
+      if (kind === 'heavy') {
+        a.rand = () => 0.999;
+        a.ball.x = q.x;
+        a.ball.y = q.y - 0.56;
+        a.ball.vx = 0;
+        a.ball.vy = 21;
+        run(a, 1);
+        expect(a.events).toContain('heavy-touch');
+      } else if (kind === 'lost') {
+        a.ball.owner = null;
+        a.ball.flight = null;
+        a.meter!.first = false;
+        expect(releaseShoot(a, null)).toBe(false);
+      } else a.ball.flight!.at += 0.2;
+      run(a, 20);
+      expect(a.meter).toBeNull();
+      expect(a.first).toBeNull();
+      expect(a.strike).toBeNull();
+      expect(a.lastShot).toBeNull();
+    }
+  });
+  it('distinguishes a beaten marker, a recovering marker and a real shot block', () => {
+    const a = open();
+    const c = ctrlOf(a);
+    const marker = slot(a, 'RCB');
+    marker.x = c.x;
+    marker.y = c.y + 1;
+    expect(shotPressure(a, c)).toBe(0);
+    marker.stunUntil = 0;
+    const block = shotPressure(a, c);
+    marker.y = c.y - 1;
+    const recovery = shotPressure(a, c);
+    expect(block).toBeGreaterThan(0.7);
+    expect(recovery).toBeGreaterThan(0);
+    expect(recovery).toBeLessThan(block * 0.4);
+  });
+  it('assigns separate press and cover roles with finite reads that speed up with DEF and level', () => {
+    function read(def: number, defIQ: number) {
+      const a = open('read', 1, defIQ);
+      for (const b of a.bodies)
+        if (b.side === 'D') {
+          b.p.a.DEF = def;
+          b.stunUntil = 0;
+        }
+      run(a, 1, ahead);
+      const first = a.press!;
+      expect(first.close).toBeGreaterThan(-1);
+      expect(first.cover).toBeGreaterThan(-1);
+      expect(first.close).not.toBe(first.cover);
+      run(a, 2, { x: 1, y: 0 });
+      expect(a.press).toBe(first);
+      run(a, 19);
+      expect(a.press).not.toBe(first);
+      return first.until - first.at;
+    }
+    expect(read(90, 1)).toBeLessThan(read(90, -0.5));
+    expect(read(90, 0)).toBeLessThan(read(60, 0));
+  });
+  it('keeps online simulation identical from both seats and isolates the solo rival', () => {
+    const a = squadFor('east', 78),
+      b = squadFor('west', 78);
+    const key = 'solo-ladder';
+    for (const online of [false, true])
+      for (const rival of [false, true]) {
+        const skill = 0.45,
+          defIQ = -0.5;
+        const level = rival && !online ? rivalLevel(skill, defIQ) : { skill, defIQ };
+        const result = aiProgressFor(a, b, key, skill, defIQ, { rival, online });
+        expect(result).toEqual(aiProgress(a, b, key, level.skill, level.defIQ));
+      }
+    expect(rivalLevel(0.45, -0.5).skill).toBeLessThan(rivalLevel(0.68, 0).skill);
+    expect(rivalLevel(0.68, 0).skill).toBeLessThan(rivalLevel(0.88, 1).skill);
+  });
+});
+
+describe('Astra squads', () => {
+  it('uses the correct winger and supporting fullback on each wing without duplicate players', () => {
+    const us = squadFor('wide-us', 80),
+      them = squadFor('wide-them', 78);
+    for (const side of [1, -1]) {
+      const a = setupAttack('wide', us, them, 'wing', { side });
+      const carrier = ctrlOf(a);
+      expect(carrier.p.id).toBe(us.fwd[side === 1 ? 0 : 2].id);
+      expect((carrier.x - 34) * side).toBeLessThan(-15);
+      expect(slot(a, 'LB').p.id).toBe(us.def[side === 1 ? 0 : 3].id);
+      expect(slot(a, 'RB').p.id).toBe(them.def[side === 1 ? 3 : 0].id);
+      expect(new Set(a.bodies.map((q) => q.p.id)).size).toBe(a.bodies.length);
+      kickOff(a);
+      const striker = slot(a, 'ST');
+      // Make a target in the box and keep him onside before hitting the cross.
+      striker.y = PL - 11;
+      slot(a, 'RCB').y = PL - 7;
+      run(a, 6);
+      expect(pass(a, 'lofted', at(carrier, striker), true, striker.id)).toBe(true);
+      run(a, 9);
+      expect(a.ball.flight?.kind).toBe('cross');
+      expect(a.ball.vx * side).toBeGreaterThan(0);
+    }
+  });
+  it('varies the seeded counter while keeping the same opening on both devices', () => {
+    const shape = (i: number) =>
+      setupAttack('counter', squadFor('same', 83), squadFor('other', 77), 'flank' + i, { side: 1 }).bodies.map((b) => [
+        b.x,
+        b.y,
+        b.vx,
+        b.vy,
+        b.p.id,
+      ]);
+    expect(shape(4)).toEqual(shape(4));
+    expect(shape(4)).not.toEqual(shape(7));
+  });
+  it('accepts older Ultimate Team cards with missing ratings and unchanged collectible identities', () => {
+    const cards = cardsFor('old-save', 72);
+    const promo = cards.find((c) => c.pos[0] === 'W')!;
+    promo.ovr = 107;
+    promo.attrs.PAC = 108;
+    promo.attrs.DRI = 103;
+    const older = cards.find((c) => c.pos[0] === 'CM')!;
+    older.ht = null;
+    older.num = null;
+    delete older.attrs.PAS;
+    delete older.attrs.DRI;
+    const saved = JSON.stringify(cards);
+    const player = cardPlayer(older);
+    expect(player.id).toBe([older.pid, older.season, older.fr].join(':'));
+    expect(player.a.PAS).toBe(60);
+    expect(player.ht).toBe(181);
+    expect(Number.isFinite(agility(player) + receivingSpeed(player, 20, false))).toBe(true);
+    const squad = cardSquad(cards, { name: 'old', abbr: 'OLD', c1: '#222222', c2: '#ffffff' });
+    const rival = squadFor('other', 82);
+    const winger = squad.fwd.find((p) => p.id === cardPlayer(promo).id)!;
+    expect(winger.ovr).toBe(107);
+    expect(winger.a.DRI).toBe(103);
+    const a = setupAttack('wide', squad, rival, 'saved-squad');
+    kickOff(a);
+    run(a, 120, ahead);
+    expect(a.bodies.every((q) => Number.isFinite(q.x + q.y + q.vx + q.vy))).toBe(true);
+    expect(JSON.stringify(cards)).toBe(saved);
+  });
+  it('gives a ten-point advantage in a tackling duel without deciding every challenge', () => {
+    const d = cardPlayer(cardsFor('def', 72)[2]);
+    const c = cardPlayer(cardsFor('att', 72)[9]);
+    d.a.DEF = 88;
+    d.a.PHY = 78;
+    c.a.DRI = c.a.PHY = 78;
+    const chance = tackleWin(d, c, false, 0);
+    expect(chance).toBeGreaterThan(0.55);
+    expect(chance).toBeLessThan(0.75);
+    expect(tackleWin(d, c, true, 0)).toBeGreaterThan(chance);
+  });
+});
+
+describe('Astra footwork', () => {
+  it('uses DRI to plant quickly on a cut without making reverse input instantaneous', () => {
+    function reverse(dri: number) {
+      const a = open();
+      const b = ctrlOf(a);
+      b.p.a.DRI = dri;
+      run(a, 60, ahead);
+      const before = b.y;
+      let n = 0;
+      while (b.vy > 0 && n++ < 60) step(a, DT, { x: 0, y: -1 });
+      return { ms: n * 1000 * DT, d: b.y - before };
+    }
+    const stiff = reverse(50),
+      elite = reverse(95);
+    expect(elite.ms).toBeGreaterThan(110);
+    expect(elite.ms).toBeLessThan(250);
+    expect(stiff.ms).toBeGreaterThan(elite.ms + 50);
+    expect(elite.d).toBeLessThan(stiff.d);
+  });
+  it('sprinting exposes the ball more than a gentle dribble', () => {
+    function carry(sprinting: boolean) {
+      const a = open();
+      const q = ctrlOf(a);
+      setSprint(a, sprinting);
+      let longest = 0;
+      for (let n = 0; n < 95; n++) {
+        step(a, DT, ahead);
+        longest = Math.max(longest, dist(q, a.ball));
+      }
+      return longest;
+    }
+    expect(carry(true)).toBeGreaterThan(carry(false) + 0.2);
+  });
+  it('ends a dribble over the byline and counts a carried ball across the open goal line', () => {
+    for (const x of [34, 17]) {
+      const a = open();
+      const c = ctrlOf(a);
+      c.y = PL - 0.9;
+      c.x = x;
+      a.ball.x = x;
+      a.ball.y = c.y + 0.35;
+      run(a, 40, ahead);
+      expect(a.end?.kind).toBe(x === 34 ? 'G' : 'W');
+    }
+  });
+  it('counts the second deepest defender at level y and never behind halfway', () => {
+    const a = open();
+    for (const b of a.bodies) if (b.side === 'D') b.y = 35;
+    expect(offsideLine(a)).toBe(PL / 2);
+    slot(a, 'RCB').y = 83;
+    slot(a, 'LCB').y = 83;
+    expect(offsideLine(a)).toBe(83);
+  });
+});

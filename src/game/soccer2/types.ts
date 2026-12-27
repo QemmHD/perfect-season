@@ -131,18 +131,23 @@ export interface Ball {
     at: number;
     bounces?: number;
     /** Where to meet this pass on the run. Still a real flight that defenders can cut out. */
-    lead?: Pt & { at: number };
+    lead?: Pt & { at: number; h: number; v: number };
   };
 }
 
 /** SHOOT held: the power meter. top is where the green slice sits (seconds after the press). */
 export interface Meter {
+  /** A receiver can be beaten to the pass. Never transfer the charge to another player. */
+  by: number;
+  flightAt?: number;
   t0: number;
   top: number;
   /** half-width of the green, seconds */
   green: number;
   /** a first-time shot or header on an arriving ball */
   first: boolean;
+  /** A long strike started by a deliberate upward pitch gesture. */
+  driven?: boolean;
   /** aim assist's target while SHOOT is held (aim space: x -1..1 across, y -1 low..1 high) */
   assist?: Pt;
   /** the person's aim while SHOOT is held (the drag on SHOOT; null: assist) */
@@ -157,6 +162,7 @@ export interface ShotInfo {
   off: number;
   power: number;
   speed: number;
+  driven?: boolean;
   /** the aimed point in the goal mouth (x across, h up) */
   aim: { x: number; h: number };
   /** where it actually crosses the goal line (x, h), when it gets there */
@@ -206,7 +212,21 @@ export interface Attack {
   /** a shot waiting to be struck: the leg swings, the ball goes at `at` */
   strike: null | { at: number; by: number; vx: number; vy: number; vh: number; curl: number; dip: number; info: ShotInfo };
   /** a pass waiting to be struck */
-  kick: null | { at: number; by: number; to: number | null; kind: PassKind | 'cross' | 'throw'; vx: number; vy: number; vh: number; curl: number; lead?: Pt; /** a person's lofted through ball (THRU held; render only) */ loftedThrough?: true };
+  kick: null | {
+    at: number;
+    by: number;
+    to: number | null;
+    kind: PassKind | 'cross' | 'throw';
+    vx: number;
+    vy: number;
+    vh: number;
+    curl: number;
+    lead?: Pt;
+    /** Lock a person's sprint-pass intent at release, before the kicking animation. */
+    exchange?: boolean;
+    /** A person's lofted through ball (THRU held, render only). */
+    loftedThrough?: true;
+  };
   /** the free ball's predicted path (a point every 1/30 s), for runs onto it and the keeper */
   path: { t: number; x: number; y: number; h: number; v: number }[] | null;
   /** when that path starts (attack time) */
@@ -218,7 +238,7 @@ export interface Attack {
   /** the keeper's read of a shot: when he goes, from where, to where */
   gkPlan: null | { react: number; x0: number; tx: number; th: number; at: number; y0?: number; ty?: number };
   /** a first-time hit let go before the ball arrived */
-  first: null | { off: number; greened: boolean; power: number; aim: Pt | null; green: number };
+  first: null | { by: number; flightAt: number; off: number; greened: boolean; power: number; aim: Pt | null; green: number };
   /** the set-piece taker */
   taker: number | null;
   /** who struck the last shot */
@@ -240,6 +260,12 @@ export interface Attack {
   press?: { by: number; until: number; close: number; cover: number; x: number; y: number; vx: number; vy: number; at: number };
   /** Next look for an off-ball runner. */
   scanAt?: number;
+  /** Short planted change of direction, with a stamina cost and a recovery beat. */
+  cut?: { at: number; by: number; side: 1 | -1 };
+  cutReady?: number;
+  callReady?: number;
+  /** Man requested by a swipe or give-and-go. A directionless THRU looks for him first. */
+  called?: number;
   /** a penalty's keeper told which way to go (a person keeping in a shootout): -1 left, 0 stay, 1 right */
   guess?: number;
   /** restarts earned in this attack (R-2: a corner off a defender or a parry, a quick throw-in), at

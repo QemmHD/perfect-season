@@ -7,6 +7,7 @@
 //  - Ultimate Team cards → elevens: the card's own face stats
 //  - a level match's shootout both phones agree on, and the kits.
 import { pitchForm } from './draft-form';
+import { rivalLevel } from './autopilot';
 import { blendGrade } from '../draft-form';
 import { teamOf } from '../../data/teams';
 import { hashString, rng } from '../../engine/rng';
@@ -192,11 +193,15 @@ export interface SimFor {
 
 /**
  * The one door to the AI's simulations (Claude 2026-11-10, studio overhaul soccer-1): the Arcade's
- * AI attacks, takeovers and SIM, and Ultimate Team's simBoth all call it. Today it plays exactly as
- * aiProgress, whoever it is for. Online, phone A works out B's attacks as the rival's while B works
+ * AI attacks, takeovers and SIM, and Ultimate Team's simBoth all call it. Only the offline opponent
+ * uses rivalLevel. Online, phone A works out B's attacks as the rival's while B works
  * out the same attacks as its own, so anything that reads `ctx` (the solo difficulty ladder) must
  * apply only when !ctx.online, or the two phones disagree on the score. agreement.test.ts holds it.
  */
-export function aiProgressFor(attack: Squad, defense: Squad, seed: string, skill: number, defIQ: number, _ctx: SimFor) {
+export function aiProgressFor(attack: Squad, defense: Squad, seed: string, skill: number, defIQ: number, ctx: SimFor) {
+  if (ctx.rival && !ctx.online) {
+    const rival = rivalLevel(skill, defIQ);
+    return aiProgress(attack, defense, seed, rival.skill, rival.defIQ);
+  }
   return aiProgress(attack, defense, seed, skill, defIQ);
 }
