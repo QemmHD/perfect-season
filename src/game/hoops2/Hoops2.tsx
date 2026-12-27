@@ -337,6 +337,7 @@ export function Hoops2({
   const replayRef = useRef<Replay<Snap> | null>(null);
   /** where the dribble was in its beat last frame (the bounce sounds as it hits the floor) */
   const lastBeat = useRef(1);
+  const lastSqueak = useRef(-Infinity);
   const releaseClock = useRef<StepClock | null>(null);
   const [replaying, setReplaying] = useState(false);
 
@@ -433,9 +434,16 @@ export function Hoops2({
   /** Juice (render only): sweat at the rim, confetti, the camera's kick and hit-stop. */
   const juiceAt = (cx: number, cz: number, h: number) => renderer.screenOf(cx, cz, h);
   const handleEvents = (p: Possession) => {
+    if (!p.events.length) return;
     const fx = fxRef.current;
     const J = fx.juice!;
     const nowMs = performance.now();
+    // A crossover and stumble can share a beat. One shoe cue is enough.
+    const squeak = () => {
+      if (nowMs - lastSqueak.current < 160) return;
+      lastSqueak.current = nowMs;
+      sfx.squeak();
+    };
     for (const e of p.events) {
       if (e === 'release-green') {
         J.hitStop('green', nowMs);
@@ -509,7 +517,7 @@ export function Hoops2({
         sfx.whoosh();
         say('LOB!', 'plain', 600);
       } else if (e === 'catch' || e === 'oop-catch') sfx.catch();
-      else if (e === 'jab-go' || e === 'rise' || e.startsWith('cut:')) sfx.squeak();
+      else if (e === 'jab-go' || e === 'cross-plant' || e === 'rise' || e.startsWith('cut:')) squeak();
       else if (e === 'release-green') {
         sfx.coin();
         vibrate(15);
@@ -551,13 +559,13 @@ export function Hoops2({
         shake(6);
       } else if (e.startsWith('ankles:')) {
         slowUntil.current = Math.max(slowUntil.current, performance.now() + 650);
-        sfx.squeak();
+        squeak();
         sfx.ooh();
         crowd.swell(0.9);
         fx.crowd = 1;
         say('ANKLES BROKEN!', 'big', 1100);
       } else if (e.startsWith('shook:')) {
-        sfx.squeak();
+        squeak();
         say('SHOOK HIM', 'good', 700);
       } else if (e.startsWith('blocked:')) {
         slowUntil.current = Math.max(slowUntil.current, performance.now() + 500);
@@ -1162,7 +1170,7 @@ export function Hoops2({
           />
           <ul className="ps-hud-help">
             <li>
-              <b>LEFT THUMB</b> push past the ring to sprint · jab sideways then cut across for a quick first step
+              <b>LEFT THUMB</b> push past the ring to sprint · jab then cut back · steer a crossover toward the rim to drive
             </li>
             <li>
               <b>SHOOT</b> hold and release at the top · tap to fake ·{' '}

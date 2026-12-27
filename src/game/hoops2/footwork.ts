@@ -51,6 +51,48 @@ export function launchAccel(b: Body, at: number, x: number, z: number): number {
   return 1 + (plant ? 0.53 + quick * 1.52 : 0.2 + quick * 0.83) * (1 - age / 0.23);
 }
 
+/** Aim the cross at the far hip. Starting a move doesn't erase incoming
+ * momentum. A hard reversal takes a few more steps than going with it. */
+export function loadCross(b: Body, rim: Pt, side: number, top: number) {
+  const quick = grade(0.72 * b.p.hnd + 0.28 * b.p.acc) * (0.68 + 0.32 * b.energy);
+  b.probe = undefined;
+  b.crossPlant = { ...rim, side, top, accel: 117 + 130 * quick };
+}
+
+/** The push-off is the first step moving to the swiped side. From there
+ * the left thumb can turn that lateral burst downhill. Approach the new
+ * velocity as one vector so diagonal cuts get no extra acceleration. */
+export function stepCross(b: Body, t: number, dt: number, stick: Pt | null): boolean {
+  const c = b.crossPlant;
+  if (!c) return false;
+  if ((b.contactAt ?? -1) >= b.actAt) {
+    // Keep the velocity that contact left. No second push through a defender.
+    b.crossPlant = undefined;
+    return false;
+  }
+  const aim = stick ? clamp((stick.cx * c.cx + stick.cz * c.cz - 0.15) / 0.85, 0, 1) : 0;
+  const turn = c.pushAt === undefined ? 0 : clamp((t - c.pushAt - 0.045) / 0.115, 0, 1);
+  const forward = 0.33 + 0.58 * aim * turn;
+  const across = c.side * Math.sqrt(1 - forward * forward);
+  const dx = c.top * (c.cx * forward - c.cz * across) - b.vx;
+  const dz = c.top * (c.cz * forward + c.cx * across) - b.vz;
+  const amount = Math.min(1, (c.accel * dt) / Math.max(0.001, Math.sqrt(dx * dx + dz * dz)));
+  b.vx += dx * amount;
+  b.vz += dz * amount;
+  if (c.pushAt !== undefined || (b.vz * c.cx - b.vx * c.cz) * c.side <= 0) return false;
+  c.pushAt = t;
+  return true;
+}
+
+/** Can he chop his steps and jump? Only the component running across
+ * the shooter matters here. A fast straight closeout can still jump. */
+export function flyByTime(d: Body, dx: number, dz: number, distance: number): number {
+  const control = grade(0.75 * d.p.prd + 0.25 * d.p.acc);
+  const lateral = Math.abs(d.vx * dz - d.vz * dx) / Math.max(distance, 0.1);
+  if (lateral <= 8.2 + 3.3 * control) return 0;
+  return 0.235 - 0.065 * control;
+}
+
 /** Two physical strides. Show the ball across the lane, then plant and
  * cross back to the chosen side. Take the second step once, keeping the
  * momentum lost against a set chest on the first step. */

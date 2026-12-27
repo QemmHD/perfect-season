@@ -21,7 +21,7 @@
 // `box.ts` builds per-player lines from them.
 import { badgeMult, badgeTier } from './badges';
 import { leadCut, spread } from './spacing';
-import { contactStop, firstStep, launchAccel, plantEuro, shiftAdvantage } from './footwork';
+import { contactStop, firstStep, flyByTime, launchAccel, loadCross, plantEuro, shiftAdvantage, stepCross } from './footwork';
 import type { Act, Body, Contest, EndKind, Hooper, Meter, Possession, Pt, Scheme, ShotKind } from './types';
 
 export const RIM: Pt = { cx: 41.75, cz: 0 };
@@ -98,6 +98,7 @@ function body(idx: number, side: 'O' | 'D', p: Hooper, at: Pt, mark: number, ene
     lastMoveAt: undefined,
     probe: undefined,
     launchAt: undefined,
+    crossPlant: undefined,
     euroPlant: undefined,
     winded: false,
     contactWith: undefined,
@@ -217,6 +218,7 @@ function unit(v: Pt): Pt {
 
 function act(b: Body, a: Act, t: number) {
   if (b.act !== a) {
+    if (b.act === 'cross') b.crossPlant = undefined;
     b.act = a;
     b.actAt = t;
   }
@@ -622,7 +624,7 @@ function rise(p: Possession, b: Body) {
     }
     delete m.gather;
   }
-  const before = { at: p.t, vx: b.vx, vz: b.vz, act: b.act, actAt: b.actAt };
+  const before = { at: p.t, vx: b.vx, vz: b.vz, act: b.act, actAt: b.actAt, crossPlant: b.crossPlant };
   act(b, 'shoot', p.t);
   b.loadTime = provisional && m ? clamp(p.t - m.t0, 0, m.top * 0.65) : 0;
   b.vh = 12.5;
@@ -639,7 +641,10 @@ function rise(p: Possession, b: Body) {
   const inFront = dx * rim.cx + dz * rim.cz > -0.55;
   const runningAway = cd.vx * dx + cd.vz * dz > 3.5 * r;
   const reach = 2.84 + 0.97 * rate(cd.p.prd) + 0.33 * rate(cd.p.vrt) + 0.56 * p.defIQ;
-  const goes = r < reach && p.t >= cd.stunUntil && cd.h === 0 && inFront && !runningAway;
+  const near = r < reach && p.t >= cd.stunUntil && cd.h === 0 && inFront && !runningAway;
+  const drift = near ? flyByTime(cd, dx, dz, r) : 0;
+  if (m && drift) m.flyBy = { def: cd.idx, recoverAt: p.t + drift };
+  const goes = near && !drift;
   // a person's gather: remember what the rise changed, so a tap heard a few frames late is still a pump fake
   if (provisional && m) m.rose = { ...before, def: goes ? cd.idx : null, dh: cd.h, dvh: cd.vh, dvx: cd.vx, dvz: cd.vz, dAct: cd.act, dActAt: cd.actAt };
   if (goes) {
@@ -674,6 +679,7 @@ export function unrise(p: Possession, within = UNRISE_S): boolean {
   b.vz = r.vz;
   b.act = r.act;
   b.actAt = r.actAt;
+  b.crossPlant = r.crossPlant;
   if (r.def !== null) {
     const d = p.bodies[r.def];
     d.h = r.dh;
@@ -1085,11 +1091,8 @@ export function crossover(p: Possession, dir: number) {
   h.lastMoveAt = p.t;
   const r = p.rand;
   const toRim = unit({ cx: RIM.cx - h.cx, cz: RIM.cz - h.cz });
-  // a burst across his man
+  loadCross(h, toRim, dir, topSpeed(h, true));
   const side = { cx: -toRim.cz * dir, cz: toRim.cx * dir };
-  const burst = topSpeed(h, true) * 0.95;
-  h.vx = side.cx * burst + toRim.cx * burst * 0.35;
-  h.vz = side.cz * burst + toRim.cz * burst * 0.35;
   const def = p.bodies.find((d) => d.side === 'D' && d.mark === h.idx);
   if (!def || dist(def, h) > 6) return;
   const edge = (h.p.hnd - def.p.prd) / 100;
@@ -1409,7 +1412,9 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
         else if (b.euroPlant) b.euroPlant = undefined;
         const moveDuration = b.act === 'cross' ? 0.28 : b.act === 'stepback' ? 0.3 : b.act === 'spin' ? 0.38 : b.act === 'euro' ? 0.34 : b.act === 'pump' ? PUMP_T : 0;
         const movingSkill = moveDuration > 0 && t - b.actAt < moveDuration;
+        if (b.crossPlant && movingSkill && stepCross(b, t, dt, s)) p.events.push('cross-plant');
         if (!movingSkill) {
+          if (b.crossPlant) b.crossPlant = undefined;
           if (handler && !p.meter && firstStep(b, RIM, t, s, mag)) p.events.push('jab-go');
           const a = accelOf(b) * dt * (handler ? launchAccel(b, t, want.x, want.z) : 1);
           b.vx += clamp(want.x - b.vx, -a, a);
@@ -1828,7 +1833,11 @@ function defend(p: Possession, b: Body, handler: Body | null, ballAt: Pt, inside
     b.vz *= drift;
   } else {
     const landing = b.act === 'contest' || b.act === 'block' ? 0.72 + 0.23 * rate(b.p.acc) : 1;
-    steer(b, target.cx, target.cz, topSpeed(b, false) * (closing ? 1.12 : onBall ? footspeed : 0.94) * (beaten ? 0.92 : 1) * landing, dt);
+    // A lateral sprint carries through the shot. He can still steer and
+    // contest on the ground. Help defenders retain their full closeout.
+    const fly = p.meter?.flyBy;
+    const plant = fly?.def === b.idx && t < fly.recoverAt ? 0.24 : 1;
+    steer(b, target.cx, target.cz, topSpeed(b, false) * (closing ? 1.12 : onBall ? footspeed : 0.94) * (beaten ? 0.92 : 1) * landing, dt * plant);
   }
   move(b, dt);
   if (b.act === 'contest' || b.act === 'block' || b.act === 'stumble' || b.act === 'rebound') {

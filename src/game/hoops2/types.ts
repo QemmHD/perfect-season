@@ -116,6 +116,8 @@ export interface Body {
   /** Short first-step read, then the outside foot used to change direction. */
   probe?: { at: number; side: number };
   launchAt?: number;
+  /** Rim axis when the swipe began. A live stick can bend the exit after the plant. */
+  crossPlant?: Pt & { side: number; top: number; accel: number; pushAt?: number };
   /** Direction on entry to the euro, held until its second step. */
   euroPlant?: Pt & { side: number };
   /** An exhausted sprint needs a short recovery before it can restart. */
@@ -164,6 +166,8 @@ export interface Meter {
   room?: number;
   /** Unsettled step-back at the gather. Clears on the next shot. */
   retreat?: number;
+  /** The nearest closeout couldn't jump while sprinting across the release. */
+  flyBy?: { def: number; recoverAt: number };
   /** the result once released: -1 very early .. 1 very late, and whether it was green */
   off?: number;
   greened?: boolean;
@@ -178,7 +182,7 @@ export interface Meter {
   gatherAt?: number;
   /** (nba-2 fix) what a provisional gather's rise changed, so a tap whose lift arrives a frame or
    * three after the rise can still be taken back into a pump fake (`unrise`) */
-  rose?: { at: number; vx: number; vz: number; act: Act; actAt: number; def: number | null; dh: number; dvh: number; dvx: number; dvz: number; dAct: Act; dActAt: number };
+  rose?: { at: number; vx: number; vz: number; act: Act; actAt: number; crossPlant?: Body['crossPlant']; def: number | null; dh: number; dvh: number; dvx: number; dvz: number; dAct: Act; dActAt: number };
 }
 
 export interface BallFlight {

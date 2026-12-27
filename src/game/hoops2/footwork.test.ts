@@ -17,6 +17,7 @@ import {
   RIM,
   step,
   stepback,
+  unrise,
 } from './engine';
 import { contactStop } from './footwork';
 import { synthSquad } from './harness';
@@ -84,6 +85,63 @@ describe('Astra • movement and contact', () => {
     };
     expect(attack(-15)).toBeGreaterThan(0);
     expect(attack(15)).toBe(0);
+  });
+
+  it('brakes on a moving crossover, plants once and steers from either hand', () => {
+    function cut(side: number, hnd: number, drive: boolean) {
+      const { p, h } = open();
+      h.p.hnd = hnd;
+      h.vz = -14 * side;
+      crossover(p, side);
+      expect(h.vz).toBe(-14 * side);
+      for (let k = 0; k < 16; k++) {
+        const from = { cx: h.cx, cz: h.cz };
+        // Start steering after seeing the plant, not at the instant of the swipe.
+        step(p, DT, drive && k >= 6 ? { cx: 1, cz: 0 } : null, false);
+        expect(dist(from, h)).toBeLessThan(0.4);
+        if (!k) expect(h.cz * side).toBeLessThan(0);
+      }
+      const exit = { forward: h.cx, across: h.cz * side, at: h.crossPlant!.pushAt! };
+      expect(exit.across).toBeGreaterThan(1);
+      crossover(p, -side);
+      step(p, DT, null);
+      expect(h.crossPlant).toBeUndefined();
+      expect(p.events.filter((e) => e === 'cross-plant')).toHaveLength(1);
+      return exit;
+    }
+    const wide = cut(1, 90, false);
+    const turn = cut(1, 90, true);
+    expect(turn).toEqual(cut(-1, 90, true));
+    expect(turn.forward).toBeGreaterThan(wide.forward + 0.8);
+    expect(wide.across).toBeGreaterThan(turn.across + 0.5);
+    expect(cut(1, 55, false).at).toBeGreaterThan(wide.at);
+  });
+
+  it('keeps a plant through a reversed touch gather and clears it on a pass', () => {
+    const { p, h } = open();
+    crossover(p, 1);
+    pressShoot(p, { provisional: true });
+    while (p.meter?.gather && p.t < 1) step(p, DT, null);
+    expect(h.crossPlant).toBeUndefined();
+    expect(unrise(p)).toBe(true);
+    expect(h.crossPlant?.pushAt).toBeDefined();
+    pass(p, 1, false);
+    expect(h.crossPlant).toBeUndefined();
+  });
+
+  it('cannot use a second push-off after crossing into a defender’s chest', () => {
+    const { p, h } = open();
+    const d = p.bodies[5];
+    Object.assign(d, { cx: h.cx + 0.7, cz: 1.75, stunUntil: 0 });
+    Object.assign(h.p, { hnd: 82, wt: 185, str: 50 });
+    Object.assign(d.p, { wt: 245, str: 92, prd: 96, acc: 84 });
+    p.rand = () => 0.42;
+    crossover(p, 1);
+    for (let k = 0; k < 16; k++) step(p, DT, { cx: 1, cz: 0 }, false);
+    expect(p.events.filter((e) => e === 'body-up')).toHaveLength(1);
+    expect(h.crossPlant).toBeUndefined();
+    expect(dist(h, d)).toBeGreaterThan(1.5);
+    expect(Math.abs(h.vx) + Math.abs(h.vz)).toBeLessThan(3);
   });
 
   it('a shoulder brush costs less speed than a direct charge', () => {
@@ -213,6 +271,33 @@ describe('Astra • movement away from the ball', () => {
 });
 
 describe('Astra • jumper geometry', () => {
+  it('carries a lateral sprint past the shot and lets a balanced closeout jump', () => {
+    function attempt(vz: number, touch = false, prd = 82) {
+      const { p, h } = open();
+      const d = p.bodies[5];
+      Object.assign(h.p, { ht: 75, vrt: 74, mid: 86, thr: 86, wt: 195 });
+      Object.assign(d, { cx: h.cx + 3, cz: 0, vz, stunUntil: 0, mark: h.idx });
+      Object.assign(d.p, { prd, ht: 75, vrt: 74, acc: 84, spd: 86 });
+      pressShoot(p, { provisional: touch });
+      while (p.meter?.gather && p.t < 1) step(p, DT, null);
+      const jump = d.h > 0;
+      const top = p.meter!.top;
+      while (p.t < top) step(p, DT, null);
+      releaseShoot(p, p.t - top);
+      return { jump, side: d.cz, contest: p.lastShot!.contest };
+    }
+    const set = attempt(4);
+    expect(set.jump).toBe(true);
+    const late = attempt(16);
+    expect(late.jump).toBe(false);
+    expect(late.side).toBeGreaterThan(set.side + 2);
+    expect(attempt(-16).side).toBeCloseTo(-late.side);
+    expect(late.contest).toBe('open');
+    expect(set.contest).toBe('heavy');
+    expect(attempt(18, true).jump).toBe(false);
+    expect(attempt(10, false, 60).jump).toBe(false);
+    expect(attempt(10, false, 96).jump).toBe(true);
+  });
   it('records points consistently with the shot type when drifting across the line after takeoff', () => {
     const { p, h } = open();
     h.cx = RIM.cx - 23.5;
