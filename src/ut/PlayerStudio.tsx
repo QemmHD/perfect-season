@@ -14,6 +14,7 @@ import { positionRanks } from './position-ranks';
 import '../ui/position-ranks.css';
 import { scoutReport } from './scout-report';
 import { matchGrade } from './scouting';
+import { roleFit } from './role-fit';
 import type { ClubCard } from './UltimateTeam';
 import type { RatedCard } from './types';
 
@@ -326,7 +327,9 @@ export function ComparePlayers({ cc, club }: { cc: ClubCard; club: ClubCard[] })
           c.rc.line.pos.includes(spot) &&
           (!q || (c.rc.line.name + ' ' + c.rc.line.abbr + ' ' + c.rc.line.season).toLowerCase().includes(q))
       )
-      .sort((a, b) => Number(!!b.slot) - Number(!!a.slot) || b.rc.ovr - a.rc.ovr)
+      .map(c => ({ c, fit: roleFit(c.rc, spot) }))
+      .sort((a, b) => Number(!!b.c.slot) - Number(!!a.c.slot) || b.fit - a.fit || b.c.rc.ovr - a.c.rc.ovr)
+      .map(item => item.c)
       .slice(0, 60);
   }, [club, spot, cc.uid, term]);
   const other = candidates.find((c) => c.uid === choice) ?? candidates[0];
@@ -337,6 +340,7 @@ export function ComparePlayers({ cc, club }: { cc: ClubCard; club: ClubCard[] })
     <span>
       <b className="disp">{matchGrade(card)}</b>
       <strong>{card.line.name}</strong>
+      <small>{roleFit(card, spot)} fit · {card.ovr} UT</small>
       <small>
         {card.line.abbr} · {seasonText(card.line)} · {TIER_NAMES[card.tier]}
       </small>
@@ -390,6 +394,10 @@ export function ComparePlayers({ cc, club }: { cc: ClubCard; club: ClubCard[] })
           <p className="note">
             Match ratings at {spot} · Levels {cc.oc.level} and {other.oc.level} · Before chemistry
           </p>
+          {(roleFit(left, spot) !== matchGrade(left) || roleFit(right, spot) !== matchGrade(right)) &&
+            <p className="note">{spot === 'RB'
+              ? 'Fit weighs running skills in the one-back offense. The match rating also credits fullback blocking.'
+              : 'Fit weighs the skills used at this position. The player keeps all six skills.'}</p>}
           {codes.map((code) => {
             const a = left.attrs[code],
               b = right.attrs[code];

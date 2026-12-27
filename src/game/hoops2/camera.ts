@@ -215,6 +215,8 @@ export interface Subject {
   outlets?: readonly Pt2[];
   /** Also fit the user-controlled defender on a local defensive possession. */
   defender?: Pt2;
+  /** The user is steering this defender directly while the rival dribbles. */
+  steering?: boolean;
 }
 
 export interface CamState {
@@ -435,15 +437,38 @@ export function camStep(st: CamState, fr: Frame, dt: number, reduced = false): C
   const ease = (rate: number) => 1 - Math.exp(-rate * k * Math.max(0, Math.min(0.25, dt)));
   // Cap an orbit so a defender crossing behind the handler cannot pull the floor
   // sideways in a single frame. Stop changing orientation on a release.
-  const maxTurn = Math.max(0, Math.min(0.1, dt)) * 0.82;
+  // Codex (OpenAI). Orbiting the rim and zooming on the attacker can drag a
+  // rightward shuffle down the screen. During direct, on-ball defense slow
+  // the push in and ease back to normal tracking from 12 to 17 feet away.
+  const d = fr.subject.defender, at = fr.subject.at;
+  const near = d && at && fr.subject.steering && !fr.spot
+    ? Math.max(0, Math.min(1, (17 - Math.hypot(d.cx - at.cx, d.cz - at.cz)) / 5)) : 0;
+  // In a very short landscape window the basket is already against its
+  // safe boundary. Give the lens less travel so the floor stays stable.
+  const tight = fr.box.land && near ? near * Math.max(0, Math.min(1, (250 - (fr.box.safeBottom - fr.box.safeTop)) / 54)) : 0;
+  const maxTurn = Math.max(0, Math.min(0.1, dt)) * (0.82 - 0.62 * tight);
   const yaw = st.yaw + Math.min(maxTurn, Math.max(-maxTurn, (fr.yaw - st.yaw) * ease(CAM.kYaw)));
-  const zoom = fitZoom(fr, yaw, st.zoom + (fr.zoom * farZoom(fr) - st.zoom) * ease(CAM.kZoom));
+  const wanted = st.zoom + (fr.zoom * farZoom(fr) - st.zoom) * ease(CAM.kZoom);
+  const limit = st.zoom + (0.06 - 0.048 * tight + (1 - near) * 1.7) * Math.max(0, dt);
+  const zoom = fitZoom(fr, yaw, near ? Math.min(wanted, limit) : wanted);
   // a turn of the yaw orbits the camera round the rim: the rim keeps its place on screen (and its
   // size), so a turn never reads as a pan or a zoom
   const o = orbit(st, yaw, fr.rim);
   const t = camTarget({ ...st, ...o, yaw, zoom }, { ...fr, yaw, zoom });
   const track = fr.subject.flying && !fr.subject.shot ? 10 : fr.mode === 'close' ? 6 : CAM.kA;
   const held = clampTo(t, o.a + (t.a - o.a) * ease(track), o.b + (t.b - o.b) * ease(CAM.kB));
+  if (d && near) {
+    // Hold the same patch of floor through the lens change. The defender's
+    // own movement stays visible. Framing the rim and ball takes priority.
+    const weight = near * (1 - ease(0.65));
+    const sin = Math.sin(yaw), cos = Math.cos(yaw);
+    const wasSin = Math.sin(st.yaw), wasCos = Math.cos(st.yaw);
+    const ratio = st.zoom / zoom;
+    const a = d.cz * cos - d.cx * sin + (st.a - d.cz * wasCos + d.cx * wasSin) * ratio;
+    const b = d.cx * cos + d.cz * sin + (st.b - d.cx * wasCos - d.cz * wasSin) * ratio;
+    held.a = Math.min(t.aHi, Math.max(t.aLo, held.a + (a - held.a) * weight));
+    held.b = Math.min(t.bHi, Math.max(t.bLo, held.b + (b - held.b) * weight));
+  }
   const next = holdShoes({ ...held, yaw, zoom, tilt: st.tilt + ((fixed ? 0 : t.tilt) - st.tilt) * ease(CAM.kB), ready: true }, fr);
   if (!fr.subject.defender || fr.spot) return next;
   // A tap or cross-court pass can change the selected body by forty feet

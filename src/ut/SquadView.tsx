@@ -9,8 +9,12 @@ import { UtCard } from './CardArt';
 import { playerChem } from './chem-pips';
 import { IconWand } from './icons';
 import { type Pool, seasonText } from './pool';
-import { autoBuild, CHEM_BONUS, canPlay, FORMATIONS, type Formation, FULL_LINK, type Lineup, rateSquad, type SlotDef, slotsFor, type SquadRating } from './squad';
+import { CHEM_BONUS, canPlay, FORMATIONS, type Formation, FULL_LINK, type Lineup, rateSquad, type SlotDef, slotsFor, type SquadRating } from './squad';
 import type { ClubCard } from './UltimateTeam';
+import { AutoSquad } from './AutoSquad';
+import { gradeAt, roleFit } from './role-fit';
+import { swapPreview } from './squad-plan';
+import './squad-plan.css';
 
 function linkClass(score: number, open: boolean): string {
   if (open) return 'open';
@@ -77,6 +81,7 @@ export function SquadView(props: {
   const { lineup, rating, squad } = props;
   const nba = SPORT === 'nba';
   const [unit, setUnit] = useState<'off' | 'def'>('off');
+  const [planning, setPlanning] = useState(false);
   const [pick, setPick] = useState<SlotDef | null>(null);
   const slots = slotsFor(SPORT);
   const onPitch = slots.filter((s) => (nba || soccer ? s.unit === 'start' : s.unit === unit));
@@ -101,12 +106,12 @@ export function SquadView(props: {
   // Claude: per-player chemistry pips (display only)
   const pips = useMemo(() => playerChem(SPORT, props.lineup), [props.lineup]);
   const links = rating.links.filter((l) => pos.get(l.a)?.unit === onPitch[0]?.unit && pos.get(l.b)?.unit === onPitch[0]?.unit);
-  const auto = () => {
+  const apply = (next: Record<string, string>) => {
+    setPlanning(false);
     sfx.select();
-    const next = autoBuild(SPORT, props.club.map((c) => ({ uid: c.uid, rc: c.rc })));
     props.onSquad(next);
     const r = rateSquad(SPORT, Object.fromEntries(Object.entries(next).map(([s, u]) => [s, byUid.get(u)?.rc])));
-    props.onToast('Best squad: ' + r.ovr + ' overall, ' + r.chem + ' chemistry' + (r.complete ? '.' : '. Some spots have nobody who can play them yet.'));
+    props.onToast('Lineup saved · ' + r.ovr + ' OVR · ' + r.chem + ' chemistry');
   };
 
   /** a spot on the pitch, in px: its place, kept inside the edges (the card and its tag) */
@@ -180,7 +185,7 @@ export function SquadView(props: {
           </span>
           <small>+{((CHEM_BONUS * rating.chem) / 100).toFixed(1)} OVR from chemistry · how?</small>
         </button>
-        <button className="icon-btn pill-btn ut-auto" onClick={auto}>
+        <button className="icon-btn pill-btn ut-auto" onClick={() => { sfx.click(); setPlanning(true); }}>
           <IconWand size={16} /> AUTO
         </button>
       </div>
@@ -221,6 +226,9 @@ export function SquadView(props: {
           <div className="ut-bench-row">{bench.map((s) => token(s, 58))}</div>
         </div>
       )}
+      {planning && (
+        <AutoSquad club={props.club} squad={squad} formation={props.formation} apply={apply} cancel={() => setPlanning(false)} />
+      )}
       {pick && (
         <Picker
           slot={pick}
@@ -249,34 +257,40 @@ export function SquadView(props: {
 function Picker(props: { slot: SlotDef; club: ClubCard[]; lineup: Lineup; squad: Record<string, string>; onPick: (uid: string | null) => void; onInspect: (uid: string) => void; onClose: () => void }) {
   const { slot, lineup, squad } = props;
   const here = squad[slot.id];
-  const base = rateSquad(SPORT, lineup);
-  const pidsElsewhere = new Map<string, string>();
-  for (const [s, u] of Object.entries(squad)) {
-    if (s === slot.id) continue;
-    const c = props.club.find((x) => x.uid === u);
-    if (c) pidsElsewhere.set(c.rc.line.pid, u);
-  }
-  const options = useMemo(
-    () =>
-      props.club
-        .filter((c) => canPlay(slot, c.rc) && c.uid !== here)
-        // the same player twice: only by moving that very card
-        .filter((c) => !pidsElsewhere.has(c.rc.line.pid) || pidsElsewhere.get(c.rc.line.pid) === c.uid)
-        .map((c) => {
-          const next = { ...lineup, [slot.id]: c.rc };
-          if (c.slot) next[c.slot] = here ? props.club.find((x) => x.uid === here)?.rc : null;
-          const r = rateSquad(SPORT, next);
-          return { c, d: r.raw - base.raw, chem: r.chem - base.chem };
-        })
-        .sort((a, b) => b.c.rc.ovr - a.c.rc.ovr || b.d - a.d)
-        .slice(0, 80),
-    [slot, props.club, lineup]
-  );
+  const [priority, sortBy] = useState<'fit' | 'ovr'>('fit');
+  const [search, setSearch] = useState('');
   const cur = here ? props.club.find((c) => c.uid === here) : undefined;
+  const all = useMemo(() => {
+    const base = rateSquad(SPORT, lineup);
+    const pidsElsewhere = new Map<string, string>();
+    const slots = slotsFor(SPORT);
+    for (const [s, u] of Object.entries(squad)) {
+      if (s !== slot.id && lineup[s]) pidsElsewhere.set(lineup[s]!.line.pid, u);
+    }
+    return props.club
+      .filter((c) => !c.storage && canPlay(slot, c.rc) && c.uid !== here)
+      // A second edition is legal only if it replaces this slot's player.
+      .filter((c) => !pidsElsewhere.has(c.rc.line.pid) || pidsElsewhere.get(c.rc.line.pid) === c.uid)
+      .map((c) => {
+        const from = c.slot ? slots.find(s => s.id === c.slot) : undefined;
+        const next = swapPreview(lineup, slot, c.rc, from);
+        const vacated = from && !next[from.id] ? from.id : null;
+        const r = rateSquad(SPORT, next);
+        const match = gradeAt(c.rc, slot.pos);
+        const fit = roleFit(c.rc, slot.pos);
+        const term = [c.rc.line.name, c.rc.line.abbr, c.rc.line.teamName, c.rc.line.season, c.rc.line.pos.join(' ')].join(' ').toLowerCase();
+        return { c, d: r.raw - base.raw, chem: r.chem - base.chem, fit, match, vacated, term };
+      });
+  }, [slot, props.club, squad, lineup, here]);
+  const query = search.trim().toLowerCase();
+  const options = useMemo(() => all.filter(o => !query || o.term.includes(query))
+    .sort((a,b) => (priority === 'fit' ? b.fit - a.fit : b.c.rc.ovr - a.c.rc.ovr)
+      || b.d - a.d || b.fit - a.fit || b.c.rc.ovr - a.c.rc.ovr), [priority, query, all]);
+  const [limit, setLimit] = useState(60);
   return (
     <Sheet label={'Pick for ' + slot.id} kind="bottom" onClose={props.onClose}>
       {(close) => (
-        <div className="ut-picker">
+        <div className="ut-picker ut-fit-picker">
           <div className="ut-picker-head">
             <h2 className="disp">{slot.pos ? slot.id + (slot.id !== slot.pos ? ' · ' + slot.pos : '') : 'Bench · ' + slot.id}</h2>
             {cur && (
@@ -290,27 +304,41 @@ function Picker(props: { slot: SlotDef; club: ClubCard[]; lineup: Lineup; squad:
               </span>
             )}
           </div>
+          {cur && <div className="ut-fit-current">
+            <b>{cur.rc.line.name}</b><span>{roleFit(cur.rc, slot.pos)} fit · {cur.rc.ovr} UT</span>
+          </div>}
+          {all.length > 0 && <>
+            <div className="ut-seg" role="group" aria-label="Sort players by">
+              <button type="button" aria-pressed={priority === 'fit'} onClick={() => { sortBy('fit'); setLimit(60); }}>MATCH FIT</button>
+              <button type="button" aria-pressed={priority === 'ovr'} onClick={() => { sortBy('ovr'); setLimit(60); }}>UT OVERALL</button>
+            </div>
+            <p className="note">Fit estimates play at {slot.pos ?? 'each player’s main position'}. Team changes include chemistry.</p>
+            {all.length > 6 && <input className="ut-fit-search" type="search" aria-label="Search eligible players" placeholder="Player, team or season" value={search} onChange={e => { setSearch(e.target.value); setLimit(60); }} />}
+          </>}
           {options.length ? (
             <div className="ut-picker-list">
-              {options.map(({ c, d, chem }) => (
+              {options.slice(0, limit).map(({ c, d, chem, fit, match, vacated }) => (
                 <button key={c.uid} className="ut-pickrow" onClick={() => close(() => props.onPick(c.uid))}>
                   <UtCard rc={c.rc} w={44} level={c.oc.level} mint={c.oc.mint} numbered />
                   <span className="ut-pickrow-txt">
                     <b>{c.rc.line.name}</b>
                     <small>
                       {c.rc.line.pos.join('/')} · {seasonText(c.rc.line)} {c.rc.line.abbr}
-                      {c.slot ? ' · in squad at ' + c.slot : ''}
+                      {c.slot ? ' · ' + c.slot : ''}
                     </small>
+                    <small>{c.rc.ovr} UT · {match} match{match !== fit && c.rc.attrs.RBK != null ? ' · FB' : ''}</small>
+                    {vacated && <strong>Leaves {vacated} open</strong>}
                   </span>
                   <span className="ut-pickrow-nums">
-                    <b className="num">{c.rc.ovr}</b>
-                    {slot.weight > 0 && <i className={'num ' + (chem > 0 ? 'up' : chem < 0 ? 'down' : '')}>{(chem > 0 ? '+' : '') + chem + ' chem'}</i>}
-                    {slot.weight > 0 && Math.abs(d) >= 0.05 && <small className={'num ' + (d > 0 ? 'up' : 'down')}>{(d > 0 ? '+' : '') + d.toFixed(1) + ' team'}</small>}
+                    <b className="num">{fit} <span>FIT</span></b>
+                    {(slot.weight > 0 || chem !== 0) && <i className={'num ' + (chem > 0 ? 'up' : chem < 0 ? 'down' : '')}>{(chem > 0 ? '+' : '') + chem + ' chem'}</i>}
+                    {Math.abs(d) >= 0.05 && <small className={'num ' + (d > 0 ? 'up' : 'down')}>{(d > 0 ? '+' : '') + d.toFixed(1) + ' team'}</small>}
                   </span>
                 </button>
               ))}
+              {options.length > limit && <button className="btn" onClick={() => setLimit(limit + 60)}>SHOW MORE</button>}
             </div>
-          ) : (
+          ) : all.length ? <div className="empty">No matches in your club.</div> : (
             <div className="empty">No cards that can play {slot.pos ?? 'here'} yet. {slot.pos ? 'A ' + pickFor(SPORT, { nba: 'Position', nfl: 'Unit', soccer: 'Position' }) + ' Pack in the Store gets three or more.' : ''}</div>
           )}
         </div>
