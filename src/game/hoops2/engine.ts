@@ -1035,7 +1035,7 @@ export function pass(p: Possession, to: number | null, lob?: boolean) {
 function launchPass(p: Possession, h: Body, rcv: Body, lob?: boolean, outlet?: BallFlight['dish']) {
   if (p.playCall?.caller !== undefined) delete p.playCall.caller;
   const dRim = dist(rcv, RIM);
-  const cutting = rcv.cutUntil > p.t || (Math.hypot(rcv.vx, rcv.vz) > 8 && rcv.vx * (RIM.cx - rcv.cx) + rcv.vz * (RIM.cz - rcv.cz) > 0);
+  const cutting = rcv.cutUntil > p.t || (rcv.vx * rcv.vx + rcv.vz * rcv.vz > 64 && rcv.vx * (RIM.cx - rcv.cx) + rcv.vz * (RIM.cz - rcv.cz) > 0);
   // PASS held (nba-2): a lob. To a dunker near the rim it's an alley-oop even before he cuts;
   // to anyone else it's a lofted pass over the hands, slower and harder to jump
   const oop = dRim < 13 && (lob ?? cutting) && canOop(rcv.p);
