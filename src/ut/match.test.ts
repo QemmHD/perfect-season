@@ -7,8 +7,7 @@ import { aiOpponent, battlesThisWeek, LEVEL, LEVELS, ladderFor, RUNG_PACKS, RUNG
 import { COINS_LOSS, COINS_WIN, decide, PAID_GAMES_A_DAY, settle, XP_FOR_WIN, XP_PER_GAME } from './play';
 import { getPool, type Pool } from './pool';
 import { onScale, rateCard, NBA_ATTRS } from './rate';
-import { matchGrade } from './scouting';
-import { profileQuality } from './rating-quality';
+import { matchGrade, supported } from './scouting';
 import { startersComplete } from './squad';
 import { freshUt, type UtState } from './state';
 import { cardToFb, cardToHooper, defenseOfSquad, fiveOfSquad, lineupOf, offenseOfSquad, ratingOf, type SquadCards, squadFromWire, squadToWire, type SquadWire, teamsOf } from './teams';
@@ -67,7 +66,14 @@ describe('cards as the game’s players', () => {
     // conversion of every attribute into its on-field counterpart.
     const rc = rateCard(line, 1, pos);
     const grade = matchGrade(rc);
-    expect(grade).toBe(Math.round(Math.min(rc.rawOvr ?? rc.ovr, profileQuality(SPORT, rc.pos, rc.attrs) + 8)));
+    // The 2013 Carolina QB has an 88 roster baseline and a verified 89
+    // season reference. His 16 games earn the full seasonal correction.
+    // For the Sixers' center both scales already agree.
+    const sample = SPORT === 'nba'
+      ? ['nba:season:2020:embiijo01:PHI', 91, 91, 91]
+      : ['nfl:season:2013:00-0027939:CAR', 88, 89, 89];
+    expect([line.id, rc.rawOvr, line.ratingReference?.ovr, grade]).toEqual(sample);
+    expect(grade).toBeLessThanOrEqual(Math.round(supported(line, rc.pos, rc.attrs) + 8));
     if (SPORT === 'nba') {
       const h = cardToHooper(line, 1, pos);
       for (const [code, field] of NBA_ATTRS) expect(h[field], code).toBe(rc.attrs[code]);
