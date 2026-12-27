@@ -498,7 +498,7 @@ export function Football2({
       if (driveOver && g.clock !== null) {
         post({ text: 'TWO-MINUTE DRILL', sub: 'LAST DRIVE · ' + clockText(g.clock) + ' ON THE CLOCK', tone: 'big', prio: PRIO.big, ms: 1700, scope: 'time' });
         tip('clock', 'Out of bounds stops the clock', true);
-      } else if (driveOver) post({ text: 'DRIVE ' + (g.drive + 1) + ' OF ' + g.drives, tone: 'plain', prio: PRIO.result, ms: 1100, scope: 'time' });
+      } else if (driveOver && !practice) post({ text: 'DRIVE ' + (g.drive + 1) + ' OF ' + g.drives, tone: 'plain', prio: PRIO.result, ms: 1100, scope: 'time' });
     }, skip);
   };
   /**
@@ -643,7 +643,7 @@ export function Football2({
     const line = game.ballOn + game.toGo;
     const a = afterPlay(game, e);
     setLastReadout(footballFeedback(p, a));
-    practice?.onAttempt({ points: a.points, success: practice.drill === 'run' ? e.gain >= 5 : e.caught, yards: Math.round(e.gain), detail: e.text });
+    practice?.onAttempt({ points: a.points, success: practice.drill === 'run' ? e.gain >= 5 : e.caught, yards: Math.round(e.gain), miss:e.kind==='sack'?'sack':e.kind==='int'?'pick':undefined, detail: e.text });
     setUi('after');
     if (a.fire === 'lit') {
       setFire(true);
@@ -755,7 +755,8 @@ export function Football2({
     setTick((n) => n + 1);
     // the same test kick() makes; the drive itself is settled when the ball reaches the posts
     const aim = Math.abs(pos - 0.5) * 2;
-    const good = aim <= kickWindow(game) && fgInRange(game);
+    const inRange = fgInRange(game);
+    const good = aim <= kickWindow(game) && inRange;
     // the kick: the leg swings, the ball's away a beat later; wide by the side the needle missed on
     const kicker = p.rb;
     kicker.act = 'kick';
@@ -775,7 +776,9 @@ export function Football2({
     clock.after(450, () => setUi('after'));
     clock.after(KICK_RESULT * 1000, () => {
       kick(game, aim);
-      practice?.onAttempt({ points: good ? 3 : 0, success: good, detail: (good ? 'GOOD FROM ' : 'WIDE FROM ') + k.dist + ' YARDS' });
+      practice?.onAttempt({ points: good ? 3 : 0, success: good, distance:k.dist,
+        kickSide:good ? undefined : !inRange ? 'short' : side < 0 ? 'left' : 'right',
+        detail: (good ? 'GOOD FROM ' : !inRange ? 'SHORT FROM ' : 'WIDE FROM ') + k.dist + ' YARDS' });
       if (good) {
         sfx.cheer(1);
         crowd.swell(0.9);
@@ -1017,6 +1020,7 @@ export function Football2({
             flash: fx.flash,
             juice: fx.juice,
             chips: !autoplayHook,
+            guestId: practice?.guestId,
             frame: { safe: frameRef.current.safe, reduced: frameRef.current.reduced, look: lookRef.current }
           });
         if (p && !autoplayHook) frameControls(p);
@@ -1381,17 +1385,17 @@ export function Football2({
       <canvas ref={canvasRef} className="hg2-canvas" />
       {g && (
         <ScoreBug
-          us={g.score}
-          them={rival ? rival.score : 0}
-          themBlank={!rival}
+          us={practice?.good ?? g.score}
+          them={practice?.target ?? rival?.score ?? 0}
+          themBlank={!rival && !practice?.target}
           usName="YOU"
-          themName={(rival?.name ?? rivalName).toUpperCase().slice(0, 6)}
-          label={bug!.label}
-          sub={bug!.sub || undefined}
+          themName={practice?.target ? 'GOAL' : (rival?.name ?? rivalName).toUpperCase().slice(0, 6)}
+          label={practice?.attempts ? 'REP '+Math.min(practice.attempts.length+(ui==='after'?0:1),10)+'/10' : bug!.label}
+          sub={practice?.attempts ? (practice.drill==='run'?'5+ YDS':practice.drill==='kick'?'FIELD GOAL':'PASS') : bug!.sub || undefined}
           clock={g.clock !== null && !g.over ? clockText(g.clock) : undefined}
           clockRef={clockRef}
-          pips={bug!.pips}
-          progress={bug!.progress}
+          pips={practice?.attempts ? Array.from({length:10},(_,i)=>practice.attempts![i] ? practice.attempts![i].success ? 'td' : 'lost' : 'open') : bug!.pips}
+          progress={practice?.attempts ? 0 : bug!.progress}
           heatUs={fire ? 100 : Math.round(100 * Math.min(1, g.streak / fireAtFor(g)))}
           heatThem={0}
           fireUs={fire}

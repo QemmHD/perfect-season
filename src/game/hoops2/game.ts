@@ -94,12 +94,24 @@ export function startPossession(g: HoopsGame): Possession {
  * A practice drill's set-up (Training Camp and Moments): the handler on his spot (the top of the
  * arc, or the elbow extended to finish), his man a step off; the passing drill faces a trap.
  */
-export function practiceStart(p: Possession, drill: Drill): void {
-  const h = p.bodies[0];
+export function practiceStart(p: Possession, drill: Drill, leadId?: string): void {
+  const lead = leadId ? p.bodies.findIndex(b => b.side==='O' && b.p.id===leadId) : 0;
+  const i = Math.max(0, lead);
+  const h = p.bodies[i];
+  if (i) {
+    // The point guard takes the vacated spot, along with his own defender.
+    // Keep the original player order and all ratings intact for the box score.
+    const pg=p.bodies[0], marker=p.bodies[5];
+    pg.home={...h.home};
+    Object.assign(pg,{cx:h.cx,cz:h.cz});
+    const other=p.bodies[i+5];
+    Object.assign(marker,{cx:other.cx,cz:other.cz});
+    p.handler=i;
+  }
   const at = drill === 'finish' ? { cx: RIM.cx - 13, cz: 0 } : { cx: RIM.cx - 24.5, cz: 0 };
   Object.assign(h, at);
   h.home = { ...at };
-  Object.assign(p.bodies[5], { cx: at.cx + 7, cz: at.cz + 2 });
+  Object.assign(p.bodies[5+i], { cx: at.cx + 7, cz: at.cz + 2 });
   if (drill === 'pass') {
     p.scheme = 'trap';
     p.events = ['scheme:trap'];

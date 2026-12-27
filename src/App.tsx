@@ -53,6 +53,7 @@ const AUTOPLAY = typeof location !== 'undefined' && new URLSearchParams(location
 import { Playoffs, Reveal } from './ui/Season';
 import { Coin, Football, Hoop, SoccerBall } from './ui/icons';
 import { Welcome } from './ui/Welcome';
+import type { ClubCard } from './ut/UltimateTeam';
 import type { UtMatchRequest } from './ut/play';
 
 type Screen = 'tab' | 'search' | 'draft' | 'vote' | 'arcade' | 'reveal' | 'playoffs' | 'results' | 'gauntlet' | 'ut' | 'utmatch' | 'training';
@@ -188,7 +189,9 @@ export function App() {
   const [tab, setTab] = useState<Tab>('home');
   const [screen, setScreen] = useState<Screen>('tab');
   const [campFrom, setCampFrom] = useState<'home' | 'ut' | 'squad'>('home');
-  const openCamp = (from: 'home' | 'ut' | 'squad') => {
+  const [trialCard, setTrialCard] = useState<ClubCard>();
+  const openCamp = (from: 'home' | 'ut' | 'squad', card?: ClubCard) => {
+    setTrialCard(card);
     sfx.select();
     setCampFrom(from);
     setScreen('training');
@@ -996,13 +999,16 @@ export function App() {
     );
   } else if (screen === 'training') {
     viewId = 'training'; enter = 'up';
-    body = <React.Suspense fallback={<ScreenLoading label="Opening Training Camp…" />}><Training profile={profile} autoplay={AUTOPLAY} fromClub={campFrom !== 'home'} useSquad={campFrom === 'squad'} onExit={() => campFrom === 'home' ? goTab('home') : setScreen('ut')} /></React.Suspense>;
+    body = <React.Suspense fallback={<ScreenLoading label="Opening Training Camp…" />}><Training trial={trialCard} profile={profile} autoplay={AUTOPLAY} fromClub={campFrom !== 'home'} useSquad={campFrom === 'squad'} onExit={() => campFrom === 'home' ? goTab('home') : setScreen('ut')} /></React.Suspense>;
   } else if (screen === 'ut') {
     viewId = 'ut';
     enter = 'up';
     body = (
       <React.Suspense fallback={<ScreenLoading label="Preparing your club…" />}>
         <UltimateTeam
+          returnCard={trialCard?.uid}
+          onTrial={(cc) => openCamp('ut', cc)}
+          onTrialReturn={() => setTrialCard(undefined)}
           onTraining={(ready) => openCamp(ready ? 'squad' : 'ut')}
           profile={profile}
           update={update}

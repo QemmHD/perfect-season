@@ -347,7 +347,7 @@ export function Hoops2({
     tipAt.current = performance.now();
     // the Clutch possessions: the camera sits 6% tighter (V2 B.0.4; not with reduced motion)
     renderer.clutch = g.done >= g.total - CLUTCH;
-    if (practice) practiceStart(possRef.current, practice.drill);
+    if (practice) practiceStart(possRef.current, practice.drill, practice.leadId);
     boxRef.current.begin(possRef.current, 'us');
     badgeShown.current = false;
     const pl = pilotRef.current;
@@ -579,7 +579,7 @@ export function Hoops2({
         points: e.points,
         success: e.kind === 'make' && (practice.drill !== 'pass' || p.passes > 0),
         green: ls?.greened,
-        offset: ls ? Math.round(ls.off * 250) : undefined,
+        offset: ls && ['three','mid','close','layup'].includes(ls.kind) ? Math.round(ls.off * 250) : undefined,
         contest: ls?.contest,
         detail: practice.drill === 'pass' && !p.passes ? 'MOVE THE BALL FIRST' : e.text
       });

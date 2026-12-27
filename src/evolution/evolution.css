@@ -399,12 +399,11 @@
   gap: 3px;
   max-width: 210px;
 }
-/* Codex · Astra. The hoops scoreboard already tracks goals and reps.
-   Reserve the area directly beneath it for the rim and the shot arc. */
-.camp-hoops {
+/* Codex · Astra. The scoreboard tracks goals and reps. Keep the rim and the field clear. */
+.camp-drill-hud {
   justify-content: space-between;
 }
-.camp-hoops > span {
+.camp-drill-hud > span {
   position: absolute;
   width: 1px;
   height: 1px;

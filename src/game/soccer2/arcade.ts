@@ -20,7 +20,7 @@ import type { SoccerPlayer, SoccerPos, Squad } from './types';
 
 export { Soccer2 } from './Soccer2';
 export type { ShootoutResult } from './Soccer2';
-export { aiAttacksOf, ATTACKS, STOPPAGE, squadOvr };
+export { aiAttacksOf, ATTACKS, STOPPAGE, squadOvr, soccerKits };
 export type { Squad, SoccerKits };
 
 /** Attacks a side plays, stoppage time included. */

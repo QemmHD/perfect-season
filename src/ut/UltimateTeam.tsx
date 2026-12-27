@@ -273,6 +273,9 @@ export default function UltimateTeam(props: {
   /** play the squad: a Squad Battles rung, or online head to head (App.tsx opens Match.tsx) */
   onPlaySquad?: PlaySquad;
   onTraining?: (ready: boolean) => void;
+  onTrial?: (cc: ClubCard) => void;
+  returnCard?: string;
+  onTrialReturn?: () => void;
 }) {
   const { profile, update, onToast } = props;
   useCatalog();
@@ -288,7 +291,11 @@ export default function UltimateTeam(props: {
     setViewNow(v);
   };
   const [opening, setOpening] = useState<Opening | null>(null);
-  const [detail, setDetail] = useState<string | null>(null);
+  const [detail, setDetail] = useState<string | null>(props.returnCard ?? null);
+  const [returnedFromCamp] = useState(props.returnCard);
+  useEffect(() => {
+    if (props.returnCard) props.onTrialReturn?.();
+  }, [props.returnCard]);
   const busy = useRef(false);
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoError, setPromoError] = useState('');
@@ -2080,6 +2087,8 @@ export default function UltimateTeam(props: {
         <CardDetail
           key={detailCard.uid}
           cc={detailCard}
+          openPlayer={returnedFromCamp===detailCard.uid}
+          onTrial={props.onTrial && (() => props.onTrial?.(detailCard))}
           club={club}
           clubRecord={hqOf(ut).cardStats[detailCard.uid]}
           developed={!!hqOf(ut).development.completed[detailCard.uid]}

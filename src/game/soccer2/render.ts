@@ -47,6 +47,7 @@ export interface SoccerKit {
 }
 
 export interface SoccerOverlay {
+  guestId?: string;
   /** the teammate a pass would go to now (the stick's choice) */
   target: number | null;
   /** the pass the stick would play now (its line on the grass) */
@@ -969,6 +970,8 @@ export class SoccerRenderer {
     if (!a.end) {
       // gold under the man you control (violet for the rival's taker), teal under the pass's man,
       // a red arc on the defender closing the ball (V2 C.1.3)
+      const guest = o.guestId && a.bodies.find(b=>b.p.id===o.guestId);
+      if (guest && guest!==c) this.ring(ctx,guest,'#ffffff',0.7);
       this.ring(ctx, c, ours ? RING.gold : RING.rival, 0.62);
       if (ours && o.target !== null && a.bodies[o.target]) this.ring(ctx, a.bodies[o.target], RING.teal, 0.55);
       const carrier = a.ball.owner !== null ? a.bodies[a.ball.owner] : null;

@@ -7,8 +7,17 @@ export interface Attempt {
   contest?: string;
   yards?: number;
   detail: string;
+  /** How far the snap, throw or kick missed, independent of the final score. */
+  distance?: number;
+  kickSide?: 'left'|'right'|'short';
+  miss?: 'sack'|'pick';
 }
 export interface Practice {
+  /** Only local card trials use this. Never part of a match or a network payload. */
+  leadId?: string;
+  guestId?: string;
+  attempts?: Attempt[];
+  pitchGuest?: import('../game/soccer2/types').SoccerPlayer;
   drill: Drill;
   target?: number;
   good?: number;

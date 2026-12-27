@@ -46,6 +46,8 @@ export interface FbOverlay {
   juice?: Juice;
   /** nfl-2: the screen shows the receivers' name chips itself (no slot tags on the canvas) */
   chips?: boolean;
+  /** White locates the club card in a local trial. Control and pass rings keep their usual colors. */
+  guestId?: string;
   /** nfl-3: the camera's frame: the C15 action-safe box, reduced motion, Clutch staging, and the
    * pre-snap look-around (yards to shift the view by while the player drags the field) */
   frame?: { safe: SafeBox | null; reduced: boolean; clutch?: boolean; look?: Pt | null };
@@ -534,6 +536,8 @@ export class FootballRenderer {
     // the V2 ground rings (overlay.ts): gold under the man you control (the quarterback before the
     // snap, then whoever has it), teal under the receiver your throw is going to, and a red arc on
     // the side the rush comes from
+    const guest = o.guestId && !this.replay ? p.bodies.find(b => b.p.id===o.guestId) : undefined;
+    if (guest && !p.end) groundRing(ctx,L,guest,0.88*art,'#ffffff',0.96);
     const lead = p.phase === 'pre' ? p.qb : p.carrier;
     if (lead && !this.replay && !p.end) groundRing(ctx, L, lead, 0.6 * art, RING.you);
     const goingTo = !this.replay && p.phase === 'drop' && o.aim ? this.receiverFor(p, o.aim) : p.phase === 'air' && p.ball && !p.ball.away ? this.receiverFor(p, p.ball.to) : null;
@@ -662,6 +666,7 @@ export class FootballRenderer {
       const h = heads[b.id];
       if (h) label(ctx, text, h.x, h.y - up, color, this.W);
     };
+    if (guest && p.phase==='pre' && guest.side==='D' && !isLine(guest)) tag(guest,'#ffffff');
     if (o.routes) for (const b of p.bodies) if (b.side === 'O' && !isLine(b) && b !== p.qb) tag(b, ROUTE_COLOR[b.slot] ?? '#ffffff');
     if(p.phase==='drop'&&p.call==='pass'&&!o.chips)for(const b of p.bodies)if(b.side==='O'&&b!==p.qb&&!isLine(b))tag(b,ROUTE_COLOR[b.slot]??'#ffffff',b.slot,18);
     if (p.carrier && p.phase === 'run') tag(p.carrier, '#ffe08a');

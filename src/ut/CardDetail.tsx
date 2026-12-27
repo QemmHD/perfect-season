@@ -43,8 +43,8 @@ function Bar({ v, max = 99 }: { v: number; max?: number }) {
   );
 }
 
-export function CardDetail({ cc, club, sport, onUse, onSell, onClose, clubRecord, developed, locked, onLock, onSquad, onDevelop }: { cc: ClubCard; club?: ClubCard[]; sport: UtSport; onUse?: () => void; onSell: () => void; onClose: () => void; clubRecord?: { games:number; wins:number }; developed?: boolean; locked?: boolean; onLock?: () => void; /** Claude (UI reorganisation): the action bar's shortcuts */ onSquad?: () => void; onDevelop?: () => void }) {
-  const [mode, setMode] = useState<'card' | 'kit' | 'compare'>('card');
+export function CardDetail({ cc, club, sport, onUse, onSell, onClose, onTrial, openPlayer, clubRecord, developed, locked, onLock, onSquad, onDevelop }: { cc: ClubCard; onTrial?: () => void; openPlayer?: boolean; club?: ClubCard[]; sport: UtSport; onUse?: () => void; onSell: () => void; onClose: () => void; clubRecord?: { games:number; wins:number }; developed?: boolean; locked?: boolean; onLock?: () => void; /** Claude (UI reorganisation): the action bar's shortcuts */ onSquad?: () => void; onDevelop?: () => void }) {
+  const [mode, setMode] = useState<'card' | 'kit' | 'compare'>(openPlayer ? 'kit' : 'card');
   const [breakdown, setBreakdown] = useState(false);
   const [selling, setSelling] = useState(false);
   const { rc, oc } = cc;
@@ -237,7 +237,9 @@ export function CardDetail({ cc, club, sport, onUse, onSell, onClose, clubRecord
               <button className="btn ut-detail-close" onClick={() => close()}>
                 CLOSE
               </button>
-              {onUse ? (
+              {mode === 'kit' && onTrial ? (
+                <button className="btn primary trial-button" onClick={() => close(onTrial)}>TRY IN CAMP</button>
+              ) : onUse ? (
                 <button className="btn primary" onClick={() => close(onUse)}>
                   USE IN CLUB
                 </button>

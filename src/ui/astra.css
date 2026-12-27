@@ -345,3 +345,33 @@
 .era-vintage .tc-athlete img { filter:sepia(.23) drop-shadow(0 2px 2px #0009); }
 .tcard .tc-body .tc-val { text-shadow:0 1px 2px #000,0 0 3px #010918,0 1px 4px #000; }
 .tcard .tc-body .tc-slot { background:#051223dc; }
+
+/* Card trial. Reuse the equipped model and reserve the forecourt for one
+   subject, including long multi-part names and the smallest iPhone layouts. */
+.screen.evo-screen .trial-hero {
+  height:clamp(158px,21vh,198px); padding:0 14px;
+  border-radius:16px; border:1px solid #41707a;
+}
+.trial-hero .matchday-photo { opacity:.4; object-position:0% 60%; width:205%; max-width:none; }
+.trial-hero::before { background:radial-gradient(ellipse at 78% 56%,#00e1c73d,transparent 55%), linear-gradient(100deg,#001422 0%,#01172ccb 58%,#1a313856); }
+.trial-player {
+  position:absolute; bottom:0; right:0; height:94%;
+  width:46%; object-fit:contain; object-position:center bottom;
+  image-rendering:pixelated; filter:drop-shadow(-5px 4px 6px #010813a6);
+}
+.trial-hero .camp-title { width:60%; position:relative; text-shadow:0 2px 4px #041324; }
+.trial-hero .camp-title h1.disp {
+  font-size:clamp(24px,10cqw,43px); line-height:.96;
+  text-wrap:balance; overflow-wrap:anywhere; margin:6px 0;
+}
+.trial-hero .camp-title h1.trial-long { font-size:clamp(18px,6.2cqw,26px); }
+.trial-grade { display:flex; gap:6px; align-items:center; margin-top:7px; color:var(--teal); font-size:12px; }
+.trial-grade em { font-size:24px; line-height:1; }
+.camp-screen .trial-cue { color:#d4ecf0; font-size:14px; line-height:1.4; margin:0 0 17px; }
+.trial-bust { width:clamp(85px,13vh,132px); image-rendering:pixelated; border-bottom:2px solid var(--teal); }
+.rep-review { width:100%; max-width:440px; border:1px solid #65dfd42e; background:#051923c7; border-radius:14px; overflow:hidden; }
+.rep-review > div { display:grid; grid-template-columns:repeat(3,1fr); border-bottom:1px solid #65dfd422; }
+.rep-review span { color:#a2bdc7; font:800 10px/1.25 Archivo,sans-serif; letter-spacing:.08em; padding:12px 0; }
+.rep-review span + span { border-left:1px solid #65dfd422; }
+.rep-review b { color:#52f8d7; display:block; font-size:18px; line-height:1.2; letter-spacing:0; margin-top:4px; }
+.screen.camp-results .rep-review p { font-size:14px; color:#e0f3f3; text-align:left; margin:12px 14px; line-height:1.45; }

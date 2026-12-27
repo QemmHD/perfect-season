@@ -1,3 +1,4 @@
+import { trialPitch } from '../../evolution/card-trial';
 import type { Practice } from '../../evolution/training';
 import { touchTime, type StepClock } from '../touch-clock';
 import { PlayReadout } from '../PlayReadout';
@@ -312,6 +313,7 @@ export function Soccer2({
   /** Line up attack i (the whistle hasn't gone). */
   const lineUp = (i: number) => {
     const a = attackFor(match, i);
+    if (practice?.pitchGuest) trialPitch(a, practice.pitchGuest);
     if (start && !a.setPiece) placeCarrier(a, start);
     atkRef.current = a;
     rec.current.clear();
@@ -447,8 +449,8 @@ export function Soccer2({
     const e = recordAttack(match, a);
     clearInput();
     onProgress(progress());
-    practice?.onAttempt({ points: e === 'G' ? 1 : 0, success: e === 'G', green: a.lastShot?.greened,
-      offset: a.lastShot ? Math.round(a.lastShot.off * 1000) : undefined, contest: SCENARIO_NAMES[a.scenario], detail: END_TEXT[e] });
+    practice?.onAttempt({ points: e === 'G' ? 1 : 0, success: e === 'G', green: a.release ? Math.abs(a.release.off) <= a.release.green : undefined,
+      offset: a.release ? Math.round(a.release.off * 1000) : undefined, contest: SCENARIO_NAMES[a.scenario], detail: END_TEXT[e] });
     setUi('after');
     const text = a.end?.text ?? END_TEXT[e];
     const by = a.shotBy !== null ? a.bodies[a.shotBy].p.tag : '';
@@ -1051,7 +1053,7 @@ export function Soccer2({
           // the man in control is the rival's in a shootout's their-kick: a violet ring and tag, never our gold (V-3)
           const ours = !(u.startsWith('so') && !usKicking.current);
           // the toast line and the controls, as last measured: no tag prints under them (V-3)
-          renderer.draw(ctx, a, { target, pass: plan, jolt: juice.view(), flash: fx.flash, names: u === 'intro', ours, keepOut: keepRef.current }, kitOf);
+          renderer.draw(ctx, a, { target, guestId:practice?.pitchGuest?.id, pass: plan, jolt: juice.view(), flash: fx.flash, names: u === 'intro', ours, keepOut: keepRef.current }, kitOf);
         }
         // shell's arena-ready: once, after the first frame with the pitch and the players
         if (!arenaReady.current && renderer.firstFrame) {
