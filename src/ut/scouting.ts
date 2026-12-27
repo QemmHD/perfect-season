@@ -50,6 +50,15 @@ export function scoutHoops(line: CardLine, source: Grades): Grades {
   limit('HND', blend(guard ? 79 : big ? 60 : 71, 99, 0.18 + 0.82 * workload));
   if (s.stl != null) limit('STL', 53 + 14 * workload + 16 * Math.min(2.2, s.stl * (0.6 + 0.4 * 31 / Math.max(mpg, 16))));
   if (s.blk != null) limit('BLK', (big ? 53 : 39) + 12 * workload + 19 * Math.min(2.8, s.blk * (0.6 + 0.4 * 31 / Math.max(mpg, 16))));
+  // Height alone was enough for an elite standing dunk, even on a handful
+  // of unsuccessful finishes. Only temper an unmeasured grade if the actual
+  // rim percentage, dunk share and workload all leave room for doubt.
+  if (big && a.SDK > 80 && s.rim != null && s.dunk != null) {
+    const atRim = unit((s.rim - 0.49) / 0.24);
+    const frequency = unit(s.dunk / 0.25);
+    const evidence = Math.max(atRim, frequency, unit((mpg - 7) / 12), unit(minutes / 1100));
+    limit('SDK', 78 + 21 * evidence);
+  }
   // Ranks within a position can miss a center who creates like a point guard,
   // or assign a low passing grade to a shooting guard leading the league.
   // Per-game volume and real minutes establish floors across all five positions.
@@ -418,6 +427,17 @@ const PITCH: Record<string, Partial<Record<string, number>>> = {
   '316264': { PAC: 70, PAS: 92, DRI: 92, DEF: 66 }, // Ødegaard
   '451276': { SHO: 84, PAS: 88, DRI: 85, DEF: 72 }, // Szoboszlai
 };
+// Seasons with individual goalkeeping evidence outside the domestic clean
+// sheet feed. Only shot-stopping, only the documented season and keeper.
+// Original estimates, not a third-party ratings table. See SCOUTING.md.
+const keeperSeasons: Record<number, [string, number, number]> = {
+  2019: ['105470', 89, 92], // Alisson
+  2021: ['315858', 90, 91], // Donnarumma
+  2022: ['108390', 91, 92], // Courtois
+  2023: ['111873', 90, 91], // Martínez
+  2024: ['111873', 90, 91],
+  2025: ['315858', 90, 92],
+};
 // End year of the season in which these players turned 29. The raw 'yrs' field
 // counts seasons in the dataset, so it cannot serve as a player's age.
 const PACE_PRIME: Record<string, number> = {
@@ -576,6 +596,13 @@ function pitchProfile(line: CardLine, attrs: Grades): Grades {
     a.PAC = Math.max(a.PAC, bounded(sprint[1] - fade + (special ? 3 : 0)));
   }
   if (checkRole || anchor || sprint || special) balancePitch(a, attrs, pos, ovr, special);
+  if (pos === 'GK' && !special && minutes >= 1350) {
+    const save = keeperSeasons[line.season];
+    if (save?.[0] === line.pid) {
+      a.DIV = Math.max(a.DIV, save[1]);
+      a.REF = Math.max(a.REF, save[2]);
+    }
+  }
   return a;
 }
 
@@ -658,6 +685,13 @@ export function promoteSpecialist(line:CardLine, pos:string, a:Grades, shown:num
   const signature = primary(line,pos);
   const weights = roleWeights(line.sport,pos);
   const out = { ...a };
+  // A featured blocking back should improve his actual blocking before
+  // receiving elite trucking from a handful of short-yardage carries.
+  const blocking = pos === 'RB' && leadBack(line) && a.RBK != null && a.IBL != null;
+  if (blocking) {
+    out.RBK = Math.max(a.RBK, Math.min(a.RBK + 17, shown - 3));
+    out.IBL = Math.max(a.IBL, Math.min(a.IBL + 15, shown - 3));
+  }
   // Lift the top of the skill profile first. Physical tools, free throws
   // and outside range don't come from winning a rebounding or passing crown.
   const candidates = Object.keys(a).filter(k => {
@@ -676,7 +710,8 @@ export function promoteSpecialist(line:CardLine, pos:string, a:Grades, shown:num
     // jumper than the league's top shooters, or a volume passer perfect power.
     const limit = signature.includes(k) ? (k === 'THP' ? 17 : 22)
       : signature.length && ['MID','3PT','DNK','SDK','LAY','CLS'].includes(k) ? 5 : 15;
-    out[k] = bounded(a[k] + Math.min(limit, target));
+    const gain = blocking && k === 'TRK' && (line.stats.car ?? 0) < 20 ? Math.min(limit, 5) : limit;
+    out[k] = Math.max(out[k], bounded(a[k] + Math.min(gain, target)));
   }
   return out;
 }

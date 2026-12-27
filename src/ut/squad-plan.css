@@ -1,0 +1,151 @@
+/* Codex (OpenAI). Compact lineup decisions inside the existing UT sheets. */
+.ut-plan,
+.ut-picker.ut-fit-picker {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+.ut-plan h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ut-plan h2 svg {
+  color: var(--teal);
+}
+.ut-plan-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, 18%);
+  text-align: center;
+  align-items: center;
+  padding: 0 10px;
+}
+.ut-plan-grid > :first-child {
+  text-align: left;
+}
+.ut-plan-grid.eyebrow {
+  font-size: 10px;
+  letter-spacing: 0.7px;
+  margin-top: 5px;
+}
+.ut-plan-now {
+  color: var(--sub);
+  font-size: 13px;
+  margin-bottom: 1px;
+}
+.ut-plan button.ut-plan-grid {
+  min-height: 52px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  font: 800 14px/1.2 var(--body);
+  color: var(--text);
+  background: var(--panel-2);
+}
+.ut-plan button.ut-plan-grid b {
+  font-size: 18px;
+  font-weight: 900;
+}
+.ut-plan button.ut-plan-grid[aria-pressed='true'] {
+  border-color: var(--teal);
+  color: var(--teal);
+  background: linear-gradient(102deg, #24cbb81c, #24cbb80a), var(--panel-2);
+}
+.ut-plan-summary,
+.ut-fit-current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  min-width: 0;
+  color: var(--soft);
+}
+.ut-plan-summary {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.ut-fit-current {
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--panel-2);
+}
+.ut-fit-current b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ut-fit-current span {
+  flex: none;
+  font-weight: 800;
+  font-size: 12px;
+  color: var(--teal);
+}
+.ut-plan-changes {
+  max-height: min(20vh, 170px);
+  overflow: auto;
+  border-radius: 10px;
+  background: var(--panel-2);
+  padding: 3px 10px;
+}
+.ut-plan-changes div {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  padding: 6px 0;
+  align-items: baseline;
+}
+.ut-plan-changes div + div {
+  border-top: 1px solid var(--line);
+}
+.ut-plan-changes b {
+  color: var(--teal);
+  font-size: 11px;
+}
+.ut-fit-picker .ut-picker-head {
+  flex-wrap: wrap;
+}
+.ut-fit-picker .ut-picker-head h2 {
+  font-size: 24px;
+}
+.ut-fit-picker .ut-picker-head .chip,
+.ut-fit-picker .ut-seg button {
+  min-height: 44px;
+}
+.ut-fit-picker .ut-pickrow {
+  width: 100%;
+  gap: 8px;
+}
+.ut-fit-picker .ut-pickrow-nums b {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+}
+.ut-fit-picker .ut-pickrow-nums b span {
+  color: var(--teal);
+  font: 800 10px/1 var(--body);
+}
+.ut-fit-picker .ut-pickrow-txt strong {
+  color: var(--gold);
+  font-size: 11px;
+}
+.ut-fit-search {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 12px;
+  font: 600 16px/1.2 var(--body);
+  color: var(--text);
+  padding: 8px 12px;
+}
+.ut-fit-search::placeholder {
+  color: var(--sub);
+}
+.player-compare .compare-head {
+  grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
