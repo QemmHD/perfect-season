@@ -1,3 +1,4 @@
+import { floorGlass, courtLines } from '../pixel/markings';
 import { ModelAtlas } from '../pixel/court3d/atlas';
 // Draws arcade basketball as fine pixel art through the broadcast camera (camera.ts: high, three-
 // quarter, yawed 12° off the rim line, framed inside the HUD's action-safe box; the same either way
@@ -281,8 +282,8 @@ export class HoopsRenderer {
 
   private drawFloorNow(ctx: CanvasRenderingContext2D) {
     if (!this.tex) this.tex = courtTexture(this.theme);
-    // the floor at half resolution, doubled: a quarter of the work, the pixels still square
-    const q = 2;
+    // Full CSS resolution on phones. Limit very large tablet/desktop casts.
+    const q = this.W * this.H > 620000 ? 2 : 1;
     if (!this.floor) {
       const canvas = document.createElement('canvas');
       canvas.width = Math.ceil(this.W / q);
@@ -303,15 +304,23 @@ export class HoopsRenderer {
       fl.at = { a: c.a, b: c.b, yaw: c.yaw, zoom: c.zoom, tilt: c.tilt };
       this.floorStats.cast++;
     } else this.floorStats.reused++;
-    ctx.drawImage(fl.canvas, 0, 0, fl.canvas.width * q, fl.canvas.height * q);
+    floorGlass(ctx, fl.canvas, fl.canvas.width * q, fl.canvas.height * q);
+    courtLines(ctx, (x,y)=>this.at(y,x), this.H);
   }
 
-  /** The stanchion and the backboard, behind everything near the hoop. */
+  /** A bolted stanchion, glass, frosted lines and the hoop's steel mount.
+   * The transparent panel is a real rectangle in court space, so the enamel
+   * and rubber bumper line up at both camera yaws. */
   private drawBoard(ctx: CanvasRenderingContext2D) {
     const c1 = this.theme.c1;
-    const poly = (pts: { x: number; y: number }[], fill: string, stroke?: string, lw = 1) => {
+    const bracket = (h:number, side:number) => this.at(43,side,h);
+    type Vert = ReturnType<typeof bracket>;
+    const poly = (pts: Vert[], fill: string | CanvasGradient, stroke?: string, lw = 1) => {
       ctx.beginPath();
-      pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      for(let i=0;i<pts.length;i++){
+        const q=pts[i];
+        if (i) ctx.lineTo(q.x,q.y); else ctx.moveTo(q.x,q.y);
+      }
       ctx.closePath();
       ctx.fillStyle = fill;
       ctx.fill();
@@ -321,115 +330,135 @@ export class HoopsRenderer {
         ctx.stroke();
       }
     };
-    // the padded base behind the baseline, the pole and the arm out to the board
-    const bx = 51;
-    poly([this.at(bx - 1.5, -2.6, 0), this.at(bx - 1.5, 2.6, 0), this.at(bx - 1.5, 2.6, 3.4), this.at(bx - 1.5, -2.6, 3.4)], c1, 'rgba(0,0,0,0.5)');
-    const pb = this.at(bx, 0, 3.4);
-    const pt = this.at(bx, 0, 12.8);
-    const pw = Math.max(2, Math.round(pb.s * 0.55));
-    ctx.fillStyle = '#3a3e4a';
-    ctx.fillRect(Math.round(pb.x - pw / 2), Math.round(pt.y), pw, Math.round(pb.y - pt.y));
-    const arm0 = this.at(bx, 0, 12.6);
-    const arm1 = this.at(43.2, 0, 12.6);
-    ctx.strokeStyle = '#3a3e4a';
-    ctx.lineWidth = Math.max(2, Math.round(arm1.s * 0.45));
-    ctx.beginPath();
-    ctx.moveTo(arm0.x, arm0.y);
-    ctx.lineTo(arm1.x, arm1.y);
-    ctx.stroke();
-    // the glass, its frame, the shooter's square
-    const B = 43;
-    const g = [this.at(B, -3, 13.5), this.at(B, 3, 13.5), this.at(B, 3, 10), this.at(B, -3, 10)];
+    const bar = (a:Vert,b:Vert,w:number,c:string) => {
+      ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);
+      ctx.lineWidth=Math.max(.65,w*(a.s+b.s)*.5);
+      ctx.strokeStyle=c;ctx.stroke();
+    };
+    ctx.save();
+    ctx.lineJoin='round';ctx.lineCap='round';
+    const bx=51;
+    // Lower padding with piping, a broad frame and two diagonal stays.
+    for (const side of [-1,1]) {
+      const x=side*2.04;
+      poly([this.at(49.8,x),this.at(52.9,x),this.at(52.9,x,4.3),this.at(49.8,x,3.95)],'#081324','#1b2132');
+      bar(this.at(bx,.64*side,3.4),bracket(11.05,1.87*side),.23,'#202c40');
+      bar(this.at(bx,.64*side,3.4),bracket(11.05,1.87*side),.05,'#788899');
+    }
+    bar(this.at(bx,0,3),this.at(49,0,12.75),1.13,'#0b1522');
+    bar(this.at(bx,-.32,3),this.at(49,-.32,12.75),.18,'#34455e');
+    bar(this.at(49,0,12.75),bracket(12.75,0),.91,'#0d1825');
+    bar(this.at(49,0,12.96),bracket(12.96,0),.16,'#465367');
+    const f=(x:number,h:number)=>this.at(49.8,x,h);
+    const pad=ctx.createLinearGradient(f(0,4).x,f(0,4).y,f(0,0).x,f(0,0).y);
+    pad.addColorStop(0,'#46536d');pad.addColorStop(.08,'#172239');pad.addColorStop(1,'#070e17');
+    poly([f(-2.1,0),f(2.1,0),f(2.1,4.05),f(-2.1,4.05)],pad,'#050914');
+    bar(f(-1.95,.38),f(1.95,.38),.26,c1);
+    for(let i=-1;i<=1;i++)bar(f(i*.65-.34,1.27),f(i*.65+.21,2.88),.35,i===0?'#83fff4':'#e3f1ff');
+    const g = [bracket(13.5,-3),bracket(13.5,3),bracket(10,3),bracket(10,-3)];
     const s = g[0].s;
-    poly(g, 'rgba(196,222,236,0.82)', '#f6f6f6', Math.max(1, Math.round(s * 0.16)));
-    const sq = [this.at(B, -1, 11.5), this.at(B, 1, 11.5), this.at(B, 1, 10.15), this.at(B, -1, 10.15)];
-    ctx.strokeStyle = '#d62828';
-    ctx.lineWidth = Math.max(1, Math.round(s * 0.13));
-    ctx.beginPath();
-    sq.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
-    ctx.closePath();
-    ctx.stroke();
-    // a glint across the glass
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-    ctx.lineWidth = Math.max(1, Math.round(s * 0.2));
-    const a = this.at(B, -2.4, 13.2);
-    const b = this.at(B, -0.8, 10.4);
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
+    const glass=ctx.createLinearGradient(g[0].x,g[0].y,g[2].x,g[2].y);
+    glass.addColorStop(0,'#d3f5fcba');glass.addColorStop(.21,'#bde3f586');
+    glass.addColorStop(.46,'#9cc0d54b');glass.addColorStop(1,'#4e718898');
+    poly(g,glass,'#172430',Math.max(2,s*.25));
+    poly(g,'#ffffff04','#f3f9fd',Math.max(1,s*.147));
+    const line=bracket;
+    const sq = [line(11.6,-1),line(11.6,1),line(10.1,1),line(10.1,-1)];
+    poly(sq,'#16344720','#162437d6',Math.max(1.45,s*.224));
+    poly(sq,'#ffffff05','#fbffff',Math.max(1,s*.133));
+    // Reflected courtside lights with no per-frame blur.
+    for (const x of [-2.68,-1.87,1.37]) {
+      const start=x>1?13.4:13.44;
+      const w=x===-2.68?.52:.2;
+      poly([line(start,x),line(start,x+w),line(10.24,x+.81+w),line(10.24,x+.81)],'#ffffff2b');
+    }
+    for(const side of [-1,1]){
+      bar(line(10,side*2.99),line(10.58,side*2.99),.26,'#081832');
+      bar(line(10,side*2.99),line(10,side*.47),.26,'#081832');
+      bar(line(10.01,side*2.92),line(10.01,side*.59),.08,c1);
+    }
+    poly([line(9.97,-.44),line(9.97,.44),this.at(42.4,.31,10),this.at(42.4,-.31,10)],'#f37d26','#6b220a');
+    ctx.restore();
   }
 
-  /** The rim (back or front half) and, with the front, the net, swaying after a make. */
+  /** Project a diamond mesh with real depth. Draw only the visible half at
+   * each pass so the ball goes inside the net. The braid flares then recoils. */
   private drawRim(ctx: CanvasRenderingContext2D, half: 'back' | 'front', swish: number) {
-    const r = 0.75;
-    const ring = (a: number, h = RIM_H) => this.at(RIM.cx + Math.cos(a) * r, RIM.cz + Math.sin(a) * r, h);
-    const c = this.at(RIM.cx, RIM.cz, RIM_H);
-    const lw = Math.max(1, Math.round(c.s * 0.14));
-    // back half: away from the camera (along its forward, which is yawed); front: toward it
-    const a0 = (half === 'back' ? -Math.PI / 2 : Math.PI / 2) + this.cs.yaw;
-    if (half === 'front') {
-      // the net: strands from the rim down to a narrower ring, swaying after a swish
-      const len = 1.5 * (1 - swish * 0.25);
-      ctx.lineWidth = Math.max(1, Math.round(c.s * 0.07));
-      for (let i = 0; i < 12; i++) {
-        const a = (i / 12) * Math.PI * 2;
-        const top = ring(a);
-        const sway = Math.sin(swish * 22 + i * 1.3) * swish * 0.3;
-        const bot = this.at(RIM.cx + Math.cos(a) * r * 0.5 + sway, RIM.cz + Math.sin(a) * r * 0.5, RIM_H - len);
-        ctx.strokeStyle = Math.cos(a - this.cs.yaw) > 0 ? 'rgba(200,204,214,0.85)' : 'rgba(246,246,246,0.95)';
-        ctx.beginPath();
-        ctx.moveTo(top.x, top.y);
-        ctx.lineTo(bot.x, bot.y);
-        ctx.stroke();
+    const c=this.at(RIM.cx,RIM.cz,RIM_H);
+    const back=half==='back';
+    const a0=(back?-Math.PI/2:Math.PI/2)+this.cs.yaw;
+    const len=1.55+swish*.27;
+    const wave=Math.sin(swish*13)*swish;
+    const point=(angle:number,depth:number)=>{
+      const flare=swish*Math.sin(depth*Math.PI)*.25;
+      const r=.75*(1-.48*Math.sin(depth*1.65)+flare);
+      return this.at(RIM.cx+r*Math.cos(angle)+depth*wave*.25, RIM.cz+r*Math.sin(angle)+depth*wave*.16,RIM_H-depth*len);
+    };
+    ctx.save();
+    ctx.lineJoin='round';
+    ctx.lineCap='round';
+    ctx.beginPath();
+    const steps=c.s>10?4:3;
+    // Six diamonds around each half, a darker strand on the far side.
+    for(let i=0;i<=6;i++){
+      for(const dir of [-1,1]){
+        for(let j=0;j<=steps;j++){
+          const q=point(a0+Math.PI*(i+(j%2)*dir*.44)/6,j/steps);
+          if(j)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);
+        }
       }
     }
-    ctx.strokeStyle = half === 'back' ? '#b8481a' : '#f06422';
-    ctx.lineWidth = lw;
-    ctx.beginPath();
-    for (let i = 0; i <= 16; i++) {
-      const q = ring(a0 + (i / 16) * Math.PI);
-      if (i) ctx.lineTo(q.x, q.y);
-      else ctx.moveTo(q.x, q.y);
-    }
+    ctx.lineWidth=Math.max(.48,c.s*.043);
+    ctx.strokeStyle=back?'#b7ccdc96':'#f4fbfff2';
     ctx.stroke();
+    ctx.beginPath();
+    for(let i=0;i<=16;i++){
+      const q=point(a0+Math.PI*i/16,0);
+      if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);
+    }
+    ctx.lineWidth=Math.max(1.6,c.s*.218);
+    ctx.strokeStyle='#591b10';ctx.stroke();
+    ctx.strokeStyle=back?'#ef5d22':'#ff721e';
+    ctx.lineWidth=Math.max(1.02,c.s*.149);ctx.stroke();
+    ctx.translate(0,-.4);
+    ctx.strokeStyle=back?'#ffa14e':'#ffbd6a';
+    ctx.lineWidth=Math.max(.42,c.s*.035);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  /** The ball, its size by its distance, the seams turning as it spins. */
+  /** Pebbled leather, equator and curved seams, a fixed arena highlight and
+   * an independent spin. The simulation still owns flight and contact. */
   private drawBall(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, real: number, fire: boolean, ss?: { angle: number; along: number; across: number }) {
-    const r = Math.max(2.5, s * 0.4);
-    let X = Math.round(x);
-    let Y = Math.round(y);
-    const shaped = !!ss && (Math.abs(ss.along - 1) > 0.04 || Math.abs(ss.across - 1) > 0.04);
-    if (shaped) {
-      ctx.save();
-      ctx.translate(X, Y);
-      ctx.rotate(ss.angle);
-      ctx.scale(ss.along, ss.across);
-      ctx.rotate(-ss.angle);
-      X = 0;
-      Y = 0;
+    const r=Math.max(2.82,s*.41);
+    ctx.save();
+    ctx.translate(x,y);
+    if (ss && (Math.abs(ss.along-1)>.04 || Math.abs(ss.across-1)>.04)) {
+      ctx.rotate(ss.angle);ctx.scale(ss.along,ss.across);ctx.rotate(-ss.angle);
     }
-    ctx.fillStyle = '#3c180a';
+    const leather=ctx.createRadialGradient(-r*.35,-r*.4,r*.07,0,0,r*1.05);
+    leather.addColorStop(0,fire?'#ffef9a':'#ffbe66');
+    leather.addColorStop(.45,fire?'#ffa026':'#ee792c');
+    leather.addColorStop(.82,'#c14813');
+    leather.addColorStop(1,'#672709');
+    ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);
+    ctx.fillStyle=leather;ctx.fill();
+    ctx.strokeStyle='#301509';ctx.lineWidth=Math.max(.82,r*.15);ctx.stroke();
+    ctx.clip();
+    ctx.rotate(real*6);
+    ctx.strokeStyle='#32170de3';
+    ctx.lineWidth=Math.max(.55,r*.106);
     ctx.beginPath();
-    ctx.arc(X, Y, r + 1, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = fire ? '#ff7a1e' : '#de6822';
-    ctx.beginPath();
-    ctx.arc(X, Y, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = fire ? '#ffc070' : '#f8964a';
-    ctx.beginPath();
-    ctx.arc(X - r * 0.3, Y - r * 0.3, r * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-    const a = real * 9;
-    ctx.strokeStyle = '#46200c';
-    ctx.lineWidth = Math.max(1, r * 0.18);
-    ctx.beginPath();
-    ctx.moveTo(X + Math.cos(a) * r, Y + Math.sin(a) * r);
-    ctx.lineTo(X - Math.cos(a) * r, Y - Math.sin(a) * r);
+    ctx.moveTo(-r,0);
+    ctx.quadraticCurveTo(0,r*.29,r,0);
+    ctx.moveTo(0,-r);
+    ctx.quadraticCurveTo(-r*.38,0,0,r);
+    for(const side of [-1,1]){
+      ctx.moveTo(r*.81*side,-r*.67);
+      ctx.bezierCurveTo(r*.4*side,-r*.31,r*.4*side,r*.29,r*.84*side,r*.73);
+    }
     ctx.stroke();
-    if (shaped) ctx.restore();
+    ctx.restore();
   }
 
   private wingMarks: Wing[] = [];

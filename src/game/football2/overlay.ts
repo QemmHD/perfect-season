@@ -105,7 +105,7 @@ export function lanePath(p: Play): Pt[] {
 
 /** Whether the lane shows: a run call before the snap and through the mesh (until the back is past the line). */
 export function laneShown(p: Play): boolean {
-  if (p.call !== 'run' || p.end) return false;
+  if (p.placeKick || p.call !== 'run' || p.end) return false;
   if (p.phase === 'pre') return true;
   // through the mesh: the quarterback still has it on his drop, or the back has it short of the line
   const mesh = p.carrier === p.rb || (p.carrier === p.qb && p.phase === 'drop');
@@ -171,26 +171,38 @@ export function ballAt(p: Play, t: number): (Pt & { h: number }) | null {
   const b = p.ball;
   if (!b) return null;
   const k = Math.max(0, Math.min(1, (t - b.t0) / (b.t1 - b.t0)));
-  return { x: b.from.x + (b.to.x - b.from.x) * k, y: b.from.y + (b.to.y - b.from.y) * k, h: 1.8 + 4 * b.peak * k * (1 - k) };
+  return { x: b.from.x + (b.to.x - b.from.x) * k, y: b.from.y + (b.to.y - b.from.y) * k, h: (p.placeKick ? .14 : 1.8) + 4 * b.peak * k * (1 - k) };
 }
 
 /** The ball itself: dark seam outline, brown leather, white laces; it turns over in flight. */
 export function football(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, t: number, alpha = 1) {
-  const X = Math.round(x);
-  const Y = Math.round(y);
   const { w, h } = ballBox(s);
-  const turn = Math.floor(t * 12) % 2;
-  const a0 = ctx.globalAlpha;
-  ctx.globalAlpha = a0 * alpha;
-  ctx.fillStyle = '#2e1606';
-  ctx.fillRect(X - Math.ceil(w / 2), Y - Math.ceil(h / 2), w, h);
-  ctx.fillStyle = '#8b4a1f';
-  ctx.fillRect(X - Math.ceil(w / 2) + 1, Y - Math.ceil(h / 2), Math.max(1, w - 2), Math.max(1, h - 1));
-  ctx.fillStyle = '#b8743a';
-  ctx.fillRect(X - Math.ceil(w / 2) + 1, Y - Math.ceil(h / 2), Math.max(1, w - 3), 1);
-  ctx.fillStyle = turn ? '#f4f4f4' : '#d6d6d6';
-  ctx.fillRect(X - Math.floor(w / 4), Y - Math.ceil(h / 2), Math.max(1, Math.floor(w / 2)), 1);
-  ctx.globalAlpha = a0;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(t ? Math.sin(t * 14) * .54 : -.13);
+  ctx.globalAlpha *= alpha;
+  ctx.lineWidth = Math.max(.7, w * .102);
+  ctx.fillStyle = '#9b5026';
+  ctx.strokeStyle = '#331c11';
+  ctx.beginPath();
+  ctx.moveTo(-w*.56,0);
+  ctx.bezierCurveTo(-w*.32, -h*.73, w*.32, -h*.73, w*.56,0);
+  ctx.bezierCurveTo(w*.32,h*.73,-w*.32,h*.73,-w*.56,0);
+  ctx.fill();
+  ctx.stroke();
+  ctx.clip();
+  ctx.fillStyle='#602c18';
+  ctx.fillRect(-w*.5,h*.12,w,h*.4);
+  ctx.fillStyle='#eeb36c';
+  ctx.fillRect(-w*.42,-h*.38,w*.74,h*.13);
+  const seam=Math.cos(t*16);
+  if (seam>-.45) {
+    ctx.translate(0,-h*.17*seam);
+    ctx.fillStyle='#fff1d6';
+    ctx.fillRect(-w*.22,-h*.06,w*.44,Math.max(.6,h*.11));
+    if(w>8)for(let i=-2;i<=2;i++)ctx.fillRect(w*.085*i,-h*.13,.5,h*.24);
+  }
+  ctx.restore();
 }
 
 /** The ball's shadow on the turf: a dark ring that tightens as the ball comes down (height you can read). */

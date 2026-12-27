@@ -26,6 +26,9 @@ export function lookFor(b: Body, kit: FbKit): Look {
 }
 
 export function poseOf(b: Body, t: number, p: Play): { key: string; pose: Pose } {
+  if (p.placeKick && b===p.qb) {
+    return {key:'placekick:hold',pose:{ ...P.stance(true), crouch:.26, lean:.87, hipL:1.73, kneeL:1.6, hipR:.06, kneeR:1.95, shL:.95, shR:1.07, elR:.31, abL:.13, abR:.16, nod:.08 }};
+  }
   const since = t - b.actAt;
   const speed = Math.hypot(b.vx, b.vy);
   const timed = (dur: number, frames = 8) => Math.min(frames, Math.floor((since / dur) * frames)) / frames;

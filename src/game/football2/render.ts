@@ -1,3 +1,4 @@
+import { floorGlass, gridLines } from '../pixel/markings';
 import { ModelAtlas } from '../pixel/court3d/atlas';
 // Draws arcade football as pixel art. Sideways it's the classic side-on look (the whole field drawn
 // once, blitted under a camera that follows the ball); upright it's a broadcast camera from behind
@@ -227,6 +228,10 @@ export class FootballRenderer {
     const openHips = b.act === 'backpedal' && Math.hypot(b.vx, b.vy) > 4.8 && assignment && assignment.y > b.y - 1;
     const watch = b.act === 'backpedal' && !openHips ? p.qb : null;
     let dir = grounded ? memo.face : watch ? { x: watch.x - b.x, y: watch.y - b.y } : moving ? { x: b.vx, y: b.vy } : b.side === 'O' ? { x: 0, y: 1 } : { x: 0, y: -1 };
+    if (p.placeKick && (b === p.qb || b === p.rb)) {
+      dir = b === p.qb ? {x:-1,y:0} : {x:.35,y:1};
+      memo.face = dir;
+    }
     if (!grounded) {
       const target = Math.atan2(dir.y, dir.x), old = Math.atan2(memo.face.y, memo.face.x);
       const delta = Math.atan2(Math.sin(target - old), Math.cos(target - old));
@@ -323,8 +328,8 @@ export class FootballRenderer {
       return;
     }
     if (!this.tex) this.tex = fieldTexture(this.theme);
-    // the grass at half resolution, doubled: a quarter of the work, and the pixels still square
-    const q = 2;
+    // Full CSS resolution on phones. Limit very large tablet/desktop casts.
+    const q = this.W * this.H > 620000 ? 2 : 1;
     if (!this.floor) {
       const canvas = document.createElement('canvas');
       canvas.width = Math.ceil(this.W / q);
@@ -343,7 +348,8 @@ export class FootballRenderer {
       drawFloor(pc, this.tex, fl.px, q);
       fl.ctx.putImageData(fl.img, 0, 0);
     }
-    ctx.drawImage(fl.canvas, 0, 0, fl.canvas.width * q, fl.canvas.height * q);
+    floorGlass(ctx, fl.canvas, fl.canvas.width * q, fl.canvas.height * q);
+    gridLines(ctx, (x,y)=>project(pc,x,y), this.H, FIELD_W);
   }
 
   /** Goal posts at the back of an end zone: yellow, a crossbar at 10 ft, uprights to 35 ft. */
@@ -553,7 +559,7 @@ export class FootballRenderer {
     // the side the rush comes from
     const guest = o.guestId && !this.replay ? p.bodies.find(b => b.p.id===o.guestId) : undefined;
     if (guest && !p.end) groundRing(ctx,L,guest,0.88*art,'#ffffff',0.96);
-    const lead = p.phase === 'pre' ? p.qb : p.carrier;
+    const lead = p.phase === 'pre' ? (p.placeKick ? p.rb : p.qb) : p.carrier;
     if (lead && !this.replay && !p.end) groundRing(ctx, L, lead, 0.6 * art, RING.you);
     const goingTo = !this.replay && p.phase === 'drop' && o.aim
       ? this.receiverFor(p, o.aim)
@@ -637,6 +643,10 @@ export class FootballRenderer {
     // the ball: in the air (its shadow ring on the turf and a trail), bouncing loose after an
     // incompletion, or in his hands (overlay.ts; never under 4×3 px)
     if (p.ball) airBall(ctx, L, p, art, reduced);
+    else if (p.placeKick && p.phase === 'pre') {
+      const held = L.at(p.bx, p.los-7, .14);
+      football(ctx, held.x, held.y, held.s*art, 0);
+    }
     else if (hand) football(ctx, hand.x, hand.y, hand.s * art, 0);
     else this.bounce.draw(ctx, L, real, art, reduced);
     // the slingshot: the arc (as much of it as he can see: an accurate passer all of it, a weaker one

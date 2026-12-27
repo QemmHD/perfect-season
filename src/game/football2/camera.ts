@@ -116,6 +116,19 @@ export function wantOf(c: CamInput): Want {
   const close = mode === 'close';
   const staticZoom = wide ? 0.84 : close ? 1.04 : 1;
   const reading = reduced ? staticZoom : wide ? 0.79 : close ? 0.935 : 0.88;
+  if (p.placeKick) {
+    // Lock the kick spot during the approach. Follow the ball upfield after
+    // contact, never chase an invisible landing point over the end stand.
+    const zoom = wide ? .96 : close ? 1.18 : 1.08;
+    const spot = p.los - 9.45;
+    const t = p.phase !== 'air' || reduced ? 0 : clamp((p.t - p.rb.actAt - .22) / .84, 0, 1);
+    const k = t * t * (3 - 2 * t);
+    return {
+      fx: p.bx + (FIELD_W / 2 - p.bx) * k,
+      fy: spot + (Math.max(spot, 96) - spot) * k,
+      row: Math.min(.735, 1 - 128/c.H) - .095*k, zoom: zoom*(1+.135*k),
+    };
+  }
   if (p.phase === 'pre') {
     const lx = c.look?.x ?? 0;
     const ly = c.look?.y ?? 0;
@@ -173,7 +186,7 @@ function ballSpot(p: Play): Pt {
 /** The points that must stay inside the action-safe box: the controlled man first, then his target. */
 export function keepIn(c: CamInput): { lead: Pt | null; target: Pt | null } {
   const { p } = c;
-  if (c.replay || p.phase === 'pre' || p.phase === 'dead' || p.end) return { lead: null, target: null };
+  if (c.replay || p.placeKick || p.phase === 'pre' || p.phase === 'dead' || p.end) return { lead: null, target: null };
   if (p.phase === 'drop' && p.carrier === p.qb && p.call === 'pass') return { lead: p.qb, target: c.aim };
   if (p.phase === 'air') return { lead: p.qb, target: landing(p) };
   return { lead: p.carrier, target: null };
@@ -222,7 +235,7 @@ export function fit(c: CamInput, w: Want): Want {
 // during a hard juke. Apply after damping to bound lag on a slow frame.
 function keepAcross(c: CamInput, w: Want): number {
   const {p} = c;
-  if (c.replay || c.look || p.phase === 'pre' || p.phase === 'dead' || p.end) return w.fx;
+  if (c.replay || p.placeKick || c.look || p.phase === 'pre' || p.phase === 'dead' || p.end) return w.fx;
   const primary = p.phase === 'air' && p.ball ? ballSpot(p) : p.carrier ?? p.qb;
   const secondary = landing(p) ?? c.aim;
   const cam = lensFor(c.W, c.H, w.fx, w.fy, w.row, w.zoom);
@@ -248,6 +261,7 @@ export class FootballCamera {
   row: number = FRAME.preRow;
   zoom = 1;
   private seen = false;
+  private wasKick = false;
   private wasPre = true;
 
   /** Jump straight to the framing (a new screen size, a new play lined up). */
@@ -266,7 +280,7 @@ export class FootballCamera {
     w.fx = keepAcross(c, w);
     const pre = c.p.phase === 'pre';
     // each new play lines up at once (the camera doesn't sweep back across the field after a whistle)
-    if (!this.seen || (pre && !this.wasPre && !c.look)) {
+    if (!this.seen || this.wasKick !== !!c.p.placeKick || (pre && !this.wasPre && !c.look)) {
       this.seen = true;
       Object.assign(this, { fx: w.fx, fy: w.fy, row: w.row, zoom: w.zoom });
     } else {
@@ -285,6 +299,7 @@ export class FootballCamera {
       if (!c.reduced && Math.abs(w.zoom - this.zoom) < 0.0005) this.zoom = w.zoom;
     }
     this.fx = keepAcross(c, this);
+    this.wasKick = !!c.p.placeKick;
     this.wasPre = pre;
     return lensFor(c.W, c.H, this.fx, this.fy, this.row, this.zoom);
   }

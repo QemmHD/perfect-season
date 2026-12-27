@@ -6,7 +6,8 @@
 // the far stand (persp.ts' wall of fans). Pitch metres: x across (0-68), y up (0-105).
 import { mix, type RGB, rgb } from './color';
 import { freeCanvas } from './body';
-import { type FieldTex, levels, skyRamp, standsWall } from './persp';
+import { type FieldTex, levels, skyRamp } from './persp';
+import { stand } from './venue';
 import { noise, PixBuf } from './pixbuf';
 
 export const PITCH_W = 68;
@@ -122,7 +123,7 @@ export function pitchTexture(theme: PitchTheme): FieldTex {
   canvas.width = W;
   canvas.height = H;
   buf.put(canvas.getContext('2d')!);
-  const { wall, wallW } = standsWall(16, 5, { pad: 0.9, ribbon: 1.8, facade: 7, facadeH: 1.1, roof: 14.6 }, { home, away: home, trim });
+  const { wall, wallW } = stand(theme.homeC1, theme.awayC1, theme.homeC2, 16, 5, 1.1, 100);
   const lv = levels(canvas, k);
   freeCanvas(canvas);
   return { lv, x0: X0, y0: Y1, dark: (255 << 24) | (dark[2] << 16) | (dark[1] << 8) | dark[0], wallY: PITCH_WALL_Y, wallH: 16, wallK: 5, wall, wallW, sky: skyRamp() };

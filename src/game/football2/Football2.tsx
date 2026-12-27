@@ -47,7 +47,8 @@ import {
   startChoice,
   startPlay
 } from './drive';
-import { CONCEPTS, coverBall, FIELD_W, flipPlay, giveUp, isLine, maxThrow, moveEdge, moveWithBall, nearestTackler, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
+import { followThrough, kickPath, setForKick } from './placekick';
+import { CONCEPTS, coverBall, flipPlay, giveUp, isLine, maxThrow, moveEdge, moveWithBall, nearestTackler, outsideBox, scramble, secureCatch, setBurst, snap, step, throwAway, throwTo, throwToReceiver } from './engine';
 import { passRead } from './pass-read';
 import { type FbKit, FootballRenderer } from './render';
 import { defenseOf, offenseOf } from './squad';
@@ -777,17 +778,11 @@ export function Football2({
     const kicker = p.rb;
     kicker.act = 'kick';
     kicker.actAt = p.t;
-    const from = { x: p.bx, y: p.los - 7 };
     const side = pos < 0.5 ? -1 : 1;
-    const toX = FIELD_W / 2 + (good ? side * Math.random() * 1.6 : side * (4.2 + Math.random() * 2.5));
-    // aimed long, so it's still climbing over the crossbar; it disappears into the stands
-    const to = { x: from.x + (toX - from.x) * ((150 - from.y) / (110 - from.y)), y: 150 };
-    const t0 = p.t + 0.22;
-    const t1 = t0 + 1.25 + (150 - from.y) * 0.004;
-    p.ball = { from, to, t0, t1, peak: 7 + (110 - from.y) * 0.04 };
+    p.ball = kickPath(p, pos, kickWindow(game), inRange);
     p.carrier = null;
     p.phase = 'air';
-    kickAnim.current = { good, at: t0 + ((110 - from.y) / (150 - from.y)) * (t1 - t0) };
+    kickAnim.current = { good, at: p.t + KICK_RESULT };
     sfx.kick(0.22);
     clock.after(450, () => setUi('after'));
     clock.after(KICK_RESULT * 1000, () => {
@@ -801,7 +796,7 @@ export function Football2({
         say('IT’S GOOD! +3', 'good', 1600, k.dist + ' YARDS');
       } else {
         sfx.groan(1);
-        say('NO GOOD', 'bad', 1500, side < 0 ? 'WIDE LEFT' : 'WIDE RIGHT');
+        say('NO GOOD', 'bad', 1500, !inRange ? 'SHORT' : side < 0 ? 'WIDE LEFT' : 'WIDE RIGHT');
       }
       nextUp(game, true, KICK_TO_TRAY);
     });
@@ -963,11 +958,7 @@ export function Football2({
         acc = 0;
       } else if (p && kickAnim.current) {
         p.t += elapsed;
-        // the ball disappears into the stands (left in the air it would read as a man by the posts)
-        if (p.ball && p.t > p.ball.t0) {
-          const k = (p.t - p.ball.t0) / (p.ball.t1 - p.ball.t0);
-          if (k >= 1 || p.ball.from.y + (p.ball.to.y - p.ball.from.y) * k > 117) p.ball = null;
-        }
+        followThrough(p);
         acc = 0;
       } else if (p && p.phase !== 'pre' && !p.end) {
         while (acc >= DT) {
@@ -1721,24 +1712,8 @@ const ICONS: Record<string, React.ReactNode> = {
 /** The field goal unit: the holder down seven yards back, the kicker behind him, the line tight. */
 function fieldGoalUnit(g: Game): Play {
   const p = startPlay(g, 'run');
-  const { bx, los } = p;
-  p.qb.x = bx;
-  p.qb.y = los - 7;
   p.rb.p = g.off.k;
-  p.rb.x = bx - 1.2;
-  p.rb.y = los - 9.6;
-  p.rb.route = [];
-  const wings: Record<string, number> = { X: -4.1, SL: -5.3, Z: 4.1, TE: 5.3 };
-  for (const b of p.bodies) {
-    if (b.side === 'O' && b.slot in wings) {
-      b.x = bx + wings[b.slot];
-      b.y = los - 0.9;
-      b.route = [];
-    }
-    b.vx = 0;
-    b.vy = 0;
-  }
-  p.call = 'run';
+  setForKick(p);
   return p;
 }
 

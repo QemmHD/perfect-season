@@ -7860,8 +7860,8 @@ button.friendcard:active {
   left: 0;
   top: 0;
   display: block;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  /* The responsive backing can sit between device pixels on a 3× phone. */
+  image-rendering: auto;
   touch-action: none;
 }
 .hg2-bug {

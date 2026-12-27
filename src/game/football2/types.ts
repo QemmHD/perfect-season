@@ -155,6 +155,8 @@ export interface PlayEnd {
 }
 
 export interface Play {
+  /** Presentation only, a fourth-down field goal or training kick. */
+  placeKick?: boolean;
   t: number;
   call: Call;
   concept: Concept;
