@@ -1,10 +1,12 @@
 // Codex (OpenAI) · Regression checks around the existing seeded rival.
 import { describe, expect, it } from 'vitest';
+import { fieldAt, fieldCam } from '../pixel/field';
+import { stickDown, stickGeom, stickIdle, stickMove, stickOut } from '../stick';
 import type { StopInput, StopResult } from '../stops/types';
 import { autoplay } from './autopilot';
 import { newGame, startPlay } from './drive';
 import { dist, snap, step } from './engine';
-import type { FbKit } from './render';
+import { type FbKit, pocketLead } from './render';
 import { fixtureTeams, LEVELS } from './sim-kit';
 import { containPoint, FootballStop, footballStop, type FootballStopSeries, switchDefender } from './stop';
 
@@ -95,6 +97,38 @@ describe('a solo opponent drive', () => {
     expect(travel(0, 1).y).toBeLessThan(-0.7);
     expect(travel(-1, 0).x).toBeLessThan(-0.7);
     expect(travel(0.34, 0).distance).toBeLessThan(travel(1, 0).distance);
+  });
+
+  it('honors a ten-pixel coverage step after the shared thumb dead zone', () => {
+    const geom = stickGeom({ x: 0, y: 260, w: 154, h: 308 }, { x: 70, y: 496 }, 52, { sprint: false });
+    const down = { id: 3, x: 70, y: 496, t: 0 };
+    const start = stickDown(stickIdle(geom), down, geom);
+    function move(dx: number) {
+      const { x, y } = stickOut(stickMove(start, { ...down, x: down.x + dx, t: 20 }, geom), geom);
+      const s = new FootballStop(config('throttle'));
+      const b = s.selected, before = { x: b.x, y: b.y };
+      s.step({ ...idle, pressA: true });
+      for (let i = 0; i < 20; i++) s.step({ ...idle, x, y });
+      return { x: b.x - before.x, y: b.y - before.y };
+    }
+    expect(move(6)).toEqual(move(0));
+    expect(move(10).x).toBeGreaterThan(0.1);
+    expect(move(-10).x).toBeCloseTo(-move(10).x);
+    expect(move(10).y).toBeCloseTo(0);
+    expect(move(10).x).toBeLessThan(move(24).x);
+  });
+
+  it('keeps the sideline pocket clear of either resting stick with and without a notch', () => {
+    for (const [w, h, inset] of [[568, 320, 0], [667, 375, 0], [812, 375, 44], [844, 390, 59], [956, 440, 62]]) {
+      for (const defending of [true, false]) {
+        const cam = fieldCam(w, h, 26, 25);
+        const lead = pocketLead(cam, defending, inset);
+        cam.fy = 25 + Math.min(11, lead);
+        const location = fieldAt(cam, 26, 25);
+        expect(location.x).toBeGreaterThanOrEqual((defending ? 144 : 122) + inset + 16);
+        expect(location.x).toBeLessThan(w * 0.4);
+      }
+    }
   });
 });
 
@@ -222,5 +256,29 @@ describe('one defender controls a real play', () => {
     expect(atCatch(1.2, true).events).toContain('user-swat');
     expect(atCatch(3, true).phase).toBe('run');
     expect(atCatch(0, true, true).end?.text).toBe('THROWN AWAY');
+  });
+
+  it('never asks for or spends a second swat after a defender missed in the lane', () => {
+    const s = new FootballStop(config('one attempt'));
+    const { p, d } = isolated();
+    s.play = p;
+    s.selected = d;
+    p.phase = 'air';
+    p.carrier = null;
+    p.ball = { from: { x: 27, y: 20 }, to: { x: 27, y: 36 }, t0: 0, t1: 1.2, peak: 2 };
+    Object.assign(d, { x: 27, y: 36 });
+    expect(s.view().cue).toContain('Swat now');
+    p.ball.tried = [d.id];
+    expect(s.view().cue).toContain('Switch');
+    expect(s.view().ready).toBe(0);
+    s.step({ ...idle, pressA: true });
+    const safety = p.bodies.find(b => b.slot === 'FS')!;
+    Object.assign(safety, { x: 27, y: 36, stunUntil: 0 });
+    s.selected = safety;
+    expect(s.view().ready).toBe(1);
+    expect(s.view().cue).toContain('Swat now');
+    p.ball.away = true;
+    expect(s.view().ready).toBe(0);
+    expect(s.view().cue).toBe('Throwaway');
   });
 });
