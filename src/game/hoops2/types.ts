@@ -132,6 +132,8 @@ export interface Body {
   /** the last pass he caught was a Dimer's (its tier share, 0-1): his catch-and-shoot window opens up */
   dimed?: number;
   receivedFrom?: number;
+  /** Passing out of a jump keeps this player's momentum until he lands. */
+  airPass?: boolean;
   reboundAt?: number;
   shotTempo?: number;
   /** In-game seconds between this shot's gather and takeoff. */
@@ -203,6 +205,8 @@ export interface BallFlight {
   high?: boolean;
   /** A cutting receiver runs through the pass. */
   through?: Pt;
+  /** An improvised pass out of a finish. Greater exposure makes the ball easier to tip. */
+  dish?: { exposure: number; drewHelp: boolean };
 }
 
 export type EndKind = 'make' | 'miss' | 'steal' | 'int' | 'block' | 'clock' | 'out';
@@ -224,7 +228,7 @@ export interface Possession {
   ball: BallFlight | null;
   meter: Meter | null;
   /** a finish at the rim under way (gather, then up) */
-  finish: { kind: ShotKind; t0: number; tUp: number; target: number | null } | null;
+  finish: { kind: ShotKind; t0: number; tUp: number; target: number | null; committed?: boolean } | null;
   end: PossEnd | null;
   /**
    * How well the defense plays, beyond its ratings (Squad Battles' difficulty): 0 the standard, up
@@ -254,12 +258,15 @@ export interface Possession {
     target: Pt;
     until: number;
     plantedAt?: number;
+    /** Only the guard who called a screen can turn it into an early slip. */
+    caller?: number;
     rolling?: boolean;
     /** The screen turned into a pop to this open spot behind the arc. */
     pop?: Pt;
     sides: Record<number, number>;
-    /** ISO: when it was called, the strong side (+1 / -1), and whether the ball still has to go to the star */
+    /** Screen or ISO start time. */
     from?: number;
+    /** ISO strong side and whether the ball still has to go to the star. */
     side?: number;
     feed?: boolean;
   };

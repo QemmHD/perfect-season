@@ -11,10 +11,12 @@ Codex (OpenAI), 27 December 2026. This change extends Perfect Season's existing 
 | Two-step finish | While driving, swipe SHOOT sideways or tap CROSS in Buttons mode. | The first step shows the ball away from the chosen side. The second takes you toward it. A defender in your path can shorten either stride. |
 | Retreat jumper | Swipe down on SHOOT or tap STEP. Hold SHOOT and release at the top. | Shooting immediately beats a slow closeout. Planting first is easier to time, but the defender has time to chase. |
 | Cut or lob | Call CUT. Aim PASS at the cutter or tap the player. Hold PASS to loft it. | A tap leads the cutter in stride. A high pass to a dunker in range can become an alley-oop. |
+| Draw and kick | At the rim hold SHOOT, then slide onto PASS before release. You can also tap a teammate. | If a second defender steps in, look for the shooter he left. A late pass across traffic is easier to steal. |
+| Slip a screen | Call SCREEN and tap SLIP when CALL changes. With a centered stick PASS now finds that cutter. | Send the screener early if both defenders run at you. Let him stay if you need the pick. |
 | One more pass | Just before a regular pass arrives, tap another teammate or aim and tap PASS. | Swing the ball away from the help defender. The attack can use one touch to beat a late rotation. |
 | Catch and shoot | Hold SHOOT just before a regular pass arrives and release at the top. | Timing starts when the receiver actually catches it. Lift early or swipe to cancel the queued shot. |
 
-Open the match menu for controls. Its SHOOT instructions follow the selected mode. Passing, finishing and shooting drills use their existing single toast line for the first two reps, then return to defense reads. No permanent extra controls or overlays are required.
+Open the match menu for controls. Its SHOOT instructions follow the selected mode. Passing and finishing drills use their existing single toast line for the first three reps, shooting for the first two, then return to defense reads. No permanent extra controls or overlays are required.
 
 ## What changed and where
 
@@ -61,6 +63,43 @@ A separate 60-game check used game seeds `test-set:0` through `test-set:59` with
 
 The revised contact and closeout outcomes required recording the two exact-score fixtures again for the **unreleased** Astra NBA rule 12. The two rule numbers, collectible rating code, shot curve, timing windows, saves and all acceptance limits are unchanged. Recheck both fixtures with the gameplay tests before release.
 
+## Passing and screens on a phone
+
+Codex (OpenAI) added [drive reads](../../src/game/hoops2/reads.test.ts) after testing the unreleased rule 12 engine on `981a1d4`. [Level Winner's 2021 mobile guide](https://www.levelwinner.com/nba-2k-mobile-beginners-guide-2021-update-tips-tricks-strategies/) describes tapping an individual teammate in NBA 2K Mobile. Its [expert guide](https://www.levelwinner.com/nba-2k-mobile-expert-guide-2021-update-14-tips-tricks-to-win-more-games/) describes reading a roll or pop after calling a pick. These are dated observations of the mobile game. The [Dunk City Dynasty guide](https://www.bluestacks.com/blog/game-guides/dunkcity-dynasty/dcdy-mechanics-guide-en.html) also emphasizes off-ball cuts and releases under pressure. Our hold and slide, early slip, passing risk and feedback are original Perfect Season mechanics.
+
+- [HoopsControls.tsx](../../src/game/hoops2/HoopsControls.tsx) keeps a held shot alive through the old 12–35 px gap between a tap and swipe. Start a slide by holding SHOOT for 120 ms without crossing the 12 px tap threshold. Travel at least 36 px into the actual PASS circle while the finish is live. A fast flick stays a move. A swipe heading elsewhere can still cross, spin or step back. A canceled pointer cannot fire a pass. A second finger on PASS or a teammate works immediately.
+- [engine.ts](../../src/game/hoops2/engine.ts) keeps dunk and layup passes available through the jump, until release. A trailing pass, a crowd and a late jump increase the risk. The skill weighting is 80% passing and 20% handle. Existing defenders can pick it off. The player keeps momentum until landing. The open read only earns its toast if the receiver's defender helped and the catch is still open. A pass gives no extra shooting bonus or free basket.
+- [Hoops2.tsx](../../src/game/hoops2/Hoops2.tsx) shows SLIP on the existing CALL target 220 ms into a screen. Only the original guard, before a pass or roll, can trigger it. The screener gives up the pick to cut for up to 2.6 s. The regular 4.5 s call cooldown stays in force. [match.css](../../src/game/hoops2/match.css) highlights the current option, with no new buttons. The current [types.ts](../../src/game/hoops2/types.ts) additions only describe this possession. The one-time tip uses bit 5 of the existing NBA hints preference.
+- [render.ts](../../src/game/hoops2/render.ts) keeps edge targets visible for a pass out of a drive and drops the unfinished shot meter without grading it. The ordinary one-touch queue, assists, turnovers, box score and clock still apply. Both competitive modes retain simultaneous offense. The AI runs its established plays. It can close the lane and intercept these passes.
+
+A V8 check paired 300 trials per condition with seeds 33–332, using the `touch-a` and `touch-b` fixtures from the new tests. The guard started at (36, 0) going 11 ft/s toward the rim. A teammate's defender helped one foot behind and two feet across the driver. An 80-steal defender stood halfway to the receiver. Timing is measured from the start of the gather.
+
+| Passing and handle | At 10 frames | At 28 frames |
+| --- | ---: | ---: |
+| 50 | 58 picked, 652 ms flight | 115 picked, 841 ms flight |
+| 90 | 22 picked, 489 ms flight | 32 picked, 563 ms flight |
+
+Without the lane defender all 300 passes arrived in each condition. These controlled reads isolate the timing effect. They do not predict average turnovers against a full defense.
+
+## Pointer aim diagnostic
+
+[Camera input](../../src/game/hoops2/camera.ts) now corrects foreshortening and the apparent sideways motion of a run toward the camera's vanishing point. The renderer samples the same camera used to draw the court. The anchor is the handler's feet, the incoming receiver or the active rebounder. Speed still follows stick magnitude. The camera continues to follow the same path.
+
+In [camera.test.ts](../../src/game/hoops2/camera.test.ts), project a short run along each of 16 input directions at 35 player locations for both yaw signs and all three camera modes. Measure the difference in degrees between the stick and the projected direction. For the pass check, aim at the projected feet of four teammates at least 25 px from the guard, skipping the closer targets.
+
+| Viewport | Previous 95th percentile error | Previous worst error | Previous correct targets | Corrected targets |
+| --- | ---: | ---: | ---: | ---: |
+| 320 × 568 | 9.04° | 13.88° | 802 / 812 | 812 / 812 |
+| 375 × 667 | 8.35° | 13.33° | 810 / 816 | 816 / 816 |
+| 393 × 852 | 10.95° | 17.10° | 811 / 824 | 824 / 824 |
+| 430 × 932 | 11.29° | 17.33° | 815 / 828 | 828 / 828 |
+| 852 × 393 | 7.92° | 10.20° | 795 / 806 | 806 / 806 |
+| 568 × 320 | 8.43° | 10.52° | 786 / 794 | 794 / 794 |
+
+All 20,160 corrected directions stayed within 0.001°. During a second check a simulated defender crossed sides while the guard held a steady stick at 79% deflection. The largest change in the requested court direction was 1.38° or less between frames across 32,256 steps at 60 Hz. This checks the input vector before acceleration or collisions.
+
+A separate V8 smoke test exercised the shared pointer tracker and transpiled handlers with stubbed element bounds. All 132 sequences passed across four sizes and three camera modes, including late lifts, cancellations, quick swipes, direct taps, second-finger passes and screen slips. The same 30 recorded AI games still matched. The latest checks used no live backend or real phone. On iPhone, also verify rotation, a slide onto PASS beside the home indicator, haptics, a quick return pass, release timing after the catch and a held drive while the camera turns.
+
 ## Repeatable checks
 
 The crossover simulation used the same saved set of ten pairs of 78-rated Squad Battles squads at every level. Each strategy played 36 games per difficulty, or 576 possessions. Running the audit against a newer card pool can draw different squads. The mixed strategy varies release error around the correct time. Skilled play repeats the same strategy with 35 ms timing deviation in place of 50 ms. A tie counts as half a win. These are seeded simulation results, so they do not predict a particular person's win rate.
@@ -89,7 +128,7 @@ Run from the repository root.
 ```sh
 PS_HOOPS_GAMES=36 PS_STRATEGIES=mixed npx vite-node scripts/audit_astra_hoops.ts
 PS_HOOPS_LEVELS=pro PS_HOOPS_GAMES=35 PS_STRATEGIES=stepback,kick,mixed npx vite-node scripts/audit_astra_hoops.ts
-npx vitest run src/game/hoops2/{receiving,footwork,finish,box,gameplay,controls,golden,determinism,ratings-matter}.test.ts
+npx vitest run src/game/hoops2/{reads,camera,receiving,footwork,finish,box,gameplay,controls,golden,determinism,ratings-matter}.test.ts
 ```
 
 On a phone, check a stationary jab, diagonal release, early lift on an incoming pass, a quick swing, a manual pass across a blocked lane and a closeout against a step-back. Check both input modes and rotate once with a pass in flight. Browser input tests cannot measure physical thumb feel, speaker output or haptics.

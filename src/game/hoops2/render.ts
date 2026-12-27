@@ -20,10 +20,10 @@ import type { Pose } from '../pixel/rig';
 import { AT_RIM, type Anim, animOf, dribbleArm, hangOf, lookFor, type Memo, spins360 } from '../pixel/select-nba';
 import { heaviness, leanForward, sprintLean, widen } from '../pixel/style';
 import { type Juice, squashStretch } from '../juice';
-import { ballPos, closeoutCap, contestOf, RIM, RIM_H, shotChance, topSpeed } from './engine';
+import { ballPos, canDish, closeoutCap, contestOf, RIM, RIM_H, shotChance, topSpeed } from './engine';
 import { catchChance } from './autopilot';
 import { cameraMode } from '../hud/camera-mode';
-import { type Cam3, CAM, camOf, camStart, camStep, type CamState, depthOf, facingAngle, facingIndex, guardOf, pitchAt, project, type SafeBox, screenToCourt, subjectOf, yawFor } from './camera';
+import { type Cam3, CAM, camOf, camStart, camStep, type CamState, depthOf, facingAngle, facingIndex, guardOf, pitchAt, project, type SafeBox, screenToCourt, screenToCourtAt, subjectOf, yawFor } from './camera';
 import { drawCourtFloor } from './floor';
 import { ArenaTrial } from '../pixel/arena-wasm';
 import { COURT_FONT, drawChip, foldName, type LabelReq, layoutLabels } from './labels';
@@ -169,9 +169,10 @@ export class HoopsRenderer {
   screenOf(cx: number, cz: number, h = 0): { x: number; y: number; s: number } | null {
     return this.c3 ? this.at(cx, cz, h) : null;
   }
-  /** The stick (screen right x, down y) as a court direction: up the screen is the camera's forward. */
-  stickToCourt(x: number, y: number): { cx: number; cz: number } {
-    return this.c3 ? screenToCourt(this.c3, x, y) : { cx: -y, cz: x };
+  /** Same camera and court point used to draw the player's feet. */
+  stickToCourt(x: number, y: number, at?: Body): { cx: number; cz: number } {
+    if (!this.c3) return { cx: -y, cz: x };
+    return at ? screenToCourtAt(this.c3, at, x, y) : screenToCourt(this.c3, x, y);
   }
 
   /** this frame's chips (names, odds, the meter's words), laid out together at the end */
@@ -607,7 +608,8 @@ export class HoopsRenderer {
     this.drawMeter(ctx, p, real, headOf);
     // the pass target (NBA-16): a teal ring at his feet, his name and his shot as it will be when the
     // ball gets there (his man closing out while it's in the air: catchChance), not as he stands now
-    if (p.target !== null && p.handler !== null && !p.meter && !p.finish) {
+    const showTargets = (!p.meter && !p.finish) || canDish(p);
+    if (p.target !== null && p.handler !== null && showTargets) {
       const m = p.bodies[p.target];
       const h = headOf[p.target];
       if (h && m && h.x >= 9 && h.x <= this.W - 9) {
@@ -647,7 +649,7 @@ export class HoopsRenderer {
     }
     // Distant outlet arrows double as pass targets. Keep the normal court tap
     // when a teammate is visible, including the one-touch window on a catch.
-    this.wingMarks = !this.replay && !p.end && !p.meter && !p.finish && (p.handler !== null || p.ball?.kind === 'pass')
+    this.wingMarks = !this.replay && !p.end && showTargets && (p.handler !== null || p.ball?.kind === 'pass')
       ? wings(p.bodies.filter(b => b.side === 'O' && b.idx !== (p.handler ?? p.ball?.who)).map(b => {
           const foot = this.at(b.cx,b.cz);
           const head = this.at(b.cx,b.cz,b.h+b.p.ht/12);
@@ -677,6 +679,11 @@ export class HoopsRenderer {
   }
 
   private drawMeter(ctx: CanvasRenderingContext2D, p: Possession, real: number, heads: Record<number, { x: number; y: number; right: number }>) {
+    // Passing out of a layup leaves no shot to grade.
+    if (p.ball?.dish) {
+      this.meterShown = null;
+      return;
+    }
     const m = p.meter;
     if (m && p.handler !== null) {
       const frac = meterPosition(m.top, p.t - m.t0, m.off);

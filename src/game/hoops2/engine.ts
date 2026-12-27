@@ -22,7 +22,7 @@
 import { badgeMult, badgeTier } from './badges';
 import { leadCut, spread } from './spacing';
 import { contactStop, firstStep, flyByTime, launchAccel, loadCross, plantEuro, shiftAdvantage, stepCross } from './footwork';
-import type { Act, Body, Contest, EndKind, Hooper, Meter, Possession, Pt, Scheme, ShotKind } from './types';
+import type { Act, BallFlight, Body, Contest, EndKind, Hooper, Meter, Possession, Pt, Scheme, ShotKind } from './types';
 
 export const RIM: Pt = { cx: 41.75, cz: 0 };
 export const RIM_H = 10;
@@ -257,6 +257,7 @@ function move(b: Body, dt: number) {
     if (b.h <= 0) {
       b.h = 0;
       b.vh = 0;
+      if (b.airPass) delete b.airPass;
       if (b.bumped) {
         // the and-one: he absorbed the contact and lands off balance
         b.bumped = false;
@@ -720,7 +721,11 @@ export const LAYUP_TOP = 0.42;
 export function cancelShoot(p: Possession): boolean {
   // a gather that never left the floor goes back for free; a finish already under way plays on
   if (p.meter?.gather && cancelGather(p)) return true;
-  if (!p.meter || p.meter.off !== undefined || p.handler === null || p.finish || p.ball || p.end) return false;
+  if (p.finish) {
+    p.finish.committed = true;
+    return false;
+  }
+  if (!p.meter || p.meter.off !== undefined || p.handler === null || p.ball || p.end) return false;
   p.meter = null;
   act(p.bodies[p.handler], 'land', p.t);
   return true;
@@ -737,7 +742,7 @@ export function cancelGather(p: Possession): boolean {
     p.meter = null;
     return true;
   }
-  if (p.finish && p.t < p.finish.tUp && p.meter?.off === undefined && b.h === 0 && b.vh === 0 && p.finish.kind !== 'oop') {
+  if (p.finish && !p.finish.committed && p.t < p.finish.tUp && p.meter?.off === undefined && b.h === 0 && b.vh === 0 && p.finish.kind !== 'oop') {
     p.finish = null;
     p.meter = null;
     act(b, 'dribble', p.t);
@@ -759,7 +764,7 @@ export const PUMP_T = 0.34;
 export function pumpFake(p: Possession): boolean {
   if (p.handler === null || p.ball || p.end) return false;
   const h = p.bodies[p.handler];
-  const loadingFinish = p.finish && p.t < p.finish.tUp && p.meter?.off === undefined;
+  const loadingFinish = p.finish && !p.finish.committed && p.t < p.finish.tUp && p.meter?.off === undefined;
   if (h.h > 0.05 || (p.meter && !p.meter.gather && !loadingFinish) || (p.finish && !loadingFinish)) return false;
   cancelGather(p);
   if (p.t - (h.pumpAt ?? -9) < PUMP_EVERY) return false;
@@ -974,6 +979,46 @@ function finishNow(p: Possession, b: Body, kind: ShotKind) {
   p.events.push('finish:' + kind + (make ? ':make' : ':miss'));
 }
 
+/** A drive can become a pass until the finish leaves the hand or the player
+ * commits by lifting SHOOT. An alley-oop is already a committed catch. */
+export function canDish(p: Possession): boolean {
+  return p.handler !== null && !p.ball && !p.end && !!p.finish && !p.finish.committed &&
+    p.finish.kind !== 'oop' && p.meter?.off === undefined && p.clock > 0;
+}
+
+/** The left stick often stays pointed at the hoop through a drive. Preserve
+ * that as a neutral pass, but allow a turn toward a particular outlet. */
+export function dishTarget(p: Possession, dir: Pt | null): number | null {
+  if (p.handler === null || !dir) return aimPass(p, null);
+  const h = p.bodies[p.handler];
+  const rim = unit({ cx: RIM.cx - h.cx, cz: RIM.cz - h.cz });
+  const forward = dir.cx * rim.cx + dir.cz * rim.cz;
+  const keepDriving = forward > 0 && Math.abs(dir.cx * rim.cz - dir.cz * rim.cx) < 0.42 * forward;
+  return aimPass(p, keepDriving ? null : dir);
+}
+
+/** Draw the defense, then pass at the actual point of the gather or jump.
+ * A late, twisting pass costs time and exposes the ball in traffic. The
+ * existing flight, lane checks and catch still decide whether it arrives. */
+export function dish(p: Possession, target: number): boolean {
+  if (!canDish(p) || p.handler === null || !p.finish || !Number.isInteger(target)) return false;
+  const h = p.bodies[p.handler], to = p.bodies[target];
+  if (!to || to === h || to.side !== 'O') return false;
+  const lane = unit({ cx: to.cx - h.cx, cz: to.cz - h.cz });
+  const momentum = clamp(-(h.vx * lane.cx + h.vz * lane.cz) / 14, 0, 1);
+  const late = clamp((p.t - p.finish.tUp) / 0.29, 0, 1);
+  const crowd = p.bodies.filter(d => d.side === 'D' && d.stunUntil <= p.t && dist(d, h) < 5);
+  const skill = rate(0.8 * h.p.pas + 0.2 * h.p.hnd, 45, 99);
+  const exposure = clamp((0.17 * momentum + 0.22 * Math.min(2, crowd.length) +
+    (h.h > 0 ? 0.24 + 0.4 * late : 0)) * (1.1 - 0.69 * skill), 0, 1);
+  const drewHelp = crowd.some(d => d.mark === to.idx && dist(d, to) > 5);
+  p.meter = null;
+  p.finish = null;
+  if (h.h > 0) h.airPass = true;
+  launchPass(p, h, to, false, { exposure, drewHelp });
+  return true;
+}
+
 /**
  * Pass to a teammate (or, with none given, to the one the stick points at or the most open). To a
  * dunker cutting to the rim, the AI can choose a lob automatically. An
@@ -984,14 +1029,18 @@ export function pass(p: Possession, to: number | null, lob?: boolean) {
   const h = p.bodies[p.handler];
   const target = to ?? p.target ?? bestOpen(p, h);
   if (target === null || target === h.idx) return;
-  const rcv = p.bodies[target];
+  launchPass(p, h, p.bodies[target], lob);
+}
+
+function launchPass(p: Possession, h: Body, rcv: Body, lob?: boolean, outlet?: BallFlight['dish']) {
+  if (p.playCall?.caller !== undefined) delete p.playCall.caller;
   const dRim = dist(rcv, RIM);
   const cutting = rcv.cutUntil > p.t || (Math.hypot(rcv.vx, rcv.vz) > 8 && rcv.vx * (RIM.cx - rcv.cx) + rcv.vz * (RIM.cz - rcv.cz) > 0);
   // PASS held (nba-2): a lob. To a dunker near the rim it's an alley-oop even before he cuts;
   // to anyone else it's a lofted pass over the hands, slower and harder to jump
   const oop = dRim < 13 && (lob ?? cutting) && canOop(rcv.p);
   const high = !!lob && !oop;
-  const speed = lerp(36, 50, rate(h.p.pas)) / (high ? 1.35 : 1);
+  const speed = lerp(36, 50, rate(h.p.pas)) / (high ? 1.35 : 1) * (1 - 0.33 * (outlet?.exposure ?? 0));
   const run = !oop && cutting ? leadCut(p, h, rcv, RIM, speed) : null;
   const lead = oop
     ? { cx: RIM.cx - 1.6 * Math.sign(RIM.cx - rcv.cx || 1), cz: rcv.cz * 0.25 }
@@ -1001,12 +1050,13 @@ export function pass(p: Possession, to: number | null, lob?: boolean) {
     kind: oop ? 'lob' : 'pass',
     passer: h.idx,
     ...(run ? { through: run.through } : {}),
-    from: { cx: h.cx, cz: h.cz, h: 4.6 },
+    from: { cx: h.cx, cz: h.cz, h: outlet ? h.h + 5.1 : 4.6 },
     to: { cx: lead.cx, cz: lead.cz, h: oop ? RIM_H + 1.5 : 4.4 },
     t0: p.t,
     t1: p.t + flight,
     arc: oop ? 4 : high ? 3.2 : 0.8,
-    who: target,
+    who: rcv.idx,
+    ...(outlet ? { dish: outlet } : {}),
     ...(high ? { high: true } : {})
   };
   act(h, 'pass', p.t);
@@ -1069,7 +1119,13 @@ function bestOpen(p: Possession, h: Body): number | null {
 export function aimPass(p: Possession, dir: Pt | null, source = p.handler): number | null {
   if (source === null) return null;
   const h = p.bodies[source];
-  if (!dir || Math.hypot(dir.cx, dir.cz) < 0.3) return bestOpen(p, h);
+  if (!dir || Math.hypot(dir.cx, dir.cz) < 0.3) {
+    // A manual slip is a specific request. Keep the neutral aim on that
+    // cutter until this guard passes, unless the stick chooses a teammate.
+    const c = p.playCall;
+    if (c?.kind === 'cut' && c.caller === source && c.until > p.t && c.actor !== source) return c.actor;
+    return bestOpen(p, h);
+  }
   const d = unit(dir);
   let best: number | null = null;
   let score = -9;
@@ -1262,13 +1318,35 @@ export function callPlay(p: Possession, kind: 'screen' | 'cut' | 'space' | 'iso'
     cx: clamp(handler.cx + toward.cx * 3.3 - toward.cz * side * 3, 2, MAX_CX - 2),
     cz: clamp(handler.cz + toward.cz * 3.3 + toward.cx * side * 3, -MAX_CZ + 2, MAX_CZ - 2)
   };
-  p.playCall = { kind, actor: actor.idx, target, until: p.t + (kind === 'screen' ? 6.5 : 3.5), sides: {} };
+  p.playCall = { kind, actor: actor.idx, target, until: p.t + (kind === 'screen' ? 6.5 : 3.5), sides: {},
+    ...(kind === 'screen' ? { caller: handler.idx, from: p.t } : {}) };
   if (kind !== 'space') p.callReadyAt = p.t + 4.5;
   if (kind === 'cut') {
     actor.cutUntil = p.t + 3;
     p.target = actor.idx;
   }
   p.events.push('call:' + kind);
+  return true;
+}
+
+/** While his screen is approaching, the caller can send the big to the
+ * basket early. Giving up the screen costs its protection and its pop. */
+export function canSlip(p: Possession): boolean {
+  const c = p.playCall;
+  return !!c && c.kind === 'screen' && p.handler !== null && c.caller === p.handler && !c.rolling &&
+    p.t >= (c.from ?? 0) + 0.22 && p.t < c.until && !p.end && !p.ball &&
+    !p.meter && !p.finish && p.clock >= 1;
+}
+
+export function slipScreen(p: Possession): boolean {
+  const c = p.playCall;
+  if (!c || !canSlip(p)) return false;
+  const actor = p.bodies[c.actor];
+  const until = p.t + 2.6;
+  actor.cutUntil = until;
+  p.playCall = { kind: 'cut', actor: c.actor, caller: c.caller, target: c.target, until, sides: {} };
+  p.target = actor.idx;
+  p.events.push('slip:' + actor.idx);
   return true;
 }
 
@@ -1557,13 +1635,14 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
         for (const d of p.bodies) {
           if (d.side !== 'D' || t < d.stunUntil || ball.tried.includes(d.idx)) continue;
           const lofted = ball.kind === 'lob' || !!ball.high;
-          if (dist(d, at) < (lofted ? 1.1 : 1.4) + 0.25 * p.defIQ) {
+          const exposed = ball.dish?.exposure ?? 0;
+          if (dist(d, at) < (lofted ? 1.1 : 1.4) + 0.25 * p.defIQ + 0.65 * exposed) {
             ball.tried.push(d.idx);
             // A skip pass can outlast the throwing animation. Keep the true
             // passer's skill on it, even after a one-touch pass.
             const passer = ball.passer === undefined ? undefined : p.bodies[ball.passer];
             const dimer = passer ? (1 - 0.4 * badgeMult(passer.p, 'dimer')) * lerp(1.4, 0.6, rate(passer.p.pas)) : 1;
-            if (r() < (0.03 + 0.16 * rate(d.p.stl, 40, 99)) * dimer * (lofted ? 0.5 : 1) * (1 + 0.6 * p.defIQ)) {
+            if (r() < (0.03 + 0.16 * rate(d.p.stl, 40, 99)) * dimer * (lofted ? 0.5 : 1) * (1 + 0.6 * p.defIQ) * (1 + 1.8 * exposed)) {
               p.events.push('int:' + d.idx);
               end(p, 'int', 0, 'PICKED OFF BY ' + d.p.tag, ball.who);
               return;
@@ -1596,6 +1675,7 @@ export function step(p: Possession, dt: number, stick: Pt | null, sprintHeld?: b
           to.receivedFrom = ball.passer;
           act(to, 'catch', t);
           p.events.push('catch');
+          if (ball.dish?.drewHelp && contestOf(p, to) === 'open') p.events.push('draw-kick:' + to.idx);
         }
       }
     } else if (ball.kind === 'shot' && t >= ball.t1) {
@@ -1662,8 +1742,11 @@ function offBall(p: Possession, b: Body, handler: Body | null, inside: boolean, 
   const t = p.t;
   const r = p.rand;
   const call = p.playCall && p.playCall.until > t ? p.playCall : null;
-  // after a shot, crash the glass (the bigs) or get back
-  if (p.ball?.kind === 'shot' || p.ball?.kind === 'loose') {
+  if (b.airPass && b.h > 0) {
+    // The passer cannot push off again in the air to run back to his spot.
+    b.vx *= 1 - 0.45 * dt;
+    b.vz *= 1 - 0.45 * dt;
+  } else if (p.ball?.kind === 'shot' || p.ball?.kind === 'loose') {
     const big = b.p.pos === 'C' || b.p.pos === 'PF';
     const tgt = p.ball.kind === 'loose' ? p.ball.to : big ? { cx: RIM.cx - 4, cz: b.cz > 0 ? 3 : -3 } : b.home;
     steer(b, tgt.cx, tgt.cz, topSpeed(b, false) * 0.9, dt);
@@ -1719,9 +1802,9 @@ function offBall(p: Possession, b: Body, handler: Body | null, inside: boolean, 
   const moving = Math.hypot(b.vx, b.vz) > 2;
   if (plantedScreen(p, b)) act(b, 'screen', t);
   else if (b.act !== 'catch' && b.act !== 'pass' && b.act !== 'rebound') act(b, moving ? 'run' : 'idle', t);
-  else if (t - b.actAt > 0.4 && !(b.act === 'rebound' && b.h > 0)) act(b, moving ? 'run' : 'idle', t);
+  else if (t - b.actAt > 0.4 && !b.airPass && !(b.act === 'rebound' && b.h > 0)) act(b, moving ? 'run' : 'idle', t);
   const release = p.ball?.kind === 'shot' && p.ball.who === b.idx;
-  const facing = b.act === 'pass' && p.ball ? p.ball.to :
+  const facing = b.act === 'pass' && p.ball && (!b.airPass || p.ball.passer === b.idx) ? p.ball.to :
     p.ball?.kind === 'pass' && p.ball.who === b.idx && !p.ball.through ? p.ball.from :
     moving ? null : handler;
   // Keep the follow-through facing the hoop until the feet land. A

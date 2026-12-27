@@ -6,10 +6,10 @@
 import { describe, expect, it } from 'vitest';
 import { hashString, rng } from '../../engine/rng';
 import { decide, pilot } from './autopilot';
-import { CAM, camOf, camStart, camStep, type CamState, depthOf, type Frame, guardOf, hidden, project, type Pt2, type SafeBox, subjectOf, yawFor } from './camera';
+import { CAM, camOf, camStart, camStep, type CamState, depthOf, type Frame, guardOf, hidden, project, type Pt2, type SafeBox, screenToCourtAt, subjectOf, yawFor } from './camera';
 import { type PCam, pcam, project as oldProject } from '../pixel/persp';
 import type { Possession } from './types';
-import { ballPos, RIM, RIM_H, step } from './engine';
+import { aimPass, ballPos, newPossession, RIM, RIM_H, step } from './engine';
 import { afterPossession, newHoopsGame, startPossession } from './game';
 import { env, synthSquad } from './harness';
 
@@ -185,6 +185,75 @@ export function cameraRows(size: string, games = 6, seed = 'cam', which: 'new' |
     overlapOkJumpers: ok(f.jumpers),
   };
 }
+
+// Codex (OpenAI) · The projected floor under a player is the stick's
+// reference plane. Keep the old yaw-only helper for an unknown subject.
+describe('pointer aim on the court', () => {
+  it('tracks the floor and preserves analog magnitude in each camera mode', () => {
+    let error = 0;
+    let drift = 0;
+    let targets = 0;
+    let correct = 0;
+    const p = newPossession(synthSquad('aim-a').five, synthSquad('aim-b').five, [], rng(12));
+    for (const [i, [dx, cz]] of [[3, -21], [3, 21], [22, -12], [21, 13]].entries())
+      Object.assign(p.bodies[i + 1], { cx: RIM.cx - dx, cz });
+    const at = p.bodies[0];
+    for (const size of Object.values(BOXES)) for (const mode of ['wide', 'live', 'close'] as const)
+      for (const yaw of [-CAM.yaw, CAM.yaw]) for (const cx of [8, 16, 25, 31, 35, 39, 42]) for (const cz of [-20, -8, 0, 8, 20]) {
+        Object.assign(at, { cx, cz });
+        const state = camStep(camStart(), { ...size, rim, subject: { at, ball: at, flying: false, shot: false }, yaw, zoom: 1, mode }, DT);
+        const c = camOf(state, size.W, size.H, size.box);
+        const from = project(c, cx, cz);
+        for (let i = 0; i < 16; i++) {
+          const a = i * Math.PI / 8;
+          const x = Math.sin(a) * 0.73, y = -Math.cos(a) * 0.73;
+          const v = screenToCourtAt(c, at, x, y);
+          const to = project(c, cx + v.cx, cz + v.cz);
+          const dx = to.x - from.x, dy = to.y - from.y;
+          error = Math.max(error, Math.abs(Math.atan2(x * dy - y * dx, x * dx + y * dy)));
+          drift = Math.max(drift, Math.abs(Math.hypot(v.cx, v.cz) - 0.73));
+        }
+        for (const m of p.bodies.slice(1, 5)) {
+          const to = project(c, m.cx, m.cz);
+          const x = to.x - from.x, y = to.y - from.y;
+          const mag = Math.hypot(x, y);
+          if (mag < 25) continue;
+          targets++;
+          if (aimPass(p, screenToCourtAt(c, at, x / mag, y / mag)) === m.idx) correct++;
+        }
+      }
+    expect(error).toBeLessThan(1e-7);
+    expect(drift).toBeLessThan(1e-7);
+    expect(targets).toBeGreaterThan(4500);
+    expect(correct).toBe(targets);
+  });
+
+  it('keeps held input steady when a defender changes sides during a drive', () => {
+    let worstTurn = 0;
+    for (const size of Object.values(BOXES)) for (const mode of ['wide', 'live', 'close'] as const)
+      for (let n = 0; n < 16; n++) {
+        const a = (n - 7.5) / 8 * 0.98;
+        const x = Math.sin(a) * 0.79, y = -Math.cos(a) * 0.79;
+        const at = { cx: 13, cz: -x * 19 };
+        let state = camStart();
+        let prev: Pt2 | null = null;
+        for (let i = 0; i < 112; i++) {
+          const guard = { cx: at.cx + 4, cz: at.cz + 4 * Math.sin(i * 0.085) };
+          const lead: Pt2 | undefined = prev ? { cx: prev.cx * 1.7, cz: prev.cz * 1.7 } : undefined;
+          const subject = { at, ball: at, flying: false, shot: false, lead };
+          const yaw = yawFor(at, guard, state.yaw);
+          state = camStep(state, { ...size, rim, subject, yaw, zoom: 1, mode }, DT);
+          const c = camOf(state, size.W, size.H, size.box);
+          const v = screenToCourtAt(c, at, x, y);
+          if (prev) worstTurn = Math.max(worstTurn, Math.abs(Math.atan2(v.cx * prev.cz - v.cz * prev.cx, v.cx * prev.cx + v.cz * prev.cz)));
+          prev = v;
+          at.cx += v.cx * 18 * DT;
+          at.cz += v.cz * 18 * DT;
+        }
+      }
+    expect(worstTurn * 180 / Math.PI).toBeLessThan(2);
+  });
+});
 
 describe('the broadcast camera (V2 B.1.3)', () => {
   it('frames the rim at 20-24% and the handler at 50-55% (median), both in the safe box, zoom fixed near the rim, at 393 and 320', () => {
