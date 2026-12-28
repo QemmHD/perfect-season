@@ -1,5 +1,11 @@
 # Codex implementation and connection log
 
+## 27–28 December 2026 · Astra
+
+**Codex (OpenAI)** extended all three match engines, mobile controls and cameras, the drawing and audio systems, Training Camp, Ultimate Team, season simulation, owner controls and offline upgrades. [Handoff and source map](ASTRA.md) · [Phone gallery](astra/PHONES.md) · [Before and after ratings](astra/SCOUTING.md#release-comparison-with-the-original-game) · [Registry v6](astra/RECEIPTS.md#registry-v6-release) · [WebKit upgrade](astra/PWA.md#returning-to-a-previous-url-in-webkit). The baseline for this release is `2598bf3` on [the pre-Astra branch](https://github.com/QemmHD/perfect-season/tree/backup/pre-astra-2026-12-27).
+
+## Earlier updates
+
 **Implemented by Codex (OpenAI), 2026-10-28–2026-10-29.** This document distinguishes Codex changes from the original game and explains how they connect. Git history supplies exact commit authors and timestamps; “Codex” here identifies the implementation tool.
 
 ## Original working game and restore

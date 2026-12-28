@@ -1,0 +1,134 @@
+{
+  "source": "2598bf3",
+  "target": "546b940",
+  "runBy": "Codex (OpenAI)",
+  "sports": [
+    {
+      "sport": "nba",
+      "players": 3587,
+      "editions": 22082,
+      "samples": 110410,
+      "references": 11980,
+      "changed": 19530,
+      "attributes": 60616,
+      "ability": 2203,
+      "tiers": {
+        "silver": {
+          "cards": 7513,
+          "changed": 6843
+        },
+        "bronze": {
+          "cards": 7471,
+          "changed": 5957
+        },
+        "gold": {
+          "cards": 6320,
+          "changed": 5977
+        },
+        "promo": {
+          "cards": 518,
+          "changed": 501
+        },
+        "legend": {
+          "cards": 120,
+          "changed": 116
+        },
+        "spotlight": {
+          "cards": 120,
+          "changed": 117
+        },
+        "goat": {
+          "cards": 20,
+          "changed": 19
+        }
+      },
+      "unmatched": 0,
+      "removed": 0,
+      "identity": 0,
+      "values": 0,
+      "invalid": 0
+    },
+    {
+      "sport": "nfl",
+      "players": 7343,
+      "editions": 32242,
+      "samples": 161210,
+      "references": 20197,
+      "changed": 21821,
+      "attributes": 106213,
+      "ability": 1966,
+      "tiers": {
+        "bronze": {
+          "cards": 10840,
+          "changed": 5136
+        },
+        "silver": {
+          "cards": 10780,
+          "changed": 8772
+        },
+        "gold": {
+          "cards": 9235,
+          "changed": 6787
+        },
+        "promo": {
+          "cards": 1106,
+          "changed": 897
+        },
+        "legend": {
+          "cards": 130,
+          "changed": 107
+        },
+        "spotlight": {
+          "cards": 131,
+          "changed": 108
+        },
+        "goat": {
+          "cards": 20,
+          "changed": 14
+        }
+      },
+      "unmatched": 0,
+      "removed": 0,
+      "identity": 0,
+      "values": 0,
+      "invalid": 0
+    },
+    {
+      "sport": "soccer",
+      "players": 9008,
+      "editions": 30352,
+      "samples": 151760,
+      "references": 0,
+      "changed": 24403,
+      "attributes": 45029,
+      "ability": 0,
+      "tiers": {
+        "silver": {
+          "cards": 14980,
+          "changed": 11883
+        },
+        "gold": {
+          "cards": 8321,
+          "changed": 6886
+        },
+        "bronze": {
+          "cards": 6642,
+          "changed": 5316
+        },
+        "promo": {
+          "cards": 277,
+          "changed": 262
+        },
+        "legend": {
+          "cards": 132,
+          "changed": 56
+        }
+      },
+      "unmatched": 0,
+      "removed": 0,
+      "identity": 0,
+      "values": 0,
+      "invalid": 0
+    }
+  ]
+}

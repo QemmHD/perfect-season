@@ -1,5 +1,7 @@
 # Perfect Season: development guide
 
+Use [Astra](ASTRA.md#verification-and-recovery) for the December 2026 build and release instructions. Codex (OpenAI) updated the Vite toolchain, Playwright checks and optional [Rust renderers](../native). [Service worker QA](astra/PWA.md) compares two complete builds of the app. For a new checkout use Node 22.12+ and `npm ci`.
+
 This is the technical README that used to be the repository's front page. It was moved here unchanged (apart from link paths) when the front page became the player-facing listing. Start with [`../README.md`](../README.md) for the overview and [`README.md`](README.md) for the index of every doc.
 
 > Most of the text below describes the original NBA + NFL draft game and its data. Later additions (Ultimate Team, the arcade engines, the season update and soccer) are documented in their own files; see the [docs index](README.md) and [`CODEX-UPDATE-LOG.md`](CODEX-UPDATE-LOG.md).

@@ -1,5 +1,13 @@
 # Credits
 
+## Astra · December 2026
+
+Codex (OpenAI) added the Rust arena and athlete renderers, static card portraits and updated equipment. The app reuses its existing motion clips and player data. Original sport illustrations, the arena backdrop and foil art live in [src/assets/astra](../src/assets/astra). The mobile sports titles cited in [Scouting](astra/SCOUTING.md#evidence-and-limits) and the match guides provided design references. The artwork, simulation and ratings are specific to Perfect Season.
+
+The original menu instrumental (`menu.mp3`, 112 BPM) and reveal effects (`astra-foil.mp3`, `astra-break.mp3`) were generated with OpenAI Sound and prepared for in-app playback. [The sound engine](../src/lib/sound.ts) mixes them with the existing recordings and synthesized effects. [Match audio notes](astra/MATCH-AUDIO.md) cover event timing and crowd levels.
+
+The app bundles Archivo by the Archivo Project Authors, under the [SIL Open Font License 1.1](../src/assets/archivo/LICENSE). Normal and italic variable fonts are served locally from [the font directory](../src/assets/archivo). The Home Screen install no longer needs an external font request.
+
 ## Motion capture (arcade players)
 
 The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with
@@ -81,7 +89,7 @@ The arcade games' sounds are real recordings: cut, layered, levelled and made mo
 `scripts/build_sfx.py` (its RECIPES say exactly which part of which recording each file is).
 Mixkit's license allows free use in commercial games without attribution (credit given anyway);
 the recordings may not be redistributed on their own, outside the app. Kenney's are public domain (CC0).
-The menus' clicks, coins and card sounds are still synthesized in `src/lib/sound.ts`.
+Basic menu clicks, coin and card sounds use synthesis in `src/lib/sound.ts`. The Astra reveal layers are listed above.
 
 <!-- sounds:start (written by scripts/build_sfx.py) -->
 | Our files (src/assets/sfx/*.mp3) | Recording | Author | Source | License |

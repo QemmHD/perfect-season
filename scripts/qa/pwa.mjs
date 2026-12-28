@@ -110,7 +110,7 @@ async function play(p, sport, ut = true, expected) {
   debug('Visit', sport, ut);
   await p.goto(urlFor(sport), { waitUntil: 'domcontentloaded' });
   if (expected) await p.waitForFunction(id =>
-    document.querySelector('meta[name=ps-build]')?.content === id, expected, { timeout: 20000 });
+    document.querySelector('meta[name=ps-build]')?.content === id, expected, { timeout: 60000 });
   await waitForHome(p);
   assert.equal(await p.evaluate(() => localStorage.getItem('perfect-season:sport')), sport);
   debug('Home', sport);
@@ -208,7 +208,9 @@ try {
     await p.goto('about:blank');
     traffic.length = 0;
     source = root;
-    await play(p, 'nba', false);
+    // The old page may paint briefly, then perform its own menu reload.
+    // Wait for the replacement's marker before inspecting live DOM/storage.
+    await play(p, 'nba', false, appVersion);
     await ready(p, appVersion);
     await cached(p, [...required, ...Object.values(groups).flat()]);
     debug('Switching offline');

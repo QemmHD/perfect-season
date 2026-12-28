@@ -1,5 +1,7 @@
 # Ultimate Team: design
 
+For the December 2026 **Astra** release by **Codex (OpenAI)**, start with the [current feature map](ASTRA.md). See [two-way play](astra/TWO-WAY.md), [adaptive Club Season](astra/CLUB-SEASON.md), [scouting](astra/SCOUTING.md), [Game Changers and owner gifts](astra/PACKS.md) and [serial numbers](astra/CIRCULATION.md). These sections cover basketball, football and soccer. Older design notes follow.
+
 The connected clubhouse overhaul is implemented by Codex and documented in [UT-OVERHAUL.md](UT-OVERHAUL.md): free season rewards, objectives, Champions Circuit, Moments, development, saved lineups, records and new real-engine play calls. This document retains the original mode foundations.
 
 Current Codex additions and revised rules: [Spotlight content update](UT-CONTENT-UPDATE.md), [ratings audit](RATINGS-AUDIT.md), and [implementation/connection log](CODEX-UPDATE-LOG.md).

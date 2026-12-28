@@ -72,3 +72,32 @@ Neither option lost starter coverage or reduced its intended score by more than 
 
 - [Scout regressions](../../src/ut/scout-fidelity-soccer.test.ts), squad and assignment, sport branches, rating audits, match and soccer season tests passed across the relevant builds. The grouped runs covered 60 active tests under NBA, 38 under NFL and 24 under soccer. A timed-out NBA ratings setup passed on rerun with the original time limit. TypeScript checked the edited components and their dependencies.
 - Local WebKit touch checks exercised the squad preview and picker in the app at 320 × 568 (NBA) and 393 × 852 (NFL). The corresponding full-app soccer and landscape runs timed out during loading. Isolated WebKit checks loaded the actual squad, picker and comparison components and card data at 320 × 568 across all three sports and 844 × 390 in basketball. The sheets fit horizontally, including a separate soccer check with long surnames. In the isolated checks, search and position changes worked, and no external services were used. Physical iPhone testing and live multiplayer were outside this check.
+
+## Release comparison with the original game
+
+Codex (OpenAI) compared `2598bf3` with `546b940` on 28 December 2026. [Per-tier counts](card-audit.json) · [Reproduction script](../../scripts/audit_astra_cards.ts)
+
+| Sport | Player IDs | Editions | Level-one editions with changed skills | Individual skills changed | Editions with changed ability lists |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Basketball | 3,587 | 22,082 | 19,530 | 60,616 | 2,203 |
+| Football | 7,343 | 32,242 | 21,821 | 106,213 | 1,966 |
+| Soccer | 9,008 | 30,352 | 24,403 | 45,029 | 0 |
+| Total | 19,938 | 84,676 | 65,754 | 211,858 | 4,169 |
+
+The comparison loads both bundled catalogs, matches each edition by ID, and compares every named attribute on the natural level-one card. It counts changes in either direction. Abilities are compared as ordered lists. The 423,380 edition and level combinations had **zero** changed collectible OVR, tiers or quick-sale prices. No player assignment, position list or edition ID changed. All sampled attributes and overalls were finite and within 0–110. The audit covers bundled editions. Dynamically generated weekly versions and evolution paths have separate tests.
+
+Of these editions, 11,980 basketball and 20,197 football entries have an attached rating reference, including special editions that inherit a base reference. These counts differ from the independent player count. Others draw on the available seasonal evidence and the sport model, including historical estimates. A change count measures coverage. It cannot establish realism, official equivalence, or that every player has a measured attribute for every skill.
+
+### Reproduce without any profile
+
+From an Astra checkout with dependencies installed, use a new temporary directory. The original tree is the source of the baseline. Use the same audit script on each revision. The captured files contain public card statistics only and are never included in a build.
+
+```sh
+work="$(mktemp -d)"
+mkdir -p "$work/main" "$work/cards"
+git archive 2598bf3 | tar -x -C "$work/main"
+cp scripts/audit_astra_cards.ts "$work/main/scripts/"
+export ASTRA_CARD_SNAPSHOT="$work/cards"
+(cd "$work/main" && npm ci && node_modules/.bin/vite-node scripts/audit_astra_cards.ts -- --capture)
+node_modules/.bin/vite-node scripts/audit_astra_cards.ts
+```
