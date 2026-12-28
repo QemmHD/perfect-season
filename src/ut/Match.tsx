@@ -68,7 +68,7 @@ import { packName } from './packs';
 import { eventRung } from './events';
 import { circuitRung } from './circuit';
 import { hqOf } from './progression';
-import { decide, PAID_GAMES_A_DAY, quitByUs, settle, type UtMatchRequest } from './play';
+import { abandonOnline, decide, PAID_GAMES_A_DAY, quitByUs, settle, type UtMatchRequest } from './play';
 import { byValue, getPool, type Pool } from './pool';
 import { weekOf } from './sbc';
 import {
@@ -977,6 +977,21 @@ export default function UtMatch(props: {
           host={setup.online ? !!setup.online.host : true}
           onProgress={(p) => conn?.update((s) => ({ ...s, arcade: p }))}
           onTakeover={(k) => conn?.update((s) => ({ ...s, arcadeTook: k }))}
+          connection={() => !!conn?.connected()}
+          onAbandon={() => {
+            if (!setup.online || !conn || connRef.current !== conn || done.current) return;
+            done.current = true;
+            bankActivity('ut:' + req.id, 'forfeit');
+            // Local confirmed loss only. No score or fabricated completion goes to the opponent.
+            const ref = { matchId: setup.online.matchId, week, day: easternDateKey(), at: Date.now() };
+            const ut = abandonOnline(profileRef.current.ut, ref);
+            props.update(p => ({ ...p, ut: abandonOnline(p.ut, ref) }));
+            void publishRivals({ ...profileRef.current, ut }, week);
+            conn.close(true);
+            connRef.current = null;
+            props.onToast('You left the match. It counts as a loss.');
+            props.onExit();
+          }}
           onFinish={(us, them, how, _took, pens, ff) => finish(us, them, how, pens, ff)}
           onQuit={(us, them) => finish(us, them, 'played', undefined, 'us', true)}
         />

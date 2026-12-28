@@ -19,6 +19,7 @@ import { type Attrs, loadAttrs } from './attrs';
 import { aiDrives2, aiDrivesOf, Football2 } from './football2/Football2';
 import { awarded, canForfeit, forfeitedBy, type RivalLive, settleInputs, wireOf } from './progress';
 import { WaitLine } from './Wait';
+import { useMatchWait } from './useMatchWait';
 import { DRIVES } from './football2/drive';
 import { offenseOf } from './football2/squad';
 import { POSSESSIONS } from './hoops2/game';
@@ -69,11 +70,6 @@ function finishedFrom(played: Progress, k: number, sim: Progress): Progress {
 
 /** How sharp the AI plays its drives, by its level. */
 export const AI_SKILL: Record<BotLevel, number> = { rookie: 0.45, pro: 0.68, legend: 0.88 };
-
-/** the other phone silent this long (after the match channel calls it gone): the AI finishes for it */
-const GONE_MS = 25000;
-/** you're done and the other phone is connected but hasn't run a play in this long: the AI finishes for it */
-const STALL_MS = 60000;
 
 export function arcadeAvailable(): boolean {
   return true;
@@ -134,6 +130,8 @@ export const Arcade = forwardRef(function Arcade({
   hold = false,
   onProgress,
   onTakeover,
+  connection,
+  onAbandon,
   onFinish,
   onQuit,
   quitText,
@@ -174,6 +172,9 @@ export const Arcade = forwardRef(function Arcade({
   onProgress: (p: Progress) => void;
   /** this phone let the AI finish the rival's drives from drive `k` on: tell the other phone */
   onTakeover: (k: number) => void;
+  /** Local connection health, and confirmed loss after a missing online final. Neither goes on the wire. */
+  connection?: () => boolean;
+  onAbandon?: () => void;
   /** `pens`: soccer, a level match settled on penalties; `forfeit`: who forfeited ('us': this phone quit or forfeited, a loss whatever the score) */
   onFinish: (us: Progress, them: Progress, how: 'played' | 'sim', took: { them: boolean; us: boolean }, pens?: Pens, forfeit?: 'us' | 'them') => void;
   /** a solo match quit from the pause sheet (ut contract B / nfl C4), with what was played and the AI's: the host decides what leaving means */
@@ -279,39 +280,19 @@ export const Arcade = forwardRef(function Arcade({
   // done and it stops playing. Both phones work it out the same way (same seed, same drives played
   // up to there), so they agree on the score: the phone that gives up says from which drive on.
   const [takeover, setTakeover] = useState<Progress | null>(null);
-  const goneSince = useRef<number | null>(null);
-  const [doneAt, setDoneAt] = useState<number | null>(null);
-  const [lastMove, setLastMove] = useState(() => Date.now());
-  useEffect(() => setLastMove(Date.now()), [rivalLive?.plays, rivalLive?.drive]);
-  useEffect(() => {
-    if (mine?.done && doneAt === null) setDoneAt(Date.now());
-  }, [mine?.done]);
+  const sent = useRef(false);
   const takeOver = () => {
-    if (!attrs) return;
+    if (!attrs || sent.current || tookMe !== null || rivalLive?.done || takeover) return;
     const known = rivalLive ?? { score: 0, drive: 0, done: false, ends: [] };
     const k = known.ends.length;
     setTakeover(finishedFrom(known, k, aiPlay(true, seed + ':takeover', (online ? AI_SKILL.legend : AI_SKILL[botLevel]), attrs)));
     onTakeover(k);
   };
-  // the deadline for a rival who's connected but not playing, once you're done (one who hasn't
-  // kicked off yet gets longer: they may be reading the rules)
-  const stallAt = online && doneAt !== null ? Math.max(doneAt, lastMove) + (rivalLive ? STALL_MS : 2 * STALL_MS) : null;
-  const cantTake = !online || !attrs || !!takeover || !!rivalLive?.done || tookMe !== null;
-  useEffect(() => {
-    if (cantTake) return;
-    if (!rivalGone) {
-      goneSince.current = null;
-      return;
-    }
-    goneSince.current ??= Date.now();
-    const t = window.setTimeout(takeOver, Math.max(0, GONE_MS - (Date.now() - goneSince.current)));
-    return () => clearTimeout(t);
-  }, [rivalGone, cantTake]);
-  useEffect(() => {
-    if (cantTake || stallAt === null) return;
-    const t = window.setTimeout(takeOver, Math.max(0, stallAt - Date.now()));
-    return () => clearTimeout(t);
-  }, [stallAt, cantTake]);
+  const wait = useMatchWait(
+    online && !!attrs && !takeover && !rivalLive?.done && !mine?.forfeit,
+    { done: !!mine?.done, taken: tookMe !== null, gone: rivalGone, rival: rivalLive },
+    connection ?? (() => true), takeOver,
+  );
 
   // the other phone gave up on this one: the AI finished your drives from where it last heard you
   const taken: Progress | null = useMemo(() => {
@@ -325,13 +306,19 @@ export const Arcade = forwardRef(function Arcade({
     if (online) {
       const r = takeover ?? rivalLive;
       const base = r ? { name: rivalName, score: r.score, drive: r.drive, done: r.done } : { name: rivalName, score: 0, drive: 0, done: false };
-      return { ...base, deadline: base.done ? null : stallAt };
+      if (base.done) return base;
+      return { ...base, deadline: wait.deadline, reconnecting: wait.reconnecting,
+        onAbandon: wait.canLeave && onAbandon ? () => {
+          if (sent.current) return;
+          sent.current = true;
+          onAbandon();
+        } : undefined };
     }
     if (!ai) return null;
     // the AI's come in as you finish yours, all of them once you're done
     const n = interactive ? ai.drive : mine?.done ? TOTAL : (mine?.drive ?? 0);
     return { name: rivalName, score: pointsThrough(ai, n), drive: n, done: n >= TOTAL };
-  }, [online, rivalLive, takeover, ai, mine, stallAt, interactive, rivalName]);
+  }, [online, rivalLive, takeover, ai, mine, wait, onAbandon, interactive, rivalName]);
 
   // soccer's online forfeit (soccer-2; merge: nba-7's forfeit block does the same for every sport):
   // a side that forfeits sends its attacks padded with 'FF' and done, and the match ends on both phones
@@ -340,7 +327,6 @@ export const Arcade = forwardRef(function Arcade({
   useEffect(() => {
     if (rivalFF && !forfeit) setForfeit('them');
   }, [rivalFF]);
-  const sent = useRef(false);
   const how = useRef<'played' | 'sim'>('played');
   // soccer: a level match goes to penalties. Online, sims and taken-over games use the shootout both
   // phones work out the same way (the host's eleven kicks first); a match played against the AI has
@@ -504,6 +490,20 @@ export const Arcade = forwardRef(function Arcade({
     />
   ) : null;
 
+  // A player returning to kickoff may already have a score. Don't invite them to play again.
+  if (taken) {
+    return (
+      <div className="arc-kick">
+        <span className="eyebrow">Connection interrupted</span>
+        <h1 className="disp num">{taken.score}</h1>
+        <p>
+          The AI finished your {UNIT}s from {UNIT} {Math.min(tookMe ?? 0, TOTAL - 1) + 1}. {taken.ends.join(' · ')}
+        </p>
+        <p className="arc-wait">{shown && !shown.done ? <WaitLine rival={shown} unit={UNIT} total={TOTAL} className="" /> : 'Final whistle…'}</p>
+        {pens && <p className="arc-wait">{'Level: ' + (pens.won ? 'won ' : 'lost ') + pens.us + '–' + pens.them + ' on penalties'}</p>}
+      </div>
+    );
+  }
   if (stage === 'kickoff' && SOCCER) {
     const xi = squads ? [...squads.us.fwd, ...squads.us.mid, ...squads.us.def, squads.us.gk].filter((p) => !p.id.startsWith('squad-')) : null;
     return (
@@ -637,19 +637,6 @@ export const Arcade = forwardRef(function Arcade({
             <span>PLAY</span>
           </button>
         </div>
-      </div>
-    );
-  }
-  if (taken) {
-    return (
-      <div className="arc-kick">
-        <span className="eyebrow">You were away too long</span>
-        <h1 className="disp num">{taken.score}</h1>
-        <p>
-          {rivalName}’s phone lost you, so the AI finished your {UNIT}s from {UNIT} {Math.min(tookMe ?? 0, TOTAL - 1) + 1}: {taken.ends.join(' · ')}
-        </p>
-        <p className="arc-wait">{shown && !shown.done ? <WaitLine rival={shown} unit={UNIT} total={TOTAL} className="" /> : 'Final whistle…'}</p>
-        {pens && <p className="arc-wait">{'Level: ' + (pens.won ? 'won ' : 'lost ') + pens.us + '–' + pens.them + ' on penalties'}</p>}
       </div>
     );
   }

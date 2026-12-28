@@ -34,6 +34,9 @@ export interface RivalLive {
   done: boolean;
   /** online, once you're done: when the AI finishes for them if they don't run another play */
   deadline?: number | null;
+  /** Local waiting screen only. These fields are separate from wire Progress. */
+  reconnecting?: boolean;
+  onAbandon?: () => void;
   /** soccer, online: they forfeited (an explicit 'FF' on their record): no penalties, the match is yours */
   forfeit?: boolean;
 }

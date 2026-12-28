@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { SPORT } from '../engine/sport';
 import { settleInputs, wireOf, type Progress } from '../game/progress';
-import { COINS_LOSS, COINS_WIN, quitByUs, settle, XP_PER_GAME } from './play';
+import { abandonOnline, COINS_LOSS, COINS_WIN, quitByUs, settle, XP_PER_GAME } from './play';
 import { hqOf } from './progression';
 import { rivalsMatch } from './rivals';
 import matchHost from './Match.tsx?raw';
@@ -125,6 +125,21 @@ describe('online soccer in Ultimate Team', () => {
     expect(result.ut.record).toEqual({ w: 0, l: 0, h2hW: 1, h2hL: 0 });
     expect(result.ut.paid.n).toBe(3);
     expect(result.seasonXP).toBeGreaterThan(0);
+  });
+
+  it('accepting a loss for a missing score has no payout or replay, and cannot overwrite a settled game', () => {
+    const before = club();
+    const input = match(playing, wireOf(conceded));
+    const result = abandonOnline(before, input);
+    expect(result.record).toEqual({ w: 0, l: 0, h2hW: 0, h2hL: 1 });
+    expect(result.rivals).toMatchObject({ w: 1, l: 1, points: before.rivals.points - 12 });
+    expect(result.paid).toEqual(before.paid);
+    expect(hqOf(result)).toEqual(hqOf(before));
+    expect(result.owned).toEqual(before.owned);
+    expect(abandonOnline(result, input)).toBe(result);
+    expect(settle(result, input).ut).toBe(result);
+    const paidWin = settle(before, input).ut;
+    expect(abandonOnline(paidWin, input)).toBe(paidWin);
   });
 
   it('finishing a 0–3 loss is paid, and the solo quit flag still works', () => {

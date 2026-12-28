@@ -635,6 +635,11 @@ export class MatchConn {
     return this.theirs.left || Date.now() - this.lastHeard > 20000;
   }
 
+  /** Local only. A deadline cannot adjudicate silence while this phone is disconnected. */
+  connected(): boolean {
+    return !this.muted && navigator.onLine !== false && pool.healthy();
+  }
+
   /** Heard from the other player at least once (no forfeit wins against someone who never arrived). */
   heard(): boolean {
     return this.heardOnce;

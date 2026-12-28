@@ -1131,6 +1131,15 @@ export function App() {
           host={r.online ? r.online.found.host : true}
           onProgress={(p) => matchRef.current?.update((s) => ({ ...s, arcade: p }))}
           onTakeover={(k) => matchRef.current?.update((s) => ({ ...s, arcadeTook: k }))}
+          connection={() => !!matchRef.current?.connected()}
+          onAbandon={() => {
+            const found = r.online?.found;
+            if (!found || matchRef.current?.found.matchId !== found.matchId) return;
+            bankActivity(playId(r), 'forfeit');
+            endMatch(true);
+            recordForfeit(found.opp.name, found.opp.pubkey);
+            goTab('home');
+          }}
           feedback={profile.settings}
           onFeedback={(k, v) => update((p) => ({ ...p, settings: { ...p.settings, [k]: v } }))}
           onFinish={(us, them, how, took, pens, ff) => {

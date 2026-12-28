@@ -45,6 +45,13 @@ export function quitByUs(ff?: 'us' | 'them' | null, soloQuit = false): boolean {
   return soloQuit || ff === 'us';
 }
 
+/** An explicit loss while the opponent's final is unavailable. No score is posted to the match. */
+export function abandonOnline(ut: UtState, ref: { matchId: string; week: string; day: string; at: number }): UtState {
+  return settle(ut, {
+    ...ref, online: true, won: false, quit: true, us: 0, them: 0, played: [], packId: '', rung: null,
+  }).ut;
+}
+
 /** What a played card earns: per game, and on top for a win. 700 XP takes a card to level 5. */
 export const XP_PER_GAME = 40;
 export const XP_FOR_WIN = 20;

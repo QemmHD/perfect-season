@@ -17,3 +17,27 @@ VITEST_MAX_WORKERS=1 PS_SPORT=soccer node_modules/.bin/vitest run --maxWorkers=1
 VITEST_MAX_WORKERS=1 PS_SPORT=nba node_modules/.bin/vitest run --maxWorkers=1 src/ut/forfeit.test.ts
 VITEST_MAX_WORKERS=1 PS_SPORT=nfl node_modules/.bin/vitest run --maxWorkers=1 src/ut/forfeit.test.ts
 ```
+
+## Returning to a live match
+
+Codex (OpenAI), 2026-12-28. These changes apply to the played head-to-head screen in both Draft and Ultimate Team.
+
+Previously the two Arcade timers could expire while iOS had suspended the game. A returning player could replace an opponent's finished score with an AI continuation before MatchConn read the stored score. Another player could be left waiting indefinitely if their opponent took over their attacks and then vanished before submitting a final.
+
+* `src/game/match-wait.ts` measures the usual 25 seconds after the channel declares the rival gone. If our attacks have ended, it also measures 60 seconds without new plays or 120 seconds if the rival has not started. A new play within a drive restarts the stall timer. A real final, an explicit forfeit and the usual seeded takeover use their existing adjudicators.
+* `src/game/useMatchWait.ts` samples the latest match state once per second and on updates. No takeover can start while this page is hidden, the browser is offline or the match has no responding relay. On wake, a timer gap over 7 seconds or restored connectivity, the local clock allows 20 seconds for recovery. MatchConn has a 3-second heartbeat, a silence check after 12 seconds and a stored-result query with a 4-second timeout. A valid final still settles immediately through Arcade.
+* Once the opponent has taken over, this phone cannot initiate a second takeover. If the opponent times out or this phone stays offline for 120 seconds after play ends, `src/game/Wait.tsx` offers **Leave match**. **Keep waiting** continues to listen. A final received during confirmation closes the choice. **Accept loss** is the only exit. In Draft it uses the existing head-to-head forfeit record. In Ultimate Team it uses `abandonOnline` for one unpaid loss with the same match ID. Both use the existing channel departure signal. Neither sends a fabricated final score or claims a win.
+
+The clock has no persistent state. Matchmaking, messages, lineup rules, seeds, active-match recovery on launch and normal score calculation stay unchanged. This protects a suspended page while its match still exists. It cannot recover a tab killed by iOS or guarantee that both devices receive a score across a permanent network partition.
+
+### Verification
+
+The focused runs below passed 28 NBA, 27 NFL and 44 soccer tests. NFL retains the existing vote-suite skip. `match-wake.test.ts` uses two local MatchConn instances and an in-memory relay replacement. It exercises the actual visibility listener and stored-score query, complementary 7–10 and 10–7 scores, and cleanup. No test contacts live relays.
+
+```sh
+for sport in nba nfl soccer; do
+  VITEST_MAX_WORKERS=1 PS_SPORT="$sport" node_modules/.bin/vitest run --maxWorkers=1 src/net/match-wake.test.ts src/game/match-wait.test.ts src/ut/forfeit.test.ts src/net/vote.test.ts src/game/stops/series.test.ts $(if test "$sport" = soccer; then echo src/game/soccer2/forfeit.test.ts src/game/soccer2/quit-settle.test.ts; fi)
+done
+```
+
+An isolated Chromium touch fixture also mounted Arcade with synthetic soccer teams and a controlled clock. The confirmation fit at 320×568, 568×320 and 844×390. A 1–3 result arriving during confirmation resolved once. A 98-second suspension followed by a 2–2 score seven seconds after wake resolved 4–2 on penalties without a takeover. An uninterrupted 60-second stall still produced one takeover after the two known attacks. These were local browser checks. Cellular reconnects and iPhone page suspension still need on-device verification.

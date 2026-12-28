@@ -1,0 +1,11 @@
+/* Only the delayed online results sheet needs space for its confirmation. */
+.match-wait-controls { display:grid; gap:10px; width:min(260px, calc(100vw - 88px)); margin:4px auto 0; line-height:1.35; }
+.match-wait-controls > span { display:flex; gap:8px; }
+.match-wait-controls .btn { font-size:13px; min-width:0; touch-action:manipulation; }
+.fg-final:has(.match-wait-controls) {
+  top:50%; max-height:calc(100% - var(--sat) - var(--sab) - 8px);
+  padding:12px 16px; box-sizing:border-box; overflow:auto; touch-action:pan-y;
+}
+@media (max-height: 390px) {
+  .fg-final:has(.match-wait-controls) b { font-size:40px; }
+}
