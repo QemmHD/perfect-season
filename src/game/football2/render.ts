@@ -1,3 +1,4 @@
+import { MatchSurface } from '../pixel/surface';
 import { floorGlass, gridLines } from '../pixel/markings';
 import { ModelAtlas } from '../pixel/court3d/atlas';
 // Draws arcade football in Astra's arena. Sideways it's the broadcast sideline (the whole field drawn
@@ -95,7 +96,7 @@ export class FootballRenderer {
   private persp: PCam | null = null;
   private field: { canvas: HTMLCanvasElement; cam: FieldCam } | null = null;
   private tex: FieldTex | null = null;
-  private floor: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; img: ImageData; px: Uint32Array; key: string } | null = null;
+  private floor: { lined: boolean; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; img: ImageData; px: Uint32Array; key: string } | null = null;
   private sprites = new SpriteCache<ArtSprite>(600);
   /** the art pixel (pixel/art-scale.ts), set by the screen from its canvas each frame */
   art: ArtScale = ART_C;
@@ -150,7 +151,8 @@ export class FootballRenderer {
 
   constructor(
     private theme: FieldTheme,
-    private kits: [FbKit, FbKit]
+    private kits: [FbKit, FbKit],
+    readonly surface = new MatchSurface(),
   ) {}
 
   /** Game pixels are screen pixels (crisp on any phone); upright gets the perspective camera. */
@@ -362,22 +364,27 @@ export class FootballRenderer {
       const canvas = document.createElement('canvas');
       canvas.width = Math.ceil(this.W / q);
       canvas.height = Math.ceil(this.H / q);
-      const fctx = canvas.getContext('2d')!;
+      const fctx = canvas.getContext('2d', { willReadFrequently: true })!;
       const img = fctx.createImageData(canvas.width, canvas.height);
-      this.floor = { canvas, ctx: fctx, img, px: new Uint32Array(img.data.buffer), key: '' };
+      this.floor = { lined: false, canvas, ctx: fctx, img, px: new Uint32Array(img.data.buffer), key: '' };
     }
     const fl = this.floor;
     // nfl-3 (V2 §C.6): the floor is re-projected only when the camera has moved; a still camera
     // (the play call, a held drag) blits the last one
     const pc = this.persp!;
     const key = [pc.cx, pc.cy, pc.ch, pc.f, pc.hy].map((v) => Math.round(v * 1000)).join(',');
-    if (key !== fl.key) {
+    // If the display missed its budget, project markings onto the same
+    // 1:1 floor as the wood or grass. A held camera reuses the entire pass.
+    const lined = q === 1 && this.surface.useFloor;
+    if (key !== fl.key || lined !== fl.lined) {
       fl.key = key;
       drawFloor(pc, this.tex, fl.px, q);
       fl.ctx.putImageData(fl.img, 0, 0);
+      if (lined) gridLines(fl.ctx, (x,y)=>project(pc,x,y), this.H, FIELD_W);
+      fl.lined = lined;
     }
     floorGlass(ctx, fl.canvas, fl.canvas.width * q, fl.canvas.height * q);
-    gridLines(ctx, (x,y)=>project(pc,x,y), this.H, FIELD_W);
+    if (!lined) gridLines(ctx, (x,y)=>project(pc,x,y), this.H, FIELD_W);
   }
 
   /** Goal posts at the back of an end zone: yellow, a crossbar at 10 ft, uprights to 35 ft. */
@@ -475,6 +482,7 @@ export class FootballRenderer {
   draw(ctx: CanvasRenderingContext2D, p: Play, ballOn: number, o: FbOverlay) {
     // the first frame waits for the clips and looks (players-3, pixel/ready.ts)
     if (!drawGate('nfl')) return;
+    const paintStart = performance.now();
     ctx.setTransform(this.art.backing, 0, 0, this.art.backing, 0, 0);
     ctx.imageSmoothingEnabled = false;
     this.aiming = !!o.aim;
@@ -790,6 +798,7 @@ export class FootballRenderer {
       ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.8, o.flash).toFixed(2) + ')';
       ctx.fillRect(0, 0, this.W, this.H);
     }
+    this.surface.frame(paintStart, performance.now());
   }
 }
 

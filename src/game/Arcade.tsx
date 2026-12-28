@@ -3,6 +3,7 @@
 // match channel. In solo Ultimate Team you can also defend every opposing attack in sequence.
 // A coach can finish defense. Soccer breaks ties on penalties.
 import { defenseDifficulty, hoopsDefense, rivalHoopsDefense } from './difficulty';
+import { MatchSurface } from './pixel/surface';
 import React, { type ForwardedRef, forwardRef, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { pick, SPORT } from '../engine/sport';
 import { loadPrefs } from './hud/prefs';
@@ -268,6 +269,7 @@ export const Arcade = forwardRef(function Arcade({
   const [defended, setDefended] = useState(emptyStops);
   const [coached, setCoached] = useState<Progress | null>(null);
   const [turn, setTurn] = useState<Turn | null>(null);
+  const defensiveSurface = useMemo(() => new MatchSurface(), [round.n]);
   const series = useRef({});
   const busy = useRef(false);
   const continuation = useRef<(() => void) | null>(null);
@@ -460,7 +462,7 @@ export const Arcade = forwardRef(function Arcade({
     resume();
   }, [turn]);
   const defenseScreen = turn && teams ? (
-    <DefenseTurn
+    <DefenseTurn surface={defensiveSurface}
       key={'defense-' + defended.drive}
       index={defended.drive}
       total={TOTAL}

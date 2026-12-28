@@ -30,6 +30,8 @@ export interface StopView {
   readyB?: number;
 }
 export interface StopFrame {
+  /** Presentation only. The host owns the adaptive resolution across turns. */
+  surface?: import('../pixel/surface').MatchSurface;
   w: number;
   h: number;
   safeTop: number;

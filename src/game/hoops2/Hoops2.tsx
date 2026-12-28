@@ -781,8 +781,7 @@ export function Hoops2({
         geo = geoRef.current = { w, h, land, box: { safeTop: g0.safeTop, safeBottom: g0.safeBottom, land: g0.land, hudBottom: g0.hudBottom } };
       }
       renderer.resize(w, h, geo.box);
-      // players-2: the backing store for the art pixel (pixel/art-scale.ts; 1 canvas px per view px unless ?artpx=A)
-      renderer.art = artScale(canvas, renderer.W, renderer.H);
+      renderer.art = renderer.surface.scale(artScale(canvas, renderer.W, renderer.H));
       const bw = Math.round(renderer.W * renderer.art.backing), bh = Math.round(renderer.H * renderer.art.backing);
       let resized = false;
       if (canvas.width !== bw || canvas.height !== bh) {

@@ -131,7 +131,7 @@ export function hoopsStop(o: HoopsStopInput): StopSession {
     if (!ctx) return;
     if (!renderer) {
       // The rival is the attacking five (indices 0..4), we are the defenders.
-      renderer = new HoopsRenderer(o.court, [o.theirKit, o.ourKit]);
+      renderer = new HoopsRenderer(o.court, [o.theirKit, o.ourKit], frame.surface);
       renderer.showOdds = false;
       renderer.defense = guard;
       renderer.startFloor();
@@ -144,7 +144,7 @@ export function hoopsStop(o: HoopsStopInput): StopSession {
     // backing must never double the player's on-screen size or tap offset.
     if (canvas.style.width !== renderer.W + 'px') canvas.style.width = renderer.W + 'px';
     if (canvas.style.height !== renderer.H + 'px') canvas.style.height = renderer.H + 'px';
-    renderer.art = artScale(canvas, renderer.W, renderer.H);
+    renderer.art = renderer.surface.scale(artScale(canvas, renderer.W, renderer.H));
     const w = Math.round(renderer.W * renderer.art.backing), h = Math.round(renderer.H * renderer.art.backing);
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;

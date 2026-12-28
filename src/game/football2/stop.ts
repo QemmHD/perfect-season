@@ -479,13 +479,12 @@ export class FootballStop implements StopSession {
     const r = this.renderer ??= new FootballRenderer({
       homeC1: field.awayC1, homeC2: field.awayC2, homeName: field.awayName,
       awayC1: field.homeC1, awayC2: field.homeC2, awayName: field.homeName,
-    }, [theirKit, ourKit]);
-    if (r.W !== Math.round(w) || r.H !== Math.round(h)) {
-      r.resize(w, h);
-      r.art = artScale(canvas, w, h);
-      canvas.width = Math.round(w * r.art.backing);
-      canvas.height = Math.round(h * r.art.backing);
-    }
+    }, [theirKit, ourKit], frame.surface);
+    if (r.W !== Math.round(w) || r.H !== Math.round(h)) r.resize(w, h);
+    r.art = r.surface.scale(artScale(canvas, r.W, r.H));
+    const bw = Math.round(r.W * r.art.backing), bh = Math.round(r.H * r.art.backing);
+    if (canvas.width !== bw) canvas.width = bw;
+    if (canvas.height !== bh) canvas.height = bh;
     const c = canvas.getContext('2d');
     if (!c) return;
     const p = this.play, b = this.selected;

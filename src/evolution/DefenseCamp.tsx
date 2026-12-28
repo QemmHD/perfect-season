@@ -1,5 +1,6 @@
 // Codex (OpenAI) · Defensive Training Camp. This host has no match, wallet or rewards writer.
 // It uses the same local possession, lens, controls and athletes as two-way Ultimate Team.
+import { MatchSurface } from '../game/pixel/surface';
 import React, { useEffect, useMemo } from 'react';
 import { SPORT } from '../engine/sport';
 import type { Lineup } from '../engine/types';
@@ -42,6 +43,7 @@ export function DefenseCamp({
   drill, attrs, lineup, rivals, teams, soccer, trial, own, opp, pressure, round,
   index, successes, attempt, leave, restart,
 }: Props) {
+  const defensiveSurface = useMemo(() => new MatchSurface(), [round]);
   useEffect(() => {
     void loadSamples();
     crowd.start(0.22);
@@ -91,7 +93,7 @@ export function DefenseCamp({
     });
   }, [pressure, drill.id, round, lineup, rivals, soccer, teams, trial, attrs, own.c1, own.c2, opp.c1, opp.c2]);
 
-  return <DefenseTurn key={index} index={index} total={10} mine={successes} rival={drill.target} rivalName="GOAL"
+  return <DefenseTurn surface={defensiveSurface} key={index} index={index} total={10} mine={successes} rival={drill.target} rivalName="GOAL"
     create={() => makeSession(index)} points={mark => practicePoints(SPORT, drill.id, mark)}
     finish={leave} quit={leave} practice={{
       title:drill.title, tips:defensiveTips(SPORT, drill.id), restart,

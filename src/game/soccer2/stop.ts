@@ -33,7 +33,6 @@ function playSounds(events: string[], r: SoccerRenderer) {
 
 function framePitch(r: SoccerRenderer, canvas: HTMLCanvasElement, frame: StopFrame) {
   r.resize(frame.w, frame.h);
-  r.art = artScale(canvas, r.W, r.H);
   const width = Math.round(r.W * r.art.backing);
   const height = Math.round(r.H * r.art.backing);
   if (canvas.width !== width || canvas.height !== height) {
@@ -95,8 +94,10 @@ export function soccerStop(input: SoccerStopInput): StopSession {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       const { kits } = input;
-      const r = renderer ??= new SoccerRenderer(kits.pitch, kits);
-      const key = [frame.w, frame.h, frame.hudBottom, frame.safeTop, frame.safeBottom, frame.land].join('/');
+      const r = renderer ??= new SoccerRenderer(kits.pitch, kits, frame.surface);
+      // A density change must resize the drawing buffer even when the HUD and phone stay still.
+      r.art = r.surface.scale(artScale(canvas, frame.w, frame.h));
+      const key = [frame.w, frame.h, frame.hudBottom, frame.safeTop, frame.safeBottom, frame.land, r.art.backing].join('/');
       if (key !== frameKey) {
         framePitch(r, canvas, frame);
         frameKey = key;

@@ -1,3 +1,4 @@
+import { MatchSurface } from '../pixel/surface';
 import { receiveMark } from '../pixel/receive-mark';
 import { floorGlass, pitchLines } from '../pixel/markings';
 import { ModelAtlas } from '../pixel/court3d/atlas';
@@ -110,7 +111,7 @@ export class SoccerRenderer {
   /** The last painted players and shake in canvas pixels, for direct passes. */
   private touch = { x: 0, y: 0, players: [] as PlayerHit[] };
   private tex: FieldTex | null = null;
-  private floor: { canvas: HTMLCanvasElement; img: ImageData; px: Uint32Array } | null = null;
+  private floor: { lined: boolean; canvas: HTMLCanvasElement; img: ImageData; px: Uint32Array } | null = null;
   private sprites = new SpriteCache<ArtSprite>(700);
   /** the art pixel (pixel/art-scale.ts), set by the screen from its canvas each frame */
   art: ArtScale = ART_C;
@@ -155,6 +156,7 @@ export class SoccerRenderer {
   constructor(
     private theme: PitchTheme,
     private kits: { us: SoccerKit; them: SoccerKit; usGk: SoccerKit; themGk: SoccerKit },
+    readonly surface = new MatchSurface(),
   ) {}
 
   dispose() {
@@ -293,7 +295,7 @@ export class SoccerRenderer {
   }
 
   /**
-   * The floor (grass, boards, the far stand, the sky), drawn at half resolution into an offscreen
+   * The floor (grass, boards, the far stand, the sky), drawn at phone resolution into an offscreen
    * canvas and redrawn only when the camera has moved by a pixel or more (V2 C.6: a still camera costs
    * one blit).
    */
@@ -305,8 +307,8 @@ export class SoccerRenderer {
       const canvas = document.createElement('canvas');
       canvas.width = Math.ceil(this.W / q);
       canvas.height = Math.ceil(this.H / q);
-      const img = canvas.getContext('2d')!.createImageData(canvas.width, canvas.height);
-      this.floor = { canvas, img, px: new Uint32Array(img.data.buffer) };
+      const img = canvas.getContext('2d', { willReadFrequently: true })!.createImageData(canvas.width, canvas.height);
+      this.floor = { lined: false, canvas, img, px: new Uint32Array(img.data.buffer) };
       this.floorKey = '';
     }
     const fl = this.floor;
@@ -314,14 +316,20 @@ export class SoccerRenderer {
     // the camera to about a pixel (a tenth of a metre at 9-12 px a metre), the axis row, the lens
     const px = 10;
     const key = [Math.round(c.cx * px), Math.round(c.cy * px), Math.round(c.ch * px), Math.round(c.hy), Math.round(c.f), c.pitch.toFixed(3)].join(',');
-    if (key !== this.floorKey) {
+    // If the display missed its budget, project markings onto the same
+    // 1:1 floor as the wood or grass. A held camera reuses the entire pass.
+    const lined = q === 1 && this.surface.useFloor;
+    if (key !== this.floorKey || lined !== fl.lined) {
       this.floorKey = key;
       this.stats.floors++;
       drawFloor(c, this.tex, fl.px, q);
-      fl.canvas.getContext('2d')!.putImageData(fl.img, 0, 0);
+      const ground = fl.canvas.getContext('2d')!;
+      ground.putImageData(fl.img, 0, 0);
+      if (lined) pitchLines(ground, (x,y)=>project(c,x,y), this.H, PW, PL);
+      fl.lined = lined;
     }
     floorGlass(ctx, fl.canvas, fl.canvas.width * q, fl.canvas.height * q);
-    pitchLines(ctx, (x,y)=>project(c,x,y), this.H, PW, PL);
+    if (!lined) pitchLines(ctx, (x,y)=>project(c,x,y), this.H, PW, PL);
   }
 
   /** The night vignette (corners darker) and the depth haze (the top of the screen darker and greyer),
@@ -944,6 +952,7 @@ export class SoccerRenderer {
   draw(ctx: CanvasRenderingContext2D, a: Attack, o: SoccerOverlay, kitOf: (b: Body) => 'us' | 'them') {
     // the first frame waits for the clips and looks (players-3, pixel/ready.ts)
     if (!drawGate('soccer')) return;
+    const paintStart = performance.now();
     ctx.setTransform(this.art.backing, 0, 0, this.art.backing, 0, 0);
     this.tags.length = 0;
     this.stats.draws++;
@@ -1133,6 +1142,7 @@ export class SoccerRenderer {
       ctx.fillRect(0, 0, this.W, this.H);
     }
     if (drew > 0) this.firstFrame = true;
+    this.surface.frame(paintStart, performance.now());
   }
 
   /** Read the same lens that put this attack on screen. */

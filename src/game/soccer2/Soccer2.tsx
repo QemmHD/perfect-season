@@ -1138,8 +1138,7 @@ export function Soccer2({
       const w = wrap.clientWidth;
       const h = wrap.clientHeight;
       renderer.resize(w, h);
-      // players-2: the backing store for the art pixel (pixel/art-scale.ts; 1 canvas px per view px unless ?artpx=A)
-      renderer.art = artScale(canvas, renderer.W, renderer.H);
+      renderer.art = renderer.surface.scale(artScale(canvas, renderer.W, renderer.H));
       const bw = Math.round(renderer.W * renderer.art.backing), bh = Math.round(renderer.H * renderer.art.backing);
       if (canvas.width !== bw || canvas.height !== bh) {
         canvas.width = bw;

@@ -920,6 +920,22 @@ export function Football2({
     let lastW = -1;
     let lastH = -1;
     let burstShown = false;
+    const drawLive = (ctx: CanvasRenderingContext2D, p: Play) => {
+      const fx = fxRef.current;
+      renderer.draw(ctx, p, p.los, {
+        aim: aimNow(p),
+        toGain: kickRef.current || p.end || game.ballOn + game.toGo > 100 ? null : p.los + game.toGo,
+        routes: p.phase === 'pre' && p.call === 'pass',
+        open: openRings && !autoplayHook,
+        shake: fx.shake,
+        flash: fx.flash,
+        juice: fx.juice,
+        chips: !autoplayHook,
+        contact: !autoplayHook && p.phase === 'run' && !p.end,
+        guestId: practice?.guestId,
+        frame: { safe: frameRef.current.safe, reduced: frameRef.current.reduced, look: lookRef.current }
+      });
+    };
     const loop = () => {
       raf = requestAnimationFrame(loop);
       if (away.current) { last = clock.now(); acc = 0; return; }
@@ -929,10 +945,10 @@ export function Football2({
       const w = wrap.clientWidth;
       const h = wrap.clientHeight;
       renderer.resize(w, h);
-      // players-2: the backing store for the art pixel (pixel/art-scale.ts; 1 canvas px per view px unless ?artpx=A)
-      renderer.art = artScale(canvas, renderer.W, renderer.H);
+      renderer.art = renderer.surface.scale(artScale(canvas, renderer.W, renderer.H));
       const bw = Math.round(renderer.W * renderer.art.backing), bh = Math.round(renderer.H * renderer.art.backing);
-      if (canvas.width !== bw || canvas.height !== bh) {
+      const resized = canvas.width !== bw || canvas.height !== bh;
+      if (resized) {
         canvas.width = bw;
         canvas.height = bh;
         canvas.style.width = renderer.W * renderer.zoom + 'px';
@@ -966,8 +982,16 @@ export function Football2({
           for (const prop in gm) wrap.style.setProperty(prop, gm[prop]);
         }
       }
-      // paused: the clock stands still and so does everything on it (the frame stays as it was)
-      if (pausedRef.current) return;
+      // Resizing a canvas clears its pixels. Reproject the frozen play on
+      // rotation or a graphics setting change, without advancing any input.
+      if (pausedRef.current) {
+        const p = playRef.current;
+        if (resized && p) {
+          const ctx = (ctx2d.current ??= canvas.getContext('2d'));
+          if (ctx) drawLive(ctx, p);
+        }
+        return;
+      }
       const now = clock.now();
       const p = playRef.current;
       const fx = fxRef.current;
@@ -1051,19 +1075,7 @@ export function Football2({
             renderer.draw(ctx, view, p.los, { aim: null, toGain: null, routes: false, open: false, shake: 0, flash: 0, frame: { safe: null, reduced: frameRef.current.reduced } });
           }
         } else if (p)
-          renderer.draw(ctx, p, p.los, {
-            aim: aimNow(p),
-            toGain: kickRef.current || p.end || game.ballOn + game.toGo > 100 ? null : p.los + game.toGo,
-            routes: p.phase === 'pre' && p.call === 'pass',
-            open: openRings && !autoplayHook,
-            shake: fx.shake,
-            flash: fx.flash,
-            juice: fx.juice,
-            chips: !autoplayHook,
-            contact: !autoplayHook && p.phase === 'run' && !p.end,
-            guestId: practice?.guestId,
-            frame: { safe: frameRef.current.safe, reduced: frameRef.current.reduced, look: lookRef.current }
-          });
+          drawLive(ctx, p);
         if (p && !autoplayHook) frameControls(p);
         // the first frame is on the screen: the shell's curtain can lift (C11)
         if (p && !drawn.current) {

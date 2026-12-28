@@ -233,6 +233,25 @@ async function test(browser, viewport, run) {
     assert.equal(initial.phase, 'pre');
     assert.equal(initial.mode, v.w > v.h ? 'side' : 'end');
 
+    if (run) {
+      await tap(page, page.locator('.v2-pause'));
+      await page.locator('.fb2-pm-resume').waitFor({state:'attached'});
+      for (const [width,height] of [[v.h,v.w],[v.w,v.h]]) {
+        await page.setViewportSize({width,height});
+        const frozen = await advance(112);
+        assert.equal(frozen.t,initial.t,'Rotation advanced the paused play');
+        assert.equal(frozen.mode,width>height?'side':'end');
+        const filled = await page.locator('canvas.hg2-canvas').evaluate(canvas => {
+          const ctx = canvas.getContext('2d');
+          const {width:w,height:h} = canvas;
+          return ctx.getImageData(w>>1,h>>1,1,1).data[3]===255;
+        });
+        assert.ok(filled,'Paused rotation erased the field');
+      }
+      await tap(page, page.locator('.fb2-pm-resume'));
+      await advance(64);
+      await page.locator('.fb2-pause-shade').waitFor({state:'detached'});
+    }
     const strip = page.locator('.fb2-tray-strip');
     const flip = strip.locator('.tool[aria-pressed]');
     if (run) {

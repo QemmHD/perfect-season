@@ -36,6 +36,7 @@ function Glyph({ label, action }: { label: string; action: Action }) {
 }
 
 interface Props {
+  surface: NonNullable<StopFrame['surface']>;
   index: number;
   total: number;
   mine: number;
@@ -143,6 +144,8 @@ export function DefenseTurn(props: Props) {
   // A session lasts exactly one turn, even across pause, rotations and React re-renders.
   useLayoutEffect(() => {
     const host = root.current!, field = canvas.current!;
+    const surface = live.current.surface;
+    surface.nextTurn();
     let session: StopSession;
     let ended: StopResult | null = null;
     let frame: StopFrame | undefined;
@@ -174,7 +177,7 @@ export function DefenseTurn(props: Props) {
       try {
         const elapsedFrame = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
         last = now;
-        if (paused.current || document.hidden) {
+        if (document.hidden) {
           bank = 0;
           raf = requestAnimationFrame(loop);
           return;
@@ -190,7 +193,13 @@ export function DefenseTurn(props: Props) {
           host.classList.toggle('land', land);
           host.classList.toggle('wide', land);
           const { safeTop, safeBottom, hudBottom } = readGeometry(host);
-          frame = { w, h, safeTop, safeBottom, hudBottom, land, reduced, now: now / 1000 };
+          frame = { surface, w, h, safeTop, safeBottom, hudBottom, land, reduced, now: now / 1000 };
+          if (paused.current) session.draw(field, frame);
+        }
+        if (paused.current) {
+          bank = 0;
+          raf = requestAnimationFrame(loop);
+          return;
         }
         frame.now = now / 1000;
         elapsed += elapsedFrame;

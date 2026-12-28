@@ -42,6 +42,16 @@ try {
         await pause.tap();
         await turn.locator('.ps-hud-sheet').waitFor();
         assert.doesNotMatch(await turn.innerText(),/LOSS|QUIT GAME|OFFENSE ONLY/);
+        // The frozen view must also rotate when the sheet owns input.
+        for (const [w,h] of [[height,width],[width,height]]) {
+          await page.setViewportSize({width:w,height:h});
+          await page.waitForFunction(wide => {
+            const field=document.querySelector('.stop-turn canvas');
+            if (!field || (field.width>field.height)!==wide) return false;
+            return field.getContext('2d').getImageData(field.width>>1,field.height>>1,1,1).data[3]>0;
+          },w>h);
+          assert.match(await turn.innerText(),/REP 1\/10/);
+        }
         await turn.getByRole('button',{name:'RESTART DRILL'}).tap();
         await active.waitFor();
         assert.match(await turn.innerText(),/REP 1\/10/);

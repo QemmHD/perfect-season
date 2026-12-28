@@ -1,3 +1,4 @@
+import { MatchSurface } from '../pixel/surface';
 import { floorGlass, courtLines } from '../pixel/markings';
 import { ModelAtlas } from '../pixel/court3d/atlas';
 // Draws arcade basketball as fine pixel art through the broadcast camera (camera.ts: high, three-
@@ -130,9 +131,9 @@ export class HoopsRenderer {
   startFloor() { void this.arena.start(); }
 
   private tex: FieldTex | null = null;
-  /** the floor at half resolution, and the camera it was cast for (NBA-29: reused while the camera
+  /** the floor at phone resolution, and the camera it was cast for (NBA-29: reused while the camera
    * has moved less than half a pixel) */
-  private floor: { canvas: HTMLCanvasElement; img: ImageData; px: Uint32Array; at: { a: number; b: number; yaw: number; zoom: number; tilt: number } | null } | null = null;
+  private floor: { lined: boolean; canvas: HTMLCanvasElement; img: ImageData; px: Uint32Array; at: { a: number; b: number; yaw: number; zoom: number; tilt: number } | null } | null = null;
   /** floor casts skipped (the cache) and made, for the probes */
   floorStats = { cast: 0, reused: 0 };
   private sprites = new SpriteCache<ArtSprite>(360);
@@ -189,7 +190,8 @@ export class HoopsRenderer {
 
   constructor(
     private theme: CourtTheme,
-    private kits: [Kit, Kit]
+    private kits: [Kit, Kit],
+    readonly surface = new MatchSurface(),
   ) {}
 
   /** Game pixels are screen pixels: fine pixel art, crisp on any phone. `box`: the HUD's safe box. */
@@ -354,8 +356,8 @@ export class HoopsRenderer {
       const canvas = document.createElement('canvas');
       canvas.width = Math.ceil(this.W / q);
       canvas.height = Math.ceil(this.H / q);
-      const img = canvas.getContext('2d')!.createImageData(canvas.width, canvas.height);
-      this.floor = { canvas, img, px: new Uint32Array(img.data.buffer), at: null };
+      const img = canvas.getContext('2d', { willReadFrequently: true })!.createImageData(canvas.width, canvas.height);
+      this.floor = { lined: false, canvas, img, px: new Uint32Array(img.data.buffer), at: null };
     }
     const fl = this.floor;
     // NBA-29: cast again only once the camera has moved half a pixel (a still camera, a held shot,
@@ -363,16 +365,22 @@ export class HoopsRenderer {
     const c = this.cs;
     const was = fl.at;
     const s0 = this.c3.s0;
-    const moved = !was || Math.abs(c.a - was.a) * s0 > 0.5 || Math.abs(c.b - was.b) * s0 > 0.5 || Math.abs(c.yaw - was.yaw) * this.c3.f > 0.5 || Math.abs(c.zoom - was.zoom) * this.W > 0.5 || Math.abs(c.tilt - was.tilt) * this.H > 0.5;
+    // If the display missed its budget, project markings onto the same
+    // 1:1 floor as the wood or grass. A held camera reuses the entire pass.
+    const lined = q === 1 && this.surface.useFloor;
+    const moved = lined !== fl.lined || !was || Math.abs(c.a - was.a) * s0 > 0.5 || Math.abs(c.b - was.b) * s0 > 0.5 || Math.abs(c.yaw - was.yaw) * this.c3.f > 0.5 || Math.abs(c.zoom - was.zoom) * this.W > 0.5 || Math.abs(c.tilt - was.tilt) * this.H > 0.5;
     if (moved) {
       this.arena.cast(this.c3, this.tex, fl.px, q, drawCourtFloor);
       sideStands(this.c3, this.tex, fl.px, q);
-      fl.canvas.getContext('2d')!.putImageData(fl.img, 0, 0);
+      const ground = fl.canvas.getContext('2d')!;
+      ground.putImageData(fl.img, 0, 0);
+      if (lined) courtLines(ground, (x,y)=>this.at(y,x), this.H);
+      fl.lined = lined;
       fl.at = { a: c.a, b: c.b, yaw: c.yaw, zoom: c.zoom, tilt: c.tilt };
       this.floorStats.cast++;
     } else this.floorStats.reused++;
     floorGlass(ctx, fl.canvas, fl.canvas.width * q, fl.canvas.height * q);
-    courtLines(ctx, (x,y)=>this.at(y,x), this.H);
+    if (!lined) courtLines(ctx, (x,y)=>this.at(y,x), this.H);
   }
 
   /** A bolted stanchion, glass, frosted lines and the hoop's steel mount.
@@ -623,6 +631,7 @@ export class HoopsRenderer {
   draw(ctx: CanvasRenderingContext2D, p: Possession, real: number, fx: Fx) {
     // the first frame waits for the clips and looks (players-3, pixel/ready.ts)
     if (!drawGate('nba')) return;
+    const paintStart = performance.now();
     ctx.setTransform(this.art.backing, 0, 0, this.art.backing, 0, 0);
     this.budget.begin(4);
     this.chips = [];
@@ -844,6 +853,7 @@ export class HoopsRenderer {
       ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.8, fx.flash).toFixed(2) + ')';
       ctx.fillRect(0, 0, this.W, this.H);
     }
+    this.surface.frame(paintStart, performance.now());
   }
 
   private drawMeter(ctx: CanvasRenderingContext2D, p: Possession, real: number, heads: Record<number, { x: number; y: number; right: number }>) {
