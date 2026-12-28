@@ -1,4 +1,4 @@
-import { useSideChange } from '../stops/useSideChange';
+import { usePauseAccounting, useSideChange } from '../stops/useSideChange';
 import type { HandOff } from '../stops/series';
 import { trialPitch } from '../../evolution/card-trial';
 import type { Practice } from '../../evolution/training';
@@ -29,7 +29,7 @@ import { createPortal } from 'react-dom';
 import { crowd, loadSamples, sfx, vibrate } from '../../lib/sound';
 import { aimOffset, bugTag, fieldGesture, LOFT_HOLD, nextBend, powerAim, type ControlPhase, type Slot, type SlotId, slotsFor, type Slots, targetsOf } from './controls';
 import { PauseSheet } from './PauseSheet';
-import { PausableTimers } from './timers';
+import { canPauseMatch, PausableTimers } from './timers';
 import { haptic, heartbeat, PauseButton, ScoreBug, Stick, type StickOut, ToastLine, usePlaytime } from './v2';
 import { momentOf, SoccerFx } from './fx';
 import { reducedMotion } from '../../ui/motion';
@@ -252,6 +252,7 @@ export function Soccer2({
   /** the score bug's clock line (the attack's time left), written each frame without a render */
   const lineRef = useRef<HTMLElement>(null);
   const [paused, setPaused] = useState(false);
+  usePauseAccounting(paused);
   const pausedRef = useRef(false);
   /** the beats between whistles, held while paused */
   const timers = useMemo(() => new PausableTimers(), []);
@@ -900,7 +901,7 @@ export function Soccer2({
   };
 
   /* ---------- pause (C-5) ---------- */
-  const pausable = () => !finished.current && uiRef.current !== 'final' && uiRef.current !== 'loading';
+  const pausable = () => canPauseMatch(uiRef.current, finished.current, soRef.current, !!fixedShootout);
   const pauseAt = useRef(0);
   const pause = () => {
     if (away.current) return;
@@ -1434,7 +1435,7 @@ export function Soccer2({
         lineRef={lineRef}
         label={practice ? 'Attempt ' + (shownI + 1) + ' of ' + total + ', ' + match.goals + ' goals, target ' + practice.target : 'You ' + match.goals + ', ' + rivalShown + ' ' + (rival ? rival.score : 'to come') + (lastStop ? ', stoppage time' : match.over ? ', full time' : ', ' + minuteOf(match, shownI) + ', attack ' + (shownI + 1) + ' of ' + total + ', ' + SCENARIO_NAMES[match.deal[shownI]])}
       />
-      {!autoplayHook && ui !== 'final' && ui !== 'loading' && <PauseButton onPress={pause} />}
+      {!autoplayHook && pausable() && <PauseButton onPress={pause} />}
       {inSo && soView && <PenTally view={soView} rivalName={rivalShown} />}
       {pop && !liveCall && (
         <div key={pop.id} className={'hg2-pop ' + pop.tone} role="status">

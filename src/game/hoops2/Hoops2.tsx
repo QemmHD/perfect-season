@@ -1,4 +1,4 @@
-import { useSideChange } from '../stops/useSideChange';
+import { usePauseAccounting, useSideChange } from '../stops/useSideChange';
 import type { HandOff } from '../stops/series';
 import { PlayReadout } from '../PlayReadout';
 import { basketballFeedback, type PlayFeedback } from '../play-feedback';
@@ -327,6 +327,7 @@ export function Hoops2({
   const pausedRef = useRef(false);
   const [paused, setPaused] = useState(false);
   const [sheet, setSheet] = useState(false);
+  usePauseAccounting(paused || sheet);
   const stepsRun = useRef(0);
   const toastApi = useRef<{ show(t: Toast): void; clear(): void } | null>(null);
   const [prefs, setPrefs] = useState<TouchPrefs>(() => loadPrefs());

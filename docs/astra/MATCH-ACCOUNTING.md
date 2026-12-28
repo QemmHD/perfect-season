@@ -41,3 +41,23 @@ done
 ```
 
 An isolated Chromium touch fixture also mounted Arcade with synthetic soccer teams and a controlled clock. The confirmation fit at 320×568, 568×320 and 844×390. A 1–3 result arriving during confirmation resolved once. A 98-second suspension followed by a 2–2 score seven seconds after wake resolved 4–2 on penalties without a takeover. An uninterrupted 60-second stall still produced one takeover after the two known attacks. These were local browser checks. Cellular reconnects and iPhone page suspension still need on-device verification.
+
+The same recovery fixture passed on Playwright WebKit, with the same scores and 48-pixel confirmation buttons.
+
+## Pause and shootout timing
+
+Codex (OpenAI), 2026-12-28, Astra. The offense and defensive turn share the host's match activity. Previously only the defensive screen paused the real ledger. NFL called a compatibility shim and soccer updated a local QA object. The NBA game menu left the ledger active as well. A pause could still earn time toward rewards or the two-minute threshold for banking time on a quit.
+
+`usePauseAccounting` in `src/game/stops/useSideChange.ts` borrows the existing high-priority `off` context while an offensive pause sheet is open. React releases it on resume, quit and unmount. The underlying match retains its ID, active time and existing caps. The online NBA menu still lets the game proceed. Defense keeps its independent pause lifecycle.
+
+Soccer reports regulation before the first penalty. The old pause guard treated that report as the final whistle. `canPauseMatch` in `src/game/soccer2/timers.ts` now directs the button and automatic pause in `Soccer2.tsx`. Manual kicks pause through a screen rotation or app switch until the shootout ends. Agreed online reveals and completed matches have no inactive pause button. No one can concede after regulation.
+
+Chromium and WebKit local checks rotated an active NBA game and a tied soccer fixture with a submitted regulation result from 320×568 through 568×320 to 844×390. The NBA step count, penalty kick time, pending match age and credited seconds stayed fixed under the sheet, then play resumed. Both games paused again on page hide. The Resume controls remained 48 pixels high in narrow landscape. An agreed online penalty reveal offered no pause button. The fixtures used synthetic rosters, a short soccer regulation and local assets without live traffic.
+
+Focused checks passed in each sport. The counts include the common ledger tests in each run.
+
+```sh
+VITEST_MAX_WORKERS=1 PS_SPORT=nba node_modules/.bin/vitest run --maxWorkers=1 src/game/hoops2/gameplay.test.ts src/lib/playtime.test.ts src/game/stops/series.test.ts
+VITEST_MAX_WORKERS=1 PS_SPORT=nfl node_modules/.bin/vitest run --maxWorkers=1 src/game/football2/imports.test.ts src/game/football2/shared-v2.test.ts src/game/football2/clock.test.ts src/lib/playtime.test.ts
+VITEST_MAX_WORKERS=1 PS_SPORT=soccer node_modules/.bin/vitest run --maxWorkers=1 src/game/soccer2/pause-match.test.ts src/game/soccer2/forfeit.test.ts src/lib/playtime.test.ts src/game/stops/series.test.ts
+```

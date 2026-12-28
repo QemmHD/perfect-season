@@ -3,6 +3,13 @@
 // While paused, each keeps the time it had left and runs it out on resume, so a pause never skips a
 // beat or fires one behind the pause sheet. Wall-clock only (presentation, never the engine).
 
+/** Regulation is submitted before the first kick. Solo penalties remain interactive
+ * after that submission. Online penalties are a shared, timed reveal. */
+export function canPauseMatch(ui: string, regulationDone: boolean, shootout: { done: boolean } | null, fixed: boolean) {
+  if (ui === 'loading' || ui === 'final') return false;
+  return shootout ? !fixed && !shootout.done : !regulationDone;
+}
+
 interface Pending {
   fn: () => void;
   left: number;

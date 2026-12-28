@@ -1,4 +1,4 @@
-import { useSideChange } from '../stops/useSideChange';
+import { usePauseAccounting, useSideChange } from '../stops/useSideChange';
 import type { HandOff } from '../stops/series';
 import { footballFeedback, type PlayFeedback } from '../play-feedback';
 import type { Practice } from '../../evolution/training';
@@ -258,6 +258,7 @@ export function Football2({
   const clock = useMemo(() => new GameClock(), []);
   useEffect(() => () => clock.dispose(), []);
   const [paused, setPaused] = useState(false);
+  usePauseAccounting(paused);
   const pausedRef = useRef(false);
   const playtime = usePlaytime('match');
   const startedAt = useRef(clock.now());

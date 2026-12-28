@@ -232,6 +232,37 @@ describe('E.1.3 input windows per context', () => {
     t.m.setPlaytimePaused(false);
     expect(pt(t).daySec).toBe(0);
   });
+  it('offensive pause, rotation and a defensive pause leave just one match worth of active time', async () => {
+    const t = await tab();
+    const off = t.m.enterPlaytime('match', ACT());
+    play(20);
+    const resume = t.m.enterPlaytime('off');
+    play(40); // even with continued touches inside the pause sheet
+    const rotation = t.m.enterPlaytime('off');
+    resume();
+    play(20);
+    rotation();
+    play(20);
+    t.m.setPlaytimePaused(true);
+    play(40);
+    t.m.setPlaytimePaused(false);
+    play(20);
+    t.m.bankActivity('ut:1', 'complete');
+    off();
+    expect(pt(t).daySec).toBe(60);
+  });
+  it('leaving a paused game cannot reach the forfeit credit threshold by waiting on its sheet', async () => {
+    const t = await tab();
+    const off = t.m.enterPlaytime('match', ACT());
+    play(20);
+    const close = t.m.enterPlaytime('off');
+    play(120);
+    t.m.bankActivity('ut:1', 'forfeit');
+    close();
+    off();
+    match(t, 'ut:2', 15);
+    expect(pt(t).daySec).toBe(15);
+  });
   it('a finished match’s screen counts nothing more until the screen changes', async () => {
     const t = await tab();
     const off = t.m.enterPlaytime('match', ACT());
