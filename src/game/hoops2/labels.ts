@@ -94,6 +94,27 @@ interface Obstacle {
   bottom: number;
 }
 type Projected = { x: number; y: number; s: number };
+
+const ballRadius = (s: number) => Math.max(4.5, s * 0.59); // .41 ft + outline, up to 1.32× stretch
+
+/** A small nudge at gather only. Where the outer arch crosses the net,
+ * move outward, leaving 2.4 projected feet for the hand to rise inside.
+ * A central or inside overlap would need a large move, so leave it alone. */
+export function meterOffset(cx: number, cy: number, radius: number, thickness: number, rim: Projected, ball: Projected) {
+  const dx = cx-rim.x, dy = cy-rim.y;
+  const free = radius - thickness/2 - 3 - ballRadius(ball.s);
+  const limit = Math.min(4, Math.floor(free - rim.s*2.4));
+  if (limit <= 0 || dy <= radius*.25 || Math.abs(dx) < rim.s*.75 || Math.abs(dx) >= radius*.8) return 0;
+  const net = Math.hypot(dx, dy-1.3*rim.s);
+  if (net < radius || net > radius + thickness/2 + 3 + .65*rim.s) return 0;
+  const amount = Math.sign(dx)*limit;
+  if (Math.hypot(cx+amount-ball.x, cy-ball.y) >= free) return 0;
+  // The fixed target projects beyond the track on its right shoulder.
+  const marker = radius + thickness/2 + 5;
+  if (dx < 0 && Math.hypot(dx+amount+.607*marker, dy-.794*marker) < rim.s+5) return 0;
+  return amount;
+}
+
 export interface LabelArea {
   top: number;
   bottom: number;
@@ -112,7 +133,7 @@ function protectedCourt(area?: LabelArea): Obstacle[] {
   const blocks: Obstacle[] = [];
   if (area?.ball) {
     const { x, y, s } = area.ball;
-    const r = Math.max(4.5, s * 0.59); // .41 ft + outline, up to 1.32× stretch
+    const r = ballRadius(s);
     blocks.push({ left: x-r, right: x+r, top: y-r, bottom: y+r });
   }
   if (area?.rim) {

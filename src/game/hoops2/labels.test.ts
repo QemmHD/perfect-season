@@ -2,7 +2,7 @@
 // whole in the pixel font, no two men on a court share a tag, and the chips never overlap.
 import { describe, expect, it } from 'vitest';
 import { hashString, rng } from '../../engine/rng';
-import { chipWidth, CHIP_H, F35, foldName, glyphMisses, layoutLabels, type Placed, uniqueTags } from './labels';
+import { chipWidth, CHIP_H, F35, foldName, glyphMisses, layoutLabels, meterOffset, type Placed, uniqueTags } from './labels';
 import { tagOf } from './ratings';
 import { CAM, camOf, camStart, camStep, project } from './camera';
 import { RIM, RIM_H } from './engine';
@@ -185,5 +185,28 @@ describe('shot visibility', () => {
       { ...area, meter, bottom: 124 });
     expect(labels[0].text).toBe('PERFECT TIMING');
     expect(labels[0].by).toBe(110);
+  });
+});
+
+describe('placement at the start of a shot', () => {
+  const ball = { x: 286, y: 165, s: 4.6 };
+  const rim = { x: 263, y: 134, s: 4.9 };
+
+  it('gives a clipped net breathing room inside a 568 × 320 view', () => {
+    const cy = 171;
+    const offset = meterOffset(284, cy, 29, 8, rim, ball);
+    expect(offset).toBe(4);
+    const distance = (dx: number) => Math.hypot(284+dx-rim.x, cy-rim.y-1.3*rim.s);
+    expect(distance(0)).toBeLessThan(29+8/2+3+.65*rim.s);
+    expect(distance(offset)).toBeGreaterThan(29+8/2+3+.65*rim.s);
+    expect(meterOffset(284, 174, 29, 8, { ...rim, x: 293 }, ball)).toBe(-4);
+  });
+
+  it('leaves a clean view, a central overlap, and the ball or green target at risk alone', () => {
+    expect(meterOffset(284, 170, 29, 8, { ...rim, x: 230 }, ball)).toBe(0);
+    expect(meterOffset(284, 170, 29, 8, { ...rim, x: 284 }, ball)).toBe(0);
+    expect(meterOffset(284, 170, 29, 8, rim, { ...ball, x: 268 })).toBe(0);
+    expect(meterOffset(284, 170, 29, 8, { ...rim, x: 304 }, ball)).toBe(0);
+    expect(meterOffset(196, 236, 35, 9, { x: 170, y: 193, s: 13 }, { x: 195, y: 218, s: 14 })).toBe(0);
   });
 });

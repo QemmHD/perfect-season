@@ -30,7 +30,7 @@ import { type Cam3, CAM, camOf, camStart, camStep, type CamState, depthOf, facin
 import { drawCourtFloor } from './floor';
 import { sideStands } from './sideline';
 import { ArenaTrial } from '../pixel/arena-wasm';
-import { COURT_FONT, drawChip, foldName, type LabelReq, layoutLabels } from './labels';
+import { COURT_FONT, drawChip, foldName, type LabelReq, layoutLabels, meterOffset } from './labels';
 import { drawWings, wings, wingAt, type Wing } from './outlets';
 import type { Body, Contest, Possession } from './types';
 import type { Guard } from './guard';
@@ -761,6 +761,11 @@ export class HoopsRenderer {
     const dtb = pb ? Math.max(1 / 120, real - pb.real) : 1;
     const ss = squashStretch(pb && dtb < 0.1 ? (ball.x - pb.x) / dtb : 0, pb && dtb < 0.1 ? (ball.y - pb.y) / dtb : 0, squash);
     this.prevBall = { x: ball.x, y: ball.y, real };
+    // Keep the live cursor in front. Once the shot leaves his hand, the
+    // ball and near rim pass in front of the spent arch. Grade text stays on top.
+    const rim = this.at(RIM.cx, RIM.cz, RIM_H);
+    const released = !this.defense && !p.meter && !!this.meterShown;
+    let meter = released ? this.drawMeter(ctx, p, real, headOf, rim, ball) : undefined;
     this.drawBall(ctx, ball.x, ball.y, ball.s, real, fire, ss);
     if (fire) {
       // flames trailing the ball
@@ -776,7 +781,7 @@ export class HoopsRenderer {
     // sweat, sparks and confetti
     fx.juice?.draw(ctx);
     // the shot meter and the contest on the shooter
-    const meter = this.defense ? undefined : this.drawMeter(ctx, p, real, headOf);
+    if (!this.defense && p.meter) meter = this.drawMeter(ctx, p, real, headOf, rim, ball);
     if (this.defense && (p.meter || p.finish) && p.handler !== null) {
       const head = headOf[p.handler];
       const live = contestOf(p, p.bodies[p.handler]);
@@ -839,7 +844,7 @@ export class HoopsRenderer {
     const area = {
       top: this.box.hudBottom ?? this.box.safeTop,
       bottom: this.box.safeBottom || this.H,
-      ball, rim: this.at(RIM.cx, RIM.cz, RIM_H), meter,
+      ball, rim, meter,
       previous: dtb < 0.1 ? this.previousLabels : undefined,
       heads: [...Object.values(headOf), ...this.wingMarks.map(m => ({x:m.x,y:m.y-7}))],
       width: (text: string) => Math.ceil(ctx.measureText(text).width) + 14,
@@ -860,8 +865,11 @@ export class HoopsRenderer {
   }
 
   private previousLabels: ReturnType<typeof layoutLabels> = [];
-  private drawMeter(ctx: CanvasRenderingContext2D, p: Possession, real: number, heads: Record<number, { x: number; y: number; right: number }>) {
-    const ms = this.replay ? null : meterView(p, real, this.meterShown);
+  private archOffset = 0;
+  private drawMeter(ctx: CanvasRenderingContext2D, p: Possession, real: number, heads: Record<number, { x: number; y: number; right: number }>,
+    rim: { x: number; y: number; s: number }, ball: { x: number; y: number; s: number }) {
+    const previous = this.meterShown;
+    const ms = this.replay ? null : meterView(p, real, previous);
     this.meterShown = ms;
     if (!ms) return;
     const head = heads[ms.player.idx];
@@ -875,10 +883,14 @@ export class HoopsRenderer {
     // where the top of his jump lands, near the right end
     const R = Math.max(26, Math.round(Math.min(this.W, this.H) * 0.09));
     const th = Math.max(7, Math.round(R * 0.27));
-    const cx = Math.max(R + th, Math.min(this.W - R - th, head.x));
     // centered low enough that the arch frames his head and arms (it reads as his, not the
     // defender's in front of him), high enough that his hands and the ball stay inside it
     const cy = Math.max(R + th + 24, head.y + Math.round(R * 0.3));
+    // Lock to the shooter through the release and follow-through. A new
+    // attempt on an offensive rebound gets its own placement.
+    if (previous?.player !== ms.player || (p.meter && previous.until !== Infinity))
+      this.archOffset = meterOffset(head.x, cy, R, th, rim, ball);
+    const cx = Math.max(R + th, Math.min(this.W - R - th, head.x + this.archOffset));
     const A0 = Math.PI + 0.36;
     const SW = Math.PI - 0.72;
     const span = ms.top * 1.3;
