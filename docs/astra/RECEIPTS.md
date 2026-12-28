@@ -35,3 +35,10 @@ VITEST_MAX_WORKERS=1 node_modules/.bin/vitest run --maxWorkers=1 \
 ```
 
 31 checks passed across those files. The client tests use fake timers and local responses. Handler tests use signed synthetic requests, a mock service database and checks on the outgoing GET, actor filters and result count. These checks do not contact production or apply a deployment.
+
+
+## Registry v6 release
+
+On 28 December 2026 Codex checked the Deno entry point and exercised it against an isolated PostgREST 18.0 instance backed by PostgreSQL 17 with the game's migrations. A test v1 client minted 25 synthetic copies. The signed lookup recovered all 25 original receipts in order. Changing the actor or namespace returned no matches. A mixed batch in a separate namespace returned the one matching receipt. Retiring one copy by sale and one by SBC, then replaying both, left 23 active and the same serial numbers. The empty namespace, empty result and a quoted UID were included.
+
+Codex compared the eight deployed v5 sources to Git, then deployed v6 of `card-registry` with only `index.ts` changed. All eight deployed files matched the checkout after deployment. The original authentication settings apply. Only public aggregate reads were used for live gameplay checks. NBA, NFL and soccer each returned HTTP 200 with cumulative, active and revision maps. No live receipt lookup or issuance was performed in this check.

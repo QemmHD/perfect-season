@@ -242,7 +242,7 @@ export function App() {
       setSaved(null);
     }
   }, [profile]);
-  // soccer cards have no registered serials (the card registry keeps basketball's and football's only)
+  // Astra · synchronize eligible copies in every sport only after a successful profile save.
   useEffect(() => startNumberedSync(SPORT, () => persistedProfileRef.current.ut,
     (fn) => setProfile(p => {
       const ut = fn(p.ut);
