@@ -44,13 +44,33 @@
   box-sizing: border-box;
   min-width: 0;
   width: 100%;
-  min-height: 44px;
-  padding: 10px;
+  min-height: 46px;
+  padding: 10px 12px;
   border: 1px solid var(--line-2);
   border-radius: 9px;
   background: var(--bg);
   color: var(--text);
   font: 500 16px var(--body);
+}
+/* Keep native iOS pickers. Paint only the closed control. */
+.admin-studio select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 40px;
+  text-overflow: ellipsis;
+  background-color: var(--bg);
+  background-image: linear-gradient(45deg, transparent 47%, var(--teal) 48% 68%, transparent 69%),
+                    linear-gradient(-45deg, transparent 47%, var(--teal) 48% 68%, transparent 69%);
+  background-repeat: no-repeat;
+  background-size: 7px 8px;
+  background-position: right 21px center, right 15px center;
+}
+.admin-studio select:focus, .admin-studio input:focus {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+@media (forced-colors: active) {
+  .admin-studio select { appearance: auto; background-image: none; }
 }
 .admin-recipe {
   display: grid;
@@ -271,7 +291,7 @@
   padding: 8px 0;
   color: var(--sub);
   font-size: 10px;
-  min-height: 38px;
+  min-height: 46px;
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -279,7 +299,8 @@
   text-align: left;
   color: var(--teal);
   text-decoration: none;
-  min-height: 30px;
+  font-size: 12px;
+  font-weight: 800;
   padding: 0;
 }
 .adm-pack-hero {
@@ -387,19 +408,15 @@
   color: var(--soft);
 }
 .adm-tier > button {
-  width: 38px;
-  height: 38px;
-  background: #ffffff06;
+  width: 46px;
+  height: 46px;
+  flex: none;
+  background: #10313a;
   border: 1px solid var(--line-2);
   border-radius: 99px;
   color: var(--teal);
   font-size: 20px;
   position: relative;
-}
-.adm-tier > button::before {
-  content: "";
-  position: absolute;
-  inset: -4px;
 }
 .adm-tier > button:disabled {
   opacity: 0.3;
@@ -835,6 +852,10 @@
 .admin .adm-chrome .admin-nav button { min-height:46px; }
 /* The 390px reference stage is scaled by the same amount in both directions. */
 @media (max-width:365px) {
+  .admin-studio label, .adm-tier > b { font-size: 14px; }
+  .admin-studio input, .admin-studio select, .adm-details > summary, .adm-quiet { min-height:54px; }
+  .adm-tier > button { width:54px; height:54px; }
+  .adm-tier { min-height:64px; }
   .admin .adm-chrome .admin-nav button { min-height:54px; font-size:13px; }
   .admin .adm-chrome .admin-nav { margin-top:6px; }
   .admin .admin-pack .chip, .admin .admin-random .chip { width:54px; height:54px; }

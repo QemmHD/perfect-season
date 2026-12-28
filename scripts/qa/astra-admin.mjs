@@ -66,8 +66,12 @@ try {
       await library.getByRole('button',{name:/Captains Pack/}).click();
       await page.getByText('Pack details',{exact:false}).click();
       const title=page.getByLabel('Pack name',{exact:true});
+      assert.ok(await page.locator('.adm-tier > button,.admin-studio input:visible').evaluateAll(els=>
+        els.length>2 && els.every(el=>Math.min(el.getBoundingClientRect().height,el.getBoundingClientRect().width)>=43)),
+        'small pack editor controls');
       await title.fill('Sample Captains');
       await page.getByLabel('Coin price',{exact:true}).fill('4300');
+      await snap('details');
       await page.getByText('Pack details',{exact:false}).click();
       await button('PREVIEW THIS PACK').scrollIntoViewIfNeeded();
       await snap('recipe');

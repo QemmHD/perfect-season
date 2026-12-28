@@ -128,6 +128,7 @@ async function exercise(sport, width) {
     await tap('EDIT / SEND ANOTHER');
     await tap('CLEAR REWARDS');
     await tap('Player cards');
+    assert.ok(await editions.evaluate(el=>el.getBoundingClientRect().height>=43),'edition tap target');
     await editions.selectOption('standout');
     await rows.first().waitFor();
     const count = { nba: 8, nfl: 15, soccer: 11 }[sport];
