@@ -40,6 +40,7 @@ try {
         await page.locator('.adm-sample-stage .ut-cinema-next,.adm-sample-stage .ut-reveal-btns').first().waitFor();
         assert.equal(await dialog.evaluate(d=> d.contains(document.activeElement)),true,'focus left pack');
         if(await dialog.locator('.ut-cinema-next').count()){
+          if (kind==='goat' || kind==='spotlight') await dialog.locator('.utc-px[data-studio]').first().waitFor();
           await snap('walk-'+kind);
           await page.keyboard.press('Escape');
         }

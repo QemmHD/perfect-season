@@ -389,7 +389,7 @@ export function App() {
   // next time the player is on a menu, never in the middle of a game.
   const [updateReady, setUpdateReady] = useState(false);
   useEffect(() => {
-    if (justUpdated()) showToast('Updated to the latest version.');
+    if (justUpdated()) showToast('Astra updated. Tap ? for the new controls.');
     let last = 0;
     const check = () => {
       if (document.visibilityState !== 'visible' || Date.now() - last < 10000) return;

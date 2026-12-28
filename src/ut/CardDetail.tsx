@@ -75,7 +75,7 @@ export function CardDetail({ cc, ownedOvr, club, sport, onUse, onSell, onClose, 
   const stats = statLine(l);
   return (
     <>
-      <Sheet label={l.name} kind="bottom" onClose={onClose}>
+      <Sheet label={l.name} kind="bottom" panelClass="player-sheet" onClose={onClose}>
         {(close) => (
           <div className="ut-detail">
             <div className="astra-scout player-tabs" role="group" aria-label="Player details">
@@ -83,6 +83,7 @@ export function CardDetail({ cc, ownedOvr, club, sport, onUse, onSell, onClose, 
               <button aria-pressed={mode === 'kit'} onClick={() => setMode('kit')}>Player view</button>
               {club && <button aria-pressed={mode === 'compare'} onClick={() => setMode('compare')}>Compare</button>}
             </div>
+            <div key={mode} className="scroll-player">
             {mode === 'compare' && club ? <ComparePlayers cc={cc} club={club} /> :
               mode === 'kit' ? <><UniformView rc={rc} /><ScoutNote rc={rc} /></> :
               <>
@@ -237,7 +238,8 @@ export function CardDetail({ cc, ownedOvr, club, sport, onUse, onSell, onClose, 
               </button>
             )}
               </>}
-            {/* Claude (UI reorganisation): the actions stay at the bottom of the sheet while you read */}
+            </div>
+            {/* A dedicated row keeps actions clear of stats at every WebKit scale. */}
             <div className="btnrow ut-detail-btns">
               <button className="btn ut-detail-close" onClick={() => close()}>
                 CLOSE

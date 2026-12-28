@@ -9,7 +9,7 @@ import { colorsClash } from '../game/uniforms';
 import { cardTrial, trialFive, trialFootball } from './card-trial';
 import { playId } from '../ut/evolutions';
 import type { ClubCard } from '../ut/UltimateTeam';
-import { portraitUrl } from '../ut/CardArt';
+import { portraitUrl, useCardCover } from '../ut/CardArt';
 import { seasonText } from '../ut/pool';
 import { matchGrade } from '../ut/scouting';
 import { scoutReport } from '../ut/scout-report';
@@ -86,6 +86,7 @@ export function Training({
     return () => { alive.current = false; };
   }, []);
   const star = trial?.rc;
+  const cover = useCardCover(star?.line);
   const guest = star?.line.pid;
   const plan = star && cardTrial(star);
   const [defensive, setDefensive] = useState(() => plan ? defending(plan.drills[0]) : startOnDefense);
@@ -216,7 +217,7 @@ export function Training({
     return (
       <div className="screen evo-screen camp-results camp-brief">
         <span className="eyebrow">DRILL BRIEFING · 10 REPS</span>
-        {star ? <img className="trial-bust" src={portraitUrl(star.line)} alt="" /> : <div className="camp-medal">
+        {star ? <img className="trial-bust" data-studio={cover ? "true" : undefined} src={cover ?? portraitUrl(star.line)} alt="" /> : <div className="camp-medal">
           <DrillMark drill={drill.id} />
         </div>}
         <h1 className="disp">{drill.title}</h1>
@@ -370,7 +371,7 @@ export function Training({
     const review=defending(drill.id) ? defenseReview(SPORT,drill.id,results) : reviewDrill(drill.id,results);
     return (
       <div className="screen evo-screen camp-results">
-        {star ? <img src={portraitUrl(star.line)} className="trial-bust" alt={star.line.name} /> : <div className="camp-medal">
+        {star ? <img data-studio={cover ? "true" : undefined} src={cover ?? portraitUrl(star.line)} className="trial-bust" alt={star.line.name} /> : <div className="camp-medal">
           <MedalMark />
         </div>}
         <span className="eyebrow">
@@ -426,7 +427,7 @@ export function Training({
         {star && plan ? <>
           <div className="camp-hero trial-hero matchday-art">
             <img className="matchday-photo" src={matchdayArt[SPORT]} alt="" draggable="false" />
-            <img className="trial-player" src={portraitUrl(star.line)} alt="" draggable="false"/>
+            <img className="trial-player" data-studio={cover ? "true" : undefined} src={cover ?? portraitUrl(star.line)} alt="" draggable="false"/>
             <div className="camp-title">
               <span className="eyebrow">{plan.versus?'PLAY AS OR FACE':'PLAY WITH'} · {star.pos}</span>
               <h1 className={star.line.name.length>16?"disp trial-long":"disp"}>{star.line.name}</h1>

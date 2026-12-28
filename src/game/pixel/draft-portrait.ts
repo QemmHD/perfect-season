@@ -6,6 +6,7 @@ import { hashString } from '../../engine/rng';
 import { loadAttrs, type Attrs } from '../attrs';
 import { loadAppearance } from './appearance';
 import { cardLook } from './looks';
+import type { Photo } from './useCover';
 import { drawPortrait } from './portrait';
 
 type Lookup = (p: Player) => Attrs | null;
@@ -20,8 +21,9 @@ async function loadDetails():Promise<Lookup> {
   return loadAttrs(true);
 }
 
-const art=new Map<string,string>();
-const queue=new Map<string, { p:Player; callbacks:Set<(src:string)=>void> }>();
+export type DraftPhoto = { key:string; src:string; art:Photo };
+const art=new Map<string,DraftPhoto>();
+const queue=new Map<string, { p:Player; callbacks:Set<(photo:DraftPhoto)=>void> }>();
 let ready:Promise<Lookup> | null=null;
 let frame=0;
 function pump(lookup:Lookup) {
@@ -39,19 +41,22 @@ function pump(lookup:Lookup) {
         sport:SPORT, pid:p.pid, fr:p.cellId.split('-')[0], name:p.name, abbr:p.abbr, pos:[spot], season, c1:p.c1,c2:p.c2,
         num:data?.num??null,ht:data?.ht??null,wt:data?.wt??null,
       }, SPORT==='soccer' ? undefined : [p.from,p.to]);
-      const src=drawPortrait(look,spot,false,hashString(p.pid)>>>0,{...p.s,a3:data?.a3??null,fta:data?.fta??null});
+      const variant=hashString(p.pid)>>>0;
+      const stats={...p.s,a3:data?.a3??null,fta:data?.fta??null};
+      const src=drawPortrait(look,spot,false,variant,stats);
+      const photo={key:'draft:'+SPORT+':'+key,src,art:{look,pos:spot,variant,stats}};
       if (art.size>=200) art.delete(art.keys().next().value!);
-      art.set(key,src);
-      for(const callback of callbacks) callback(src);
+      art.set(key,photo);
+      for(const callback of callbacks) callback(photo);
     } catch { /* Low canvas memory: the accessible jersey remains. */ }
   }
   frame=queue.size ? requestAnimationFrame(()=>pump(lookup)) : 0;
 }
-export function requestPortrait(p:Player, callback:(src:string)=>void) {
+export function requestPortrait(p:Player, callback:(photo:DraftPhoto)=>void) {
   const key=p.id+'|'+(p.primedFrom?.cellId??'');
   const hit=art.get(key);
   if(hit) { callback(hit); return ()=>{}; }
-  const request=queue.get(key) ?? {p,callbacks:new Set<(src:string)=>void>()};
+  const request=queue.get(key) ?? {p,callbacks:new Set<(photo:DraftPhoto)=>void>()};
   request.callbacks.add(callback);
   queue.set(key,request);
   ready??=Promise.all([loadDetails(),loadAppearance(SPORT)]).then(([lookup])=>lookup);

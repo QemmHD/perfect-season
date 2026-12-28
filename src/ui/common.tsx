@@ -93,11 +93,13 @@ export function TeamChips({ players, stagger, lit = -1, on = 99 }: { players: (P
 export function Sheet({
   label,
   kind = 'bottom',
+  panelClass,
   onClose,
   children
 }: {
   label: string;
   kind?: 'bottom' | 'center' | 'top';
+  panelClass?: string;
   onClose: () => void;
   children: (close: (after?: () => void) => void) => React.ReactNode;
 }) {
@@ -291,7 +293,7 @@ export function Sheet({
       aria-label={label}
       onClick={(e) => e.target === e.currentTarget && close()}
     >
-      <div ref={sheetRef} className={'sheet ' + kind}>
+      <div ref={sheetRef} className={'sheet ' + kind + (panelClass ? ' '+panelClass : '')}>
         {kind === 'bottom' && <span className="grip" aria-hidden="true" />}
         {children(close)}
       </div>

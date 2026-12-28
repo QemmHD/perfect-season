@@ -1,11 +1,10 @@
+import { useCover } from '../game/pixel/useCover';
 import { cardSkills } from './card-skills';
 import { hashString } from '../engine/rng';
 import { cardLook } from '../game/pixel/looks';
 import { appearanceLoaded } from '../game/pixel/appearance';
-// An Ultimate Team card: a tier frame (bronze, silver, gold, Hot Season, Legend), the overall and
-// position, the team and season, and the player himself in pixel art: the same rigged body the
-// played games draw, in that season's team colors and his own number, drawn small and scaled up
-// with crisp pixels.
+// Large cards can upgrade the immediate classic portrait to a single
+// studio render. The grid remains cheap even with hundreds of cards.
 import './card-editions.css';
 import { CardStamp } from './CardSerial';
 import React, { useEffect, useState } from 'react';
@@ -21,6 +20,13 @@ export const lookOf = cardLook;
 
 function portraitKey(line: CardLine, pose: string): string {
   return line.id + ':' + pose + (appearanceLoaded(line.sport) ? '' : ':fallback');
+}
+
+export function useCardCover(line:CardLine | undefined, pose:'stand'|'cheer'='stand') {
+  return useCover(line ? 'ut:'+portraitKey(line,pose) : null, ()=>line && ({
+    look:lookOf(line), pos:line.pos[0], variant:hashString(line.pid)>>>0,
+    stats:line.stats, cheer:pose==='cheer',
+  }));
 }
 
 const portraits = new Map<string, string>();
@@ -147,7 +153,9 @@ export function UtCard({ rc, w, level = 1, attrs, pose = 'stand', tilt, slot, cl
   // a big card (the details, a pack's reveal) is drawn there and then; the small ones of a list
   // or grid as their turn comes
   const big = w >= 120;
-  const src = usePortrait(l, pose, big);
+  const cover = useCardCover(big ? l : undefined,pose);
+  const classic = usePortrait(l,pose,big);
+  const src = cover ?? classic;
   const rare = isRare(rc);
   return (
     <span
@@ -200,7 +208,7 @@ export function UtCard({ rc, w, level = 1, attrs, pose = 'stand', tilt, slot, cl
             </span>
           </>
         )}
-        {src && <img className="utc-px" src={src} alt="" draggable={false} />}
+        {src && <img className="utc-px" data-studio={cover ? "true" : undefined} src={src} alt="" draggable={false} />}
         <span className="utc-top">
           <b className="utc-ovr">{rc.ovr}</b>
           <i className="utc-pos">{slot ?? rc.pos}</i>

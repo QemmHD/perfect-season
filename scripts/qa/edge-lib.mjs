@@ -424,7 +424,8 @@ export const detailBarAudit = (page) =>
         if (hit && (hit === p || p.contains(hit))) below.push(n.textContent.trim().slice(0, 30));
       }
     }
-    return { sheetBottom: r1(s.bottom), barTop: r1(b.top), barBottom: r1(b.bottom), gap: r1(s.bottom - b.bottom), scrollTop: Math.round(sheet.scrollTop), scrollMax: Math.round(sheet.scrollHeight - sheet.clientHeight), textBelowBar: [...new Set(below)].slice(0, 8) };
+    const scroll = sheet.querySelector('.scroll-player') ?? sheet;
+    return { sheetBottom: r1(s.bottom), barTop: r1(b.top), barBottom: r1(b.bottom), gap: r1(s.bottom - b.bottom), scrollTop: Math.round(scroll.scrollTop), scrollMax: Math.round(scroll.scrollHeight - scroll.clientHeight), textBelowBar: [...new Set(below)].slice(0, 8) };
   });
 
 /**

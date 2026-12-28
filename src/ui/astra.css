@@ -173,7 +173,7 @@
 /* Player inspection and position comparison. All match figures share the same
    angle-dependent shading as the players on the floor. */
 .ut-detail .player-tabs { grid-template-columns:repeat(3,1fr); margin-bottom:3px; }
-.player-tabs button { min-height:42px; }
+.player-tabs button { min-height:46px; }
 .ut-detail .ut-detail-id > strong { line-height:1.03; overflow-wrap:anywhere; }
 .ut-detail .ut-detail-id > small { font-size:12px; line-height:1.34; color:#adc6cc; }
 .ut-detail .ut-detail-top { gap:12px; align-items:center; }
@@ -251,6 +251,32 @@
 .compare-row b.ahead { color:#60ffdc; background:#28ffce1f; }
 .compare-row b:last-child.ahead { color:var(--gold); background:#ffcc311f; }
 
+/* WebKit offsets sticky children by the stage transform. The tabs and
+   actions have their own rows, so only the selected pane needs to scroll. */
+.sheet.bottom.player-sheet { overflow:hidden; padding-bottom:0; }
+.player-sheet > .ut-detail { min-height:0; flex:1 1 auto; gap:0; }
+.player-sheet .player-tabs { flex:none; margin-bottom:10px; }
+.player-sheet .scroll-player {
+  flex:1 1 auto;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  gap:10px;
+  margin:0 -18px;
+  padding:2px 18px 14px;
+  scroll-padding-block:10px;
+}
+.player-sheet .scroll-player > * { flex-shrink:0; }
+.sheet.bottom.player-sheet .ut-detail .ut-detail-btns {
+  flex:none; position:relative; bottom:auto; margin:0 -18px;
+  border-top:1px solid #4b85914f; background:var(--panel);
+}
+@media(max-width:365px) {
+  .sheet.bottom.player-sheet .ut-detail .ut-detail-btns .btn,
+  .sheet.bottom.player-sheet .player-tabs button { min-height:54px; }
+}
 /* Keep the entire action strip accessible at large system text sizes. */
 .sheet.bottom .ut-detail .ut-detail-btns {
   display:grid; grid-template-columns:minmax(60px,.77fr) minmax(87px,1.4fr) minmax(80px,1fr);
@@ -263,7 +289,7 @@
 }
 .sheet.bottom .ut-detail .ut-detail-btns .btn.danger { flex-flow:column; gap:3px; font-size:12px; }
 .ut-detail .ut-detail-btns .danger .num { display:inline-flex; align-items:center; justify-content:center; gap:4px; }
-.ut-detail .ut-detail-btns:has(> :nth-child(2):last-child) { grid-template-columns:1fr 1fr; }
+.sheet.bottom .ut-detail .ut-detail-btns:has(> :nth-child(2):last-child) { grid-template-columns:1fr 1fr; }
 .ut-detail .ut-detail-btns .btn.danger:last-child { grid-column:-2; }
 .ut-detail .ut-detail-btns .btn.danger .coin { width:13px; height:13px; }
 .ut-detail .astra-grade strong { overflow-wrap:normal; }
@@ -290,7 +316,7 @@
 .ut .ut-hub .astra-club::after { display:none; }
 .ut .ut-hub .astra-club.active-run { border-color:#f9c96b99; }
 .ut .astra-club .club-star {
-  position:absolute; pointer-events:none; bottom:0; right:-5%; z-index:-1;
+  position:absolute; pointer-events:none; bottom:0; right:0; z-index:-1;
   height:96%; width:auto; image-rendering:pixelated;
   filter:drop-shadow(2px 1px 0 #1c121a) drop-shadow(0 0 13px #f5c78544);
 }
@@ -341,7 +367,6 @@
 .screen.ut .ut-top .ut-title { text-transform:uppercase; }
 .fit-compact .ut .ut-hub .astra-club { min-height:157px; padding:14px 13px; gap:5px; }
 .fit-compact .ut .astra-club > .disp { font-size:33px; }
-.fit-compact .ut .astra-club .club-star { right:-4%; }
 .fit-compact .ut .astra-club .club-cta { height:40px; }
 .utc.big.with-attrs .utc-px { height:51.5%; left:54%; }
 .utc.big.has-serial.with-attrs .utc-px { height:47.5%; left:54%; }
@@ -447,3 +472,11 @@
 @media (max-width:360px) {
   .ps-guide [role="group"] button { font-size:10px; padding:0; }
 }
+
+/* Codex (OpenAI) · Keep classic grid art crisp. Let the higher resolution
+   studio photos downsample cleanly on all device pixel ratios. */
+.ut .astra-club .club-star[data-studio],
+.utc .utc-px[data-studio],
+.trial-player[data-studio],
+.trial-bust[data-studio],
+.tc-athlete img[data-studio] { image-rendering:auto; }

@@ -9,7 +9,7 @@ import './pack-reveal.css';
 import './pack-cinema.css';
 import { PackAtmosphere } from './PackAtmosphere';
 import { packSequence } from './pack-sequence';
-import { GoatCrown, Laurel, Pulse, UtCard, UtCardBack } from './CardArt';
+import { GoatCrown, Laurel, Pulse, UtCard, UtCardBack, useCardCover } from './CardArt';
 import { weekLabel } from './editions';
 import { bigWalkout, walkoutClues } from './walkout';
 import { PackArt } from './PackArt';
@@ -69,6 +69,8 @@ export function PackOpening({
   // Claude: the two content-drop promos get their own walkout flourish
   const promoEdition = star?.tier === 'standout' || star?.tier === 'landmark' ? star.tier : null;
   const level = star ? walkoutLevel(star) : 0;
+  // Warm a static photo while the pack is sealed. Never reveal it before the walkout.
+  useCardCover(level ? star?.line : undefined);
   const sequence = packSequence(star?.tier, level);
   // Claude wave 2: the big walkout's clue sequence (era → conference/division → franchise → card)
   const clues = star && level >= 2 && bigWalkout(star) ? walkoutClues(star) : null;

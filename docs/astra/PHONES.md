@@ -2,13 +2,27 @@
 
 Captured by Codex (OpenAI) in the running app, using touch input in Chromium and WebKit, synthetic clubs, and emulated phone sizes. The gallery and pack examples are test data. They do not expose a player's identity, change a balance or record a new pull. These images are cropped only by the app viewport.
 
-[Training Camp](#training-camp) · [Goal camera](#shooting-in-open-play) · [Defense](#play-both-sides) · [Club Season](#club-season) · [Player models](#uniform-details) · [Collection](#collection) · [Packs](#game-changers) · [Owner tools](#owner-preview)
+[Studio cards](#studio-cards) · [Training Camp](#training-camp) · [Goal camera](#shooting-in-open-play) · [Defense](#play-both-sides) · [Club Season](#club-season) · [Player models](#uniform-details) · [Collection](#collection) · [Packs](#game-changers) · [Owner tools](#owner-preview)
 
 ## Finding a mode
 
 Open **?** on Home for the current sport. Tap **Practice offense** or **Practice defense** to go directly to a drill. **My Club** links to Play, Players, Collection and the Store.
 
 <img src="home-soccer.png" alt="Home with a short path to Training Camp between the sport selection and draft modes" width="250"> <img src="how-to-play.jpg" alt="How to Play includes defense and timing tips" width="250"> <img src="how-to-club.jpg" alt="My Club explains Two-way, player trials and card numbers" width="250">
+
+## Studio cards
+
+Open an Ultimate Team card for role advice, its best skills and a comparison with your starters. These captures use WebKit with the network blocked. Online serial numbers will appear when the registry replies. [How the portraits work](PLAYER-VIEW.md#studio-cards-and-the-draft-binder)
+
+<img src="card-nba.png" width="252" alt="Basketball card at 320 pixels"> <img src="card-soccer.png" width="250" alt="Soccer card on a 393 pixel phone"> <img src="card-nfl.png" width="250" alt="Football card on a 430 pixel phone">
+
+The draft binder keeps its own decade frames, stats and values. A close-up uses the player's sport and role to select a pose, jersey and equipment. Historical details use estimates where a source is missing.
+
+<img src="draft-nba.png" width="252" alt="1950s and 1960s NBA player in the draft binder"> <img src="draft-soccer.png" width="250" alt="Goalkeeper with gloves in the soccer binder"> <img src="draft-nfl.png" width="250" alt="St. Louis receiver in the football binder">
+
+The featured starter appears on Matchday. In a pack preview, the featured edition gets the full reveal without creating a live copy.
+
+<img src="matchday.png" width="284" alt="Matchday with a featured power forward"> <img src="walkout.png" width="280" alt="GOAT edition in Pack Studio">
 
 ## Training Camp
 
@@ -18,7 +32,7 @@ Bring a filled Ultimate Team or use a camp squad. Every drill lasts ten attempts
 
 In **Player View → Try in Camp**, test an owned player in a role-specific challenge. Trials leave your starters, balance and record intact. The recap highlights the next thing to try.
 
-<img src="trial-defender.jpg" width="250" alt="Try a center back in a defensive drill"> <img src="trial-court.jpg" width="250" alt="An NBA guard trial with steal, press and switch controls"> <img src="drill-result.jpg" width="250" alt="Eight stops in ten attempts with a tip for the next set">
+<img src="trial-forward.png" width="250" alt="Try a forward in open play or at the penalty spot"> <img src="trial-court.jpg" width="250" alt="An NBA guard trial with steal, press and switch controls"> <img src="drill-result.jpg" width="250" alt="Eight stops in ten attempts with a tip for the next set">
 
 ## Goal view
 
@@ -104,7 +118,7 @@ The issue number is permanent. The second number is the active supply of that ex
 
 Pack Studio previews the reveal locally. This is separate from sending a real gift.
 
-<img alt="Owner's pack library" src="studio.jpg" width="300"> <img alt="GOAT test reveal" src="walkout.jpg" width="300">
+<img alt="Owner's pack library" src="studio.jpg" width="300">
 
 Use **Send gifts** for individual players, a selected group or yourself. The edition filter distinguishes weekly cards, Icons and eligible GOAT seasons. [Owner guide](../ADMIN-STUDIO.md)
 

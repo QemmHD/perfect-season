@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { DraftPhoto } from '../game/pixel/draft-portrait';
+import { useCover } from '../game/pixel/useCover';
 import { primeVersion } from '../engine/data';
 import { RARITY_COLORS, RARITY_NAMES, rarityOf } from '../engine/rarity';
 import { pick } from '../engine/sport';
@@ -105,15 +107,17 @@ export function Jersey({ c1, c2, text }: { c1: string; c2: string; text: string 
 
 // Codex (OpenAI). Render the visible players only, including on the full binder.
 // The fallback and the illustration occupy the same reserved area.
-function DraftPortrait({p}:{p:Player}) {
+function DraftPortrait({p,big}:{p:Player;big?:boolean}) {
   const ref=useRef<HTMLSpanElement>(null);
-  const [src,setSrc]=useState('');
+  const [photo,setPhoto]=useState<DraftPhoto>();
+  const studio=useCover(big && photo ? photo.key : null,()=>photo?.art);
+  const src=studio ?? photo?.src;
   useEffect(()=>{
     let active=true;
     let cancel:(()=>void) | undefined;
     const start=()=>{
       import('../game/pixel/draft-portrait').then(m=>{
-        if(active) cancel=m.requestPortrait(p,setSrc);
+        if(active) cancel=m.requestPortrait(p,setPhoto);
       }).catch(()=>{ /* The jersey is available even offline. */ });
     };
     const observer=typeof IntersectionObserver!=='undefined' ? new IntersectionObserver(([entry])=>{
@@ -126,7 +130,7 @@ function DraftPortrait({p}:{p:Player}) {
     return ()=>{active=false; observer?.disconnect(); cancel?.();};
   },[p]);
   return <span className="tc-athlete" ref={ref} aria-hidden="true">
-    {src ? <img alt="" draggable="false" src={src} /> : <Jersey c1={p.c1} c2={p.c2} text={initials(p.name)} />}
+    {src ? <img alt="" data-studio={studio ? "true" : undefined} draggable="false" src={src} /> : <Jersey c1={p.c1} c2={p.c2} text={initials(p.name)} />}
   </span>;
 }
 
@@ -149,7 +153,7 @@ export function TradingCard({ p, slot, blind, big, tilt = true }: { p: Player; s
       <span className="tc-body">
         <span className="tc-art">
           <span className="tc-pattern" aria-hidden="true" />
-          <DraftPortrait key={p.id + (p.primedFrom?.cellId ?? '')} p={p} />
+          <DraftPortrait big={big} key={p.id + (p.primedFrom?.cellId ?? '')} p={p} />
         </span>
         <span className="tc-plate">
           <b className="tc-name">{name}</b>

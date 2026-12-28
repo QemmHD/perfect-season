@@ -251,7 +251,8 @@ async function detailAt(page, open) {
   for (const where of ['top', 'mid', 'end']) {
     if (where !== 'top') {
       await page.evaluate((where) => {
-        const s = [...document.querySelectorAll('.sheet')].pop();
+        const sheet = [...document.querySelectorAll('.sheet')].pop();
+        const s = sheet.querySelector('.scroll-player') ?? sheet;
         s.scrollTop = where === 'end' ? s.scrollHeight : (s.scrollHeight - s.clientHeight) / 2;
       }, where);
       await settle(page, 250);

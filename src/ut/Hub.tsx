@@ -5,7 +5,7 @@ import { cupStatus } from './cup';
 // leads to the one place that thing lives (Play, Challenges, Club, Store). Card materials and the
 // Archivo / teal / gold look are Codex's clubhouse; nothing here changes state except CLAIM ALL.
 import React from 'react';
-import { portraitUrl, UtCard, GoatCrown } from './CardArt';
+import { portraitUrl, useCardCover, UtCard, GoatCrown } from './CardArt';
 import { byValue } from './pool';
 import { type Lineup, type SquadRating, slotsFor } from './squad';
 import type { UtState } from './state';
@@ -72,7 +72,8 @@ export function Hub(props: {
   const lw = lightningWindow(Date.now());
   const form = h.history.slice(-5);
   const banner = starters[0] ?? props.club[0]?.rc;
-  const star = banner && portraitUrl(banner.line);
+  const cover = useCardCover(banner?.line);
+  const star = cover ?? (banner && portraitUrl(banner.line));
   const squadSummary = rating.complete
     ? rating.ovr + ' OVR · ' + rating.chem + ' CHEM'
     : rating.filled + ' / ' + size + ' SQUAD SPOTS';
@@ -101,7 +102,7 @@ export function Hub(props: {
           onClick={() => props.onGo(run?.view ?? 'play')}
           aria-label={run ? 'Continue ' + MODE_NAME[run.view] + ', ' + run.line : 'Play: choose a mode'}
         >
-          {star && <img className="club-star" src={star} alt="" draggable="false" />}
+          {star && <img className="club-star" data-studio={cover ? "true" : undefined} src={star} alt="" draggable="false" />}
           <span className="club-status">{squadSummary}</span>
           <b className="disp">{run ? MODE_NAME[run.view] : 'MATCHDAY'}</b>
           <small>{run ? run.line : props.sport === 'soccer'

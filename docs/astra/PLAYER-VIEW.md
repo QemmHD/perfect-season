@@ -48,3 +48,13 @@ In isolated Chromium, open **Club → Collection → Owned → an edition → Pl
 ## Checks
 
 Run `npx vitest run src/game/pixel/court3d src/engine/sport-branches.test.ts` and `npx tsc --noEmit`. The tests exercise 192 full-detail projections with and without helmets, both print panels, memory lifetime, all sports' hand positions and the original match path. At 393 × 852 with a 2× display, opening the card, rotating, posing, zooming, removing football headgear and comparing left each imported club unchanged. The images above were taken during those checks.
+
+## Studio cards and the draft binder
+
+Implemented by Codex (OpenAI) on 28 December 2026. [Phone captures](PHONES.md#studio-cards)
+
+- [CardArt](../../src/ut/CardArt.tsx) requests a 320 × 336 static portrait on cards with a layout width of at least 120. The Matchday header, player trial and featured walkout reuse the same pose key. The sealed pack starts warming the featured image before the reveal. Classic art is available immediately. The small club grid uses the original portrait path.
+- [Draft portraits](../../src/game/pixel/draft-portrait.ts) share the draft lookup, color, jersey and pose data already used by [the binder](../../src/ui/Card.tsx). The flip and inspection versions now render at their display size. Scaling up an 84-pixel layer made the image and lettering look soft in WebKit.
+- [useCover](../../src/game/pixel/useCover.ts) holds at most 24 finished PNGs in memory. [cover.ts](../../src/game/pixel/court3d/cover.ts) coalesces requests for a portrait, paints at most one per animation frame and releases its shared scratch renderer after 1.8 seconds idle. This needs no network image API, separate player archive, persistent image cache or per-card game loop. Models disabled, a missing Wasm file or low canvas memory leave the existing fallback available.
+- [CardDetail](../../src/ut/CardDetail.tsx) keeps the tabs and actions outside the scrolling player information. Sticky positioning inside the transformed phone stage could leave the footer 86 pixels too high at 320 or push it below the screen at 430 in WebKit. Changing tabs returns to the start of the new pane. The close, development, favourite and sale actions use their existing handlers.
+- Run `npm run qa:phone -- cards admin` with Chrome. For the additional 375, 320, 440, Classic and blocked-Wasm cases use `PS_QA_CARDS_FULL=1 npm run qa:phone -- cards`. With Playwright and its WebKit browser available, add `PS_QA_WEBKIT=1` to the cards run. The test checks actual image dimensions and input hit targets, opens all three tabs, scrolls to the last row and enters a trial. It compares the disposable club before and after.

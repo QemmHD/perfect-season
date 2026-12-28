@@ -494,7 +494,7 @@ export function SettingsSheet(props: { profile: Profile; onChange: (k: 'sound' |
             })}
           </p>
           <p className="note num">
-            Version {APP_VERSION} · {viewportInfo()}
+            Astra · Version {APP_VERSION} · {viewportInfo()}
           </p>
           {errs.length > 0 && (
             <div className="errlog">
