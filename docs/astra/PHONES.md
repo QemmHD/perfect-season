@@ -1,6 +1,24 @@
 # Perfect Season · Astra on a phone
 
-Captured by Codex (OpenAI) in the running app, using touch input in Chrome, synthetic clubs, and emulated phone sizes. The gallery and pack examples are test data. They do not expose a player's identity, change a balance or record a new pull. These images are cropped only by the app viewport.
+Captured by Codex (OpenAI) in the running app, using touch input in Chromium and WebKit, synthetic clubs, and emulated phone sizes. The gallery and pack examples are test data. They do not expose a player's identity, change a balance or record a new pull. These images are cropped only by the app viewport.
+
+[Training Camp](#training-camp) · [Goal camera](#shooting-in-open-play) · [Defense](#play-both-sides) · [Club Season](#club-season) · [Player models](#uniform-details) · [Collection](#collection) · [Packs](#game-changers) · [Owner tools](#owner-preview)
+
+## Finding a mode
+
+Open **?** on Home for the current sport. Tap **Practice offense** or **Practice defense** to go directly to a drill. **My Club** links to Play, Players, Collection and the Store.
+
+<img src="home-soccer.png" alt="Home with a short path to Training Camp between the sport selection and draft modes" width="250"> <img src="how-to-play.jpg" alt="How to Play includes defense and timing tips" width="250"> <img src="how-to-club.jpg" alt="My Club explains Two-way, player trials and card numbers" width="250">
+
+## Training Camp
+
+Bring a filled Ultimate Team or use a camp squad. Every drill lasts ten attempts. You can restart from the pause menu. [How the drills are scored](DRILLS.md)
+
+<img src="camp-nba.jpg" width="250" alt="Lockdown drill with Ultimate Team selected"> <img src="camp-nfl.jpg" width="204" alt="Third Down on a compact phone"> <img src="camp-soccer.jpg" width="250" alt="Hold the Line and Last Line in soccer">
+
+In **Player View → Try in Camp**, test an owned player in a role-specific challenge. Trials leave your starters, balance and record intact. The recap highlights the next thing to try.
+
+<img src="trial-defender.jpg" width="250" alt="Try a center back in a defensive drill"> <img src="trial-court.jpg" width="250" alt="An NBA guard trial with steal, press and switch controls"> <img src="drill-result.jpg" width="250" alt="Eight stops in ten attempts with a tip for the next set">
 
 ## Goal view
 
@@ -60,6 +78,16 @@ The Play tab opens Club Season. Each fixture moves every club forward. League le
 
 <img alt="A forward pass in open play" src="pitch.jpg" width="250"> <img alt="The final and previous playoff matches decided on penalties" src="final.jpg" width="250"> <img alt="The simulated clean sheets table" src="scoring.jpg" width="250">
 
+## Club Season
+
+From **Ultimate Team → Play → Club Season**, compare the next opponent with your starters, decide who handles defense and see how league leaders change after every round. Open **Stats → Scout roster** to inspect an opponent. [Simulation and form](CLUB-SEASON.md)
+
+<img src="season-nfl-opponent.png" width="236" alt="Opening game against Washington"> <img src="live-nfl-scout.png" width="236" alt="A simulated club's roster, results and record"> <img src="live-soccer-stats.png" width="236" alt="Player club totals after two completed matches">
+
+The following championship paths use controlled results to test full schedules and season completion. Individual match scores reflect the game's short possessions.
+
+<img src="season-nba-stats.png" width="270" alt="Assist leaders after an 82-game schedule"> <img src="season-soccer-champion.png" width="270" alt="League champions after 38 matches and a knockout tournament">
+
 ## Collection
 
 The issue number is permanent. The second number is the active supply of that exact edition. A copy in duplicate storage still counts. Collection rewards do not consume cards.
@@ -77,6 +105,10 @@ The issue number is permanent. The second number is the active supply of that ex
 Pack Studio previews the reveal locally. This is separate from sending a real gift.
 
 <img alt="Owner's pack library" src="studio.jpg" width="300"> <img alt="GOAT test reveal" src="walkout.jpg" width="300">
+
+Use **Send gifts** for individual players, a selected group or yourself. The edition filter distinguishes weekly cards, Icons and eligible GOAT seasons. [Owner guide](../ADMIN-STUDIO.md)
+
+<img alt="Special pack quantities for a basketball gift" src="gift-packs.png" width="290"> <img alt="Choosing an exact basketball card edition" src="gift-cards.png" width="290">
 
 ## Reproduction
 
