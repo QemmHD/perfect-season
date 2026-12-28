@@ -1,5 +1,6 @@
 import { watchCatalog } from './admin/catalog-net';
 import { rememberUtReturn } from './ut/return-view';
+import { rememberSegment } from './ut/nav';
 import { startNumberedSync } from './ut/numbered-sync';
 import { startCloudSaving } from './lib/cloud-save';
 import { clearCheckpoint, readCheckpoint, writeCheckpoint, SAVE_WARNING } from './lib/recovery';
@@ -1292,6 +1293,7 @@ export function App() {
         if (destination === 'attack' || destination === 'defense') openCamp('home', undefined, destination === 'defense');
         else {
           rememberUtReturn(destination);
+          rememberSegment(destination);
           openUltimate();
         }
       }} />}

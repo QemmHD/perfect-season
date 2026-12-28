@@ -49,13 +49,19 @@ try {
         for (let rep=1; rep<=count; rep++) {
           const live = active.filter({hasText:'REP '+rep+'/10'});
           await live.waitFor();
-          if (rep===1) await snap(id);
           if (id==='saves') {
             await live.locator(rep%2 ? '.ps-ctl-a' : '.ps-ctl-b').tap();
           } else {
             if (sport==='nfl') await live.locator('.ps-ctl-a').tap();
             if (rep===1) await live.locator('.ps-ctl-b').tap();
             await page.keyboard.down('j');
+          }
+          // On a busy device a full-frame screenshot can outlast the run-up.
+          // Feed the real pointer input before recording the presentation.
+          if (rep===1) {
+            const labels = await turn.locator('.ps-bug-team i').evaluateAll(els=>els.map(e=>[e.clientWidth,e.scrollWidth]));
+            for (const [w,content] of labels) assert.ok(w>=content,'clipped drill score label');
+            await snap(id);
           }
           await live.waitFor({state:'detached',timeout:120000});
           await page.keyboard.up('j');

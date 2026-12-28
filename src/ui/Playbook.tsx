@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { pick, SPORT, SPORT_LABEL } from '../engine/sport';
 import { ArrowMark, DrillMark } from '../evolution/Marks';
+import { IconBook, IconClub, IconSquad, IconStore } from '../ut/icons';
 import { matchdayArt } from './MatchdayArt';
 import { Sheet } from './common';
 
@@ -50,19 +51,19 @@ export function Playbook({ onClose, go, children, starter }: {
           <p className="note">Change the camera and player models in Settings. Choose Wide for more space or Close for a tighter view.</p>
         </div>}
         {page==='My club' && <div className="guide-club">
-          {!starter && <Play tip="Build your first squad" action="Open Ultimate Team" go={()=>jump('hub')}>
+          {!starter && <Play icon={<IconSquad/>} tip="Build your first squad" action="Open Ultimate Team" go={()=>jump('hub')}>
             Start with the free starter pack, then use Squad to set your lineup.
           </Play>}
           <Play tip="Play both sides" defense action="Browse modes" go={()=>jump('play')}>
             Set Solo defense to <b>Two-way</b> to defend between attacks. Start a Club Season for a full {pick({nba:'82-game',nfl:'17-game',soccer:'38-match'})} schedule with standings and form.
           </Play>
-          <Play tip="Try a player" action="Open players" go={()=>jump('club')}>
+          <Play icon={<IconClub/>} tip="Try a player" action="Open players" go={()=>jump('club')}>
             Tap an owned card and choose <b>Player view → Try in Camp</b>. Test their moves without spending coins or changing the lineup.
           </Play>
-          <Play tip="Collect editions" action="View collection" go={()=>jump('gallery')}>
+          <Play icon={<IconBook/>} tip="Collect editions" action="View collection" go={()=>jump('gallery')}>
             Claim set rewards and find missing cards. On numbered cards, <b>12/32</b> means copy 12 with 32 still in circulation. Retiring a copy lowers the total. Your number stays yours.
           </Play>
-          <Play tip="Choose a pack" action="Visit the store" go={()=>jump('store')}>
+          <Play icon={<IconStore/>} tip="Choose a pack" action="Visit the store" go={()=>jump('store')}>
             <b>Lockdown</b> adds defenders daily. <b>Prime Time</b> features a special card each week. Check the odds before spending coins.
           </Play>
         </div>}
@@ -73,11 +74,11 @@ export function Playbook({ onClose, go, children, starter }: {
   </Sheet>;
 }
 
-function Play({ tip, action, children, defense, go }: {
-  tip:string; action:string; children:React.ReactNode; defense?:boolean; go:()=>void;
+function Play({ icon, tip, action, children, defense, go }: {
+  icon?:React.ReactNode; tip:string; action:string; children:React.ReactNode; defense?:boolean; go:()=>void;
 }) {
   return <section>
-    <h3 className="disp"><DrillMark drill={defense ? 'defend' : pick({nba:'shoot',nfl:'run',soccer:'break'} as const)}/>{tip}</h3>
+    <h3 className="disp">{icon ?? <DrillMark drill={defense ? 'defend' : pick({nba:'shoot',nfl:'run',soccer:'break'} as const)}/>}{tip}</h3>
     <p>{children}</p>
     <button onClick={go}>{action}<ArrowMark/></button>
   </section>;

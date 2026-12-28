@@ -85,7 +85,8 @@
   .stop-turn .ps-bug-per em { font-size: 10px; }
   .stop-turn .ps-bug-per small, .stop-turn .ps-ctl-c { font-size: 8px; }
   .stop-turn .ps-ctl-b { font-size: 10px; }
-  .stop-turn .ps-bug-team > i { max-width: 26px; }
+  .stop-turn .ps-bug-team { gap: 3px; padding-inline: 6px; }
+  .stop-turn .ps-bug-team > i { font-size: 9px; letter-spacing: .2px; max-width: 30px; }
 }
 @media (prefers-reduced-motion: reduce) { .stop-ribbon { animation: none; } }
 .stop-turn .ps-hud-sheet-items { gap: 6px; }
