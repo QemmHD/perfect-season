@@ -302,14 +302,26 @@ export function giftEvent(
   );
 }
 
-/** Send a gift; resolves to how many relays took it (0: it didn't go out). */
+// Codex (OpenAI). A relay timeout leaves the original in the reconnect outbox.
+// A retry must reuse the entire signed event, including its clock, random
+// recipients, recipes and GOAT voucher identity, even after the roster changes.
+export function prepareGift(
+  sk: Uint8Array,
+  to: string[] | "all",
+  g: GiftContent,
+) {
+  const id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  const event = giftEvent(sk, to, g, id);
+  return () => pool.publish(event);
+}
+
+/** Send a gift once. Zero means no acknowledgement arrived in time. */
 export async function sendGift(
   sk: Uint8Array,
   to: string[] | "all",
   g: GiftContent,
 ): Promise<number> {
-  const id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  return pool.publish(giftEvent(sk, to, g, id));
+  return prepareGift(sk, to, g)();
 }
 
 /** Gifts for this player (and for everyone) from the last two weeks, and new ones as they come. */
