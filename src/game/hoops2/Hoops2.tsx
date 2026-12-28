@@ -39,6 +39,7 @@ import './held.css';
 import { reducedMotion } from '../../ui/motion';
 import { type Attrs, loadAttrs } from '../attrs';
 import { freeCanvas } from '../pixel/body';
+import { drawGate } from '../pixel/ready';
 import type { CourtTheme } from '../pixel/court';
 import type { Progress, RivalLive } from '../progress';
 import { frameAt, Recorder, type Replay, REPLAY_AFTER, REPLAY_BEFORE, REPLAY_SPEED, replayTime, REPLAYS_IN_AUTOPLAY } from '../replay';
@@ -270,6 +271,10 @@ export function Hoops2({
     };
   }, []);
   const possRef = useRef<Possession | null>(null);
+  // Codex (OpenAI). Show the actual opening five during the pre-tip beat.
+  // Only possRef can receive a command, run a step or book a result.
+  const opening = useRef<Possession | null>(null);
+  const [floorVisible, setFloorVisible] = useState(false);
   /** when the last possession ended (the held arena's whistle), for the flow probe */
   const whistleAt = useRef<number | null>(null);
   const tipAt = useRef<number | null>(null);
@@ -363,16 +368,22 @@ export function Hoops2({
     if (!reducedMotion()) fxRef.current.shake = Math.max(fxRef.current.shake, px);
   };
 
+  const preparePlay = (g: HoopsGame) => {
+    const p = startPossession(g);
+    if (practice) practiceStart(p, practice.drill, practice.leadId);
+    return p;
+  };
+
   const next = (g: HoopsGame) => {
     touch.clear();
     shotTouch.clear();
     calling.current = false;
     setCallOpen(false);
-    possRef.current = startPossession(g);
+    possRef.current = opening.current ?? preparePlay(g);
+    opening.current = null;
     tipAt.current = performance.now();
     // the Clutch possessions: the camera sits 6% tighter (V2 B.0.4; not with reduced motion)
     renderer.clutch = g.done >= g.total - CLUTCH;
-    if (practice) practiceStart(possRef.current, practice.drill, practice.leadId);
     boxRef.current.begin(possRef.current, 'us');
     badgeShown.current = false;
     const pl = pilotRef.current;
@@ -422,8 +433,19 @@ export function Hoops2({
       // the opponent curtain, then the tip-off (a tap skips it)
       setCurtain(true);
       all.set(() => tipOff(game), Math.max(0, Math.min(CURTAIN_MS, CURTAIN_MS - (performance.now() - roundAt))));
-    } else all.set(() => next(game), 700);
+    } else {
+      opening.current = preparePlay(game);
+      const begin = () => {
+        // The renderer uses the same bounded gate and retains its offline
+        // fallback. Never spend the shot clock waiting for the first image.
+        if (drawGate('nba')) next(game);
+        else all.set(begin, 40);
+      };
+      if (practice) begin();
+      else all.set(begin, 700);
+    }
     return () => {
+      opening.current = null;
       all.clear();
       crowd.stop(0.6);
     };
@@ -765,6 +787,7 @@ export function Hoops2({
     let raf = 0;
     let last = performance.now();
     let acc = 0;
+    let painted = false;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
       if (away.current) { last = now; acc = 0; return; }
@@ -798,8 +821,14 @@ export function Hoops2({
       if (pausedRef.current) {
         last = now;
         releaseClock.current = null;
-        const c = resized && p ? canvas.getContext('2d') : null;
-        if (c && p) renderer.draw(c, p, now / 1000, fxRef.current);
+        const still = p ?? opening.current;
+        if (still && (resized || !painted) && drawGate('nba')) {
+          const c = canvas.getContext('2d');
+          if (c) {
+            renderer.draw(c, still, now / 1000, fxRef.current);
+            if (!painted) { painted = true; setFloorVisible(true); }
+          }
+        }
         return;
       }
       const real = now / 1000;
@@ -914,7 +943,13 @@ export function Hoops2({
               real,
               fx
             );
-        } else if (p) renderer.draw(ctx, p, real, fx);
+        } else {
+          const view = p ?? opening.current;
+          if (view && (painted || drawGate('nba'))) {
+            renderer.draw(ctx, view, real, fx);
+            if (!painted) { painted = true; setFloorVisible(true); }
+          }
+        }
       } catch (e) {
         console.error('[draw]', e);
         logError('hoops draw', e);
@@ -1197,7 +1232,7 @@ export function Hoops2({
               sub={g.over ? undefined : Math.min(g.done + 1, g.total) + '/' + g.total}
               clockRef={clockRef}
               progress={g.done / g.total}
-              phase={qaPhase ?? (!g.over && g.done >= g.total - CLUTCH ? 'clutch' : 'normal')}
+              phase={qaPhase ?? (!practice?.target && !g.over && g.done >= g.total - CLUTCH ? 'clutch' : 'normal')}
               youColor={teamColor(ourKit)}
               rivalColor={teamColor(theirKit)}
               aside={!autoplayHook && !practice && <PlayReadout readout={lastReadout} live={!between && !g.over} resetKey={g.done} icon />}
@@ -1213,7 +1248,7 @@ export function Hoops2({
             <small>TAP TO SKIP</small>
           </button>
         )}
-        {!attrs && <div className="fg-loading">Taking the floor…</div>}
+        {!floorVisible && <div className="fg-loading hg2-warmup" role="status">Taking the floor…</div>}
         {playing && (
           <HoopsControls
             ctx={ctx}

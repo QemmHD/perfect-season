@@ -85,6 +85,20 @@ async function run(sport, [width,height,insets]) {
     const stopped = await sample(page,sport);
     await lens.waitFor();
     await models.waitFor();
+    // Codex (OpenAI). Check the six-letter title over the live score on
+    // the same phone sizes without changing a result, seed or clock.
+    if (sport === 'nba') {
+      await page.evaluate(()=>window.__hg2.phase('clutch'));
+      const bug=page.locator('.ps-bug.ph-clutch');
+      await bug.waitFor({state:'attached'});
+      const spacing=await bug.evaluate(el=>{
+        const rect=selector=>el.querySelector(selector).getBoundingClientRect();
+        const title=rect('.ps-bug-per em'),clock=rect('.ps-bug-clock');
+        return [title.left-rect('.t-you b').right,clock.left-title.right,rect('.t-riv b').left-clock.right];
+      });
+      assert.ok(spacing.every(space=>space>=2),id+' clutch label crowds a score '+spacing);
+      await page.evaluate(()=>window.__hg2.phase(null));
+    }
     const choose = async (group,name) => {
       const btn = group.getByRole('button',{name,exact:true});
       await btn.tap();

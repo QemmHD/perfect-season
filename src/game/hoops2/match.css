@@ -43,3 +43,26 @@
   width: 20px;
   height: 18px;
 }
+
+/* Codex (OpenAI). A wide CLUTCH title and the live timer need their own
+ * column even when the team scores reach double digits on short phones. */
+.hg2-nba .ps-bug.ph-clutch {
+  grid-template-columns: 1fr 84px 1fr;
+}
+.hg2-nba .ps-bug.ph-clutch .ps-bug-per em {
+  font-size: 10px;
+  letter-spacing: .1px;
+}
+.hg2-nba .ps-bug.ph-clutch .ps-bug-team {
+  gap: 3px;
+  padding-inline: 6px;
+}
+.hg2-nba .ps-bug.ph-clutch .ps-bug-team i {
+  font-size: 9px;
+  letter-spacing: .2px;
+}
+.hg2-nba .hg2-warmup {
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 38%, #14324c, #060f1c 68%);
+  color: #d5ecef;
+}
