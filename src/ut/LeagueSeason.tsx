@@ -86,91 +86,93 @@ export function LeagueSeasonView({
     }, [pool, s]);
   if (!s || creating)
     return (
-      <div ref={pageRef} className="page hq-page league-page">
-        <header className="league-banner">
+      <div className="page league-page ut-docked">
+        <div ref={pageRef} className="page hq-page">
+          <header className="league-banner">
+            <div>
+              <span className="eyebrow">YOUR SQUAD · SEASON {String((s?.number ?? 0)+1).padStart(2,'0')}</span>
+              <h2 className="disp">CHASE THE<br/><em>TITLE.</em></h2>
+            </div>
+            <CupTrophy kind="open" size={95} />
+          </header>
+          <div className="league-facts">
+            <span>
+              <b className="disp num">{total}</b>
+              <i>{unit.toUpperCase()}</i>
+            </span>
+            <span>
+              <b className="disp num">{clubCount}</b>
+              <i>CLUBS</i>
+            </span>
+            <span>
+              <b className="disp num">8</b>
+              <i>QUALIFY</i>
+            </span>
+          </div>
           <div>
-            <span className="eyebrow">YOUR SQUAD · SEASON {String((s?.number ?? 0)+1).padStart(2,'0')}</span>
-            <h2 className="disp">CHASE THE<br/><em>TITLE.</em></h2>
+            <span className="eyebrow">STARTING DIFFICULTY</span>
+            <div
+              className="utb-levels"
+              role="radiogroup"
+              aria-label="Season difficulty"
+            >
+              {LEVELS.map((l) => (
+                <button
+                  key={l}
+                  role="radio"
+                  aria-checked={l === level}
+                  className={'utb-level' + (l === level ? ' on' : '')}
+                  onClick={() => setLevel(l)}
+                >
+                  {LEVEL_NAME[l]}
+                </button>
+              ))}
+            </div>
+            <p role="status" className="league-difficulty">{difficultyGuide[level]}</p>
           </div>
-          <CupTrophy kind="open" size={95} />
-        </header>
-        <div className="league-facts">
-          <span>
-            <b className="disp num">{total}</b>
-            <i>{unit.toUpperCase()}</i>
-          </span>
-          <span>
-            <b className="disp num">{clubCount}</b>
-            <i>CLUBS</i>
-          </span>
-          <span>
-            <b className="disp num">8</b>
-            <i>QUALIFY</i>
-          </span>
-        </div>
-        <div>
-          <span className="eyebrow">STARTING DIFFICULTY</span>
-          <div
-            className="utb-levels"
-            role="radiogroup"
-            aria-label="Season difficulty"
-          >
-            {LEVELS.map((l) => (
-              <button
-                key={l}
-                role="radio"
-                aria-checked={l === level}
-                className={'utb-level' + (l === level ? ' on' : '')}
-                onClick={() => setLevel(l)}
-              >
-                {LEVEL_NAME[l]}
-              </button>
-            ))}
+          <div className="hq-panel league-how">
+            <span className="eyebrow">HOW IT WORKS</span>
+            <p>
+              {soccer
+                ? 'Play home and away. Draws go to penalties. The top eight play three knockout rounds.'
+                : hoops
+                  ? 'Finish in the top eight, then win three best-of-seven series for the title.'
+                  : 'Finish in the top eight, then win three single-elimination games for the title.'}
+            </p>
+            <p>
+              Your rivals play each other and adapt to results after each {contest}. Your cards keep their ratings.
+            </p>
           </div>
-          <p role="status" className="league-difficulty">{difficultyGuide[level]}</p>
-        </div>
-        <div className="hq-panel league-how">
-          <span className="eyebrow">HOW IT WORKS</span>
-          <p>
-            {soccer
-              ? 'Play home and away. Draws go to penalties. The top eight play three knockout rounds.'
-              : hoops
-                ? 'Finish in the top eight, then win three best-of-seven series for the title.'
-                : 'Finish in the top eight, then win three single-elimination games for the title.'}
-          </p>
-          <p>
-            Your rivals play each other and adapt to results after each {contest}. Your cards keep their ratings.
-          </p>
         </div>
         <div className="ut-cta-bar league-start">
-        <button
-          className="btn primary"
-          onClick={() => {
-            if (!ready) {
-              onSquad();
-              return;
-            }
-            setCreating(false);
-            setTab('Season');
-            setSelected(0);
-            setMetric(0);
-            setShowRest(false);
-            setShowPast(false);
-            onStart(level);
-          }}
-        >
-          {ready
-            ? s
-              ? 'START NEXT SEASON'
-              : 'START SEASON'
-            : 'COMPLETE YOUR SQUAD'}{' '}
-          <HQArrow />
-        </button>
-        {s && (
-          <button className="btn" onClick={() => setCreating(false)}>
-            BACK TO SEASON RESULTS
+          <button
+            className="btn primary"
+            onClick={() => {
+              if (!ready) {
+                onSquad();
+                return;
+              }
+              setCreating(false);
+              setTab('Season');
+              setSelected(0);
+              setMetric(0);
+              setShowRest(false);
+              setShowPast(false);
+              onStart(level);
+            }}
+          >
+            {ready
+              ? s
+                ? 'START NEXT SEASON'
+                : 'START SEASON'
+              : 'COMPLETE YOUR SQUAD'}{' '}
+            <HQArrow />
           </button>
-        )}
+          {s && (
+            <button className="btn" onClick={() => setCreating(false)}>
+              BACK TO SEASON RESULTS
+            </button>
+          )}
         </div>
       </div>
     );
