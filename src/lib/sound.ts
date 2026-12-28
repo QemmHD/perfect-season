@@ -1079,7 +1079,7 @@ function unlock(event: Event) {
   if (ctx && ctx.state === 'running' && loadStarted) return;
   // A failed startup can still register this listener. Retry is about to
   // reload the page, so leave the audio queue for the first in-game tap.
-  if (event.target instanceof Element && event.target.closest('#boot-retry')) return;
+  if (typeof Element !== 'undefined' && event.target instanceof Element && event.target.closest('#boot-retry')) return;
   const c = ac();
   if (!c) return;
   try {
