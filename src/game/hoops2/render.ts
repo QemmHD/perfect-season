@@ -776,8 +776,8 @@ export class HoopsRenderer {
     // sweat, sparks and confetti
     fx.juice?.draw(ctx);
     // the shot meter and the contest on the shooter
-    if (!this.defense) this.drawMeter(ctx, p, real, headOf);
-    else if ((p.meter || p.finish) && p.handler !== null) {
+    const meter = this.defense ? undefined : this.drawMeter(ctx, p, real, headOf);
+    if (this.defense && (p.meter || p.finish) && p.handler !== null) {
       const head = headOf[p.handler];
       const live = contestOf(p, p.bodies[p.handler]);
       const grade = p.finish ? live : closeoutCap(live, p.meter?.room);
@@ -839,10 +839,13 @@ export class HoopsRenderer {
     const area = {
       top: this.box.hudBottom ?? this.box.safeTop,
       bottom: this.box.safeBottom || this.H,
+      ball, rim: this.at(RIM.cx, RIM.cz, RIM_H), meter,
+      previous: dtb < 0.1 ? this.previousLabels : undefined,
       heads: [...Object.values(headOf), ...this.wingMarks.map(m => ({x:m.x,y:m.y-7}))],
       width: (text: string) => Math.ceil(ctx.measureText(text).width) + 14,
     };
-    for (const q of layoutLabels(this.chips, this.W, this.H, area)) drawChip(ctx, q);
+    this.previousLabels = layoutLabels(this.chips, this.W, this.H, area);
+    for (const q of this.previousLabels) drawChip(ctx, q);
     ctx.restore();
     // the crowd on its feet: a warm pulse from the stands
     if (fx.crowd > 0.05) {
@@ -856,6 +859,7 @@ export class HoopsRenderer {
     this.surface.frame(paintStart, performance.now());
   }
 
+  private previousLabels: ReturnType<typeof layoutLabels> = [];
   private drawMeter(ctx: CanvasRenderingContext2D, p: Possession, real: number, heads: Record<number, { x: number; y: number; right: number }>) {
     const ms = this.replay ? null : meterView(p, real, this.meterShown);
     this.meterShown = ms;
@@ -945,6 +949,9 @@ export class HoopsRenderer {
       this.chip(CONTEST_TEXT[shot.contest], head.x, cy - R - th - 35, CONTEST_COLOR[shot.contest], 5);
       this.chip(text, head.x, cy - R - th - 18, shot.greened ? '#3ef07a' : '#ffd35a', 6);
     }
+    // Bound the arch, cursor and fixed target, independent of meter progress.
+    const outer = R + th / 2 + 4;
+    return { left: cx - outer, right: cx + outer, top: cy - outer, bottom: cy };
   }
 }
 
