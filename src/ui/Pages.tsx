@@ -179,7 +179,7 @@ export function HomePage(props: {
         </div>
         <div className="evo-home-actions">
           {props.checkpoint && <button className="continue-card" onClick={props.onResume} aria-label="Continue saved run"><span className="continue-orbit" aria-hidden="true"><ArrowMark/></span><span><small className="eyebrow">YOUR RUN IS WAITING</small><b className="disp">PICK UP THE LEGACY</b><em>{props.checkpoint.screen === 'draft' ? props.checkpoint.count + '/' + ROUNDS + ' drafted' : props.checkpoint.wins + ' wins · ' + (props.checkpoint.screen === 'playoffs' ? pick({ nba: 'Playoffs', nfl: 'Playoffs', soccer: 'Cup' }) : 'Season')} · {props.checkpoint.mode}</em></span><i>›</i></button>}
-          <button className="training-entry" onClick={props.onTraining}><span className="training-crosshair" aria-hidden="true"><DrillMark drill="shoot"/></span><span><b className="disp">TRAINING CAMP</b><small>{pick({ nba: 'Shoot, drive & play defense', nfl: 'Pass, rush & stop a drive', soccer: 'Score, defend & save penalties' })}</small></span><i><ArrowMark/></i></button>
+          <button className="training-entry" onClick={props.onTraining}><span className="training-crosshair" aria-hidden="true"><DrillMark drill={pick({ nba: 'shoot', nfl: 'run', soccer: 'break' } as const)}/></span><span><b className="disp">TRAINING CAMP</b><small>{pick({ nba: 'Shoot, drive & play defense', nfl: 'Pass, rush & stop a drive', soccer: 'Score, defend & save penalties' })}</small></span><i><ArrowMark/></i></button>
         </div>
         <div className="modes" role="group" aria-label="Game mode">
           {MODES.map((m) => (
