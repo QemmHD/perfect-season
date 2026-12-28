@@ -27,10 +27,10 @@ function randomInt(n: number): number {
   } while (v >= limit);
   return v % n;
 }
-async function database(path: string, body?: unknown) {
+async function database(path: string, body?: unknown, exact = false) {
   const r = await fetch(Deno.env.get('SUPABASE_URL') + '/rest/v1/' + path, {
     method: body ? 'POST' : 'GET',
-    headers: { apikey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, Authorization: 'Bearer ' + Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, 'Content-Type': 'application/json' },
+    headers: { apikey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, Authorization: 'Bearer ' + Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, 'Content-Type': 'application/json', ...(exact ? { Prefer: 'count=exact' } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
   if (!r.ok) {
@@ -40,7 +40,66 @@ async function database(path: string, body?: unknown) {
       throw new RefusedCopy();
     throw new Error(problem.message?.includes('limit reached') ? problem.message : 'The card registry is unavailable. Your pack can be retried.');
   }
-  return r.json();
+  const data = await r.json();
+  if (exact) {
+    // A partial PostgREST response cannot confirm that a UID was absent.
+    const n = Array.isArray(data) ? data.length : -1;
+    const expected = n === 0 ? '*/0' : '0-' + (n - 1) + '/' + n;
+    if (n < 0 || r.status !== 200 || r.headers.get('content-range') !== expected)
+      throw Error('Incomplete receipt lookup');
+  }
+  return data;
+}
+// Codex (OpenAI). An interrupted v1 reply can leave a real issue behind
+// after the printed grade fell under 90. This route can only SELECT. A
+// missing row must never create an issue or authorize a pack.
+async function lookup(actor: string, p: { v?: number; namespace?: string; sport?: string; copies?: unknown[] }) {
+  const { namespace, sport, copies } = p;
+  if (p.v !== 2 || (sport !== 'nba' && sport !== 'nfl') ||
+      typeof namespace !== 'string' || !/^[a-z0-9]{0,16}$/.test(namespace) ||
+      !Array.isArray(copies) || !copies.length || copies.length > 25 ||
+      Object.keys(p).some(k => !['v', 'op', 'namespace', 'sport', 'copies'].includes(k)))
+    return answer({ error: 'Invalid receipt lookup' }, 400);
+
+  const old: Thresholds = numbered[sport];
+  const wanted = new Map<string, string>();
+  for (const item of copies) {
+    const c = item as { uid?: unknown; cardId?: unknown; level?: unknown };
+    if (!c || typeof c.uid !== 'string' || !c.uid || c.uid.length > 200 || /[\u0000-\u001f]/.test(c.uid) ||
+        typeof c.cardId !== 'string' || !cardKey(sport, c.cardId) || !Object.prototype.hasOwnProperty.call(old, c.cardId) ||
+        /^\w+:(goat|spotlight):/.test(c.cardId) || typeof c.level !== 'number' || !Number.isInteger(c.level) ||
+        c.level < old[c.cardId] || c.level > 5 || wanted.has(c.uid) ||
+        Object.keys(c).some(k => !['uid', 'cardId', 'level'].includes(k))) throw new RefusedCopy();
+    wanted.set(c.uid, c.cardId);
+  }
+  // The signed actor is the only source of identity. A single FK embed
+  // gives the copy and its circulation snapshot in the same transaction.
+  const params = new URLSearchParams({
+    select: 'actor,namespace,sport,copy_uid,card_id,serial,request_id,retired_at,ps_card_totals(total,active_total,revision)',
+    actor: 'eq.' + actor, namespace: 'eq.' + namespace, sport: 'eq.' + sport,
+    copy_uid: 'in.(' + Array.from(wanted.keys(), uid => JSON.stringify(uid)).join(',') + ')',
+  });
+  const rows = await database('ps_card_copies?' + params, undefined, true);
+  const receipts = new Map<string, object>();
+  for (const row of rows) {
+    const totals = row?.ps_card_totals;
+    if (row?.actor !== actor || row.namespace !== namespace || row.sport !== sport ||
+        !wanted.has(row.copy_uid) || receipts.has(row.copy_uid) ||
+        !Number.isSafeInteger(row.serial) || row.serial < 1 || typeof row.request_id !== 'string' || !row.request_id ||
+        !(row.retired_at === null || (typeof row.retired_at === 'string' && Number.isFinite(Date.parse(row.retired_at)))) ||
+        !Number.isSafeInteger(totals?.total) || totals.total < row.serial ||
+        !Number.isSafeInteger(totals.active_total) || totals.active_total < (row.retired_at === null ? 1 : 0) ||
+        totals.active_total > totals.total || !Number.isSafeInteger(totals.revision) || totals.revision < 1)
+      throw Error('Invalid receipt result');
+    if (row.card_id !== wanted.get(row.copy_uid)) throw new RefusedCopy();
+    receipts.set(row.copy_uid, {
+      uid: row.copy_uid, cardId: row.card_id, found: true, retired: row.retired_at !== null,
+      mint: { serial: row.serial, totalAtPull: totals.total, activeAtPull: totals.active_total, requestId: row.request_id, namespace },
+      active: totals.active_total, revision: totals.revision,
+    });
+  }
+  const lookups = Array.from(wanted, ([uid, cardId]) => receipts.get(uid) ?? { uid, cardId, found: false });
+  return answer({ actor, namespace, sport, lookups });
 }
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers });
@@ -71,6 +130,7 @@ Deno.serve(async (req: Request) => {
     )
       return answer({ error: 'Invalid player signature' }, 401);
     const p = JSON.parse(event.content);
+    if (p.op === 'lookup') return await lookup(event.pubkey, p);
     if (p.op === 'copies') {
       const sport = p.sport;
       if ((p.v !== 1 && p.v !== 2) || !registrySport(sport) || (p.v === 1 && sport === 'soccer') ||

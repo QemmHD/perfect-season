@@ -149,3 +149,39 @@ export async function syncCopies(sport: UtSport, copies: CopyRequest[], namespac
   const result = await request('', { event: sign(27235, [['u', REGISTRY_URL], ['method', 'POST']], content) });
   return readReplies(result.copies, copies, namespace);
 }
+
+/** Read-only reconciliation of a v1 issue. An explicit miss has the same
+ * identity as the query. An incomplete response can never count as a miss. */
+export type ReceiptResult = (CopyReply & { found: true }) | { uid: string; cardId: string; found: false };
+
+export function readLookups(
+  data: { actor?: unknown; namespace?: unknown; sport?: unknown; lookups?: unknown },
+  items: CopyRequest[], actor: string, namespace: string, sport: UtSport,
+): ReceiptResult[] {
+  const rows = data?.lookups;
+  if (data?.actor !== actor || data?.namespace !== namespace || data?.sport !== sport ||
+      !Array.isArray(rows) || rows.length !== items.length) throw Error('Incomplete receipt lookup');
+  return rows.map((row, i) => {
+    const { uid, cardId, level } = items[i];
+    if (row?.uid !== uid || row.cardId !== cardId || typeof row.found !== 'boolean')
+      throw Error('Mismatched receipt lookup');
+    if (!row.found) {
+      if (Object.keys(row).some(k => !['uid', 'cardId', 'found'].includes(k))) throw Error('Invalid receipt absence');
+      return { uid, cardId, found: false };
+    }
+    // This query never asks for a retirement, even for an already sold
+    // copy. The ordinary queue handles a live recovered receipt later.
+    const [copy] = readReplies([row], [{ uid, cardId, level }], namespace);
+    if (!copy.retired && !copy.active) throw Error('Invalid receipt circulation');
+    return { ...copy, found: true };
+  });
+}
+
+export async function lookupReceipts(sport: UtSport, items: CopyRequest[], namespace: string): Promise<ReceiptResult[]> {
+  if (TEST_PAGE || import.meta.env.MODE === 'artifact') throw Error('Receipts unavailable in preview');
+  const copies = items.map(({ uid, cardId, level }) => ({ uid, cardId, level }));
+  const content = JSON.stringify({ v: 2, op: 'lookup', sport, namespace, copies });
+  const event = sign(27235, [['u', REGISTRY_URL], ['method', 'POST']], content);
+  const result = await request('', { event });
+  return readLookups(result, copies, event.pubkey, namespace, sport);
+}
