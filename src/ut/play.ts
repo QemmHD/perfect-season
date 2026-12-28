@@ -40,6 +40,11 @@ export interface UtMatchResult {
 
 export type PlaySquad = (req: UtMatchRequest) => void;
 
+/** Solo quits arrive through onQuit. Online soccer sends the forfeiting side through onFinish. */
+export function quitByUs(ff?: 'us' | 'them' | null, soloQuit = false): boolean {
+  return soloQuit || ff === 'us';
+}
+
 /** What a played card earns: per game, and on top for a win. 700 XP takes a card to level 5. */
 export const XP_PER_GAME = 40;
 export const XP_FOR_WIN = 20;

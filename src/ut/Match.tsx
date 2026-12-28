@@ -68,7 +68,7 @@ import { packName } from './packs';
 import { eventRung } from './events';
 import { circuitRung } from './circuit';
 import { hqOf } from './progression';
-import { decide, PAID_GAMES_A_DAY, settle, type UtMatchRequest } from './play';
+import { decide, PAID_GAMES_A_DAY, quitByUs, settle, type UtMatchRequest } from './play';
 import { byValue, getPool, type Pool } from './pool';
 import { weekOf } from './sbc';
 import {
@@ -700,11 +700,13 @@ export default function UtMatch(props: {
     how: 'played' | 'sim',
     pens?: Pens,
     ff?: 'us' | 'them',
-    quit?: boolean,
+    soloQuit?: boolean,
   ) => {
     if (done.current || !setup || !pool) return;
     done.current = true;
-    bankActivity('ut:' + req.id, quit || ff === 'us' ? 'forfeit' : 'complete');
+    // Codex (OpenAI): use one decision for playtime, rewards, Evolution and the result screen.
+    const quit = quitByUs(ff, soloQuit);
+    bankActivity('ut:' + req.id, quit ? 'forfeit' : 'complete');
     const s = setup;
     // two squads exactly as good: a coin both phones read the same way off the match
     const coin = () => {
