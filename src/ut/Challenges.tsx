@@ -1,7 +1,7 @@
 // Squad Building Challenges: the day's, the week's and the repeatables. Put cards in, watch each
 // requirement tick and the team overall move as you go, and trade them in for the reward.
 import React, { useEffect, useMemo, useState } from 'react';
-import { pickFor, SPORT } from '../engine/sport';
+import { SPORT } from '../engine/sport';
 import { sfx } from '../lib/sound';
 import { Sheet } from '../ui/common';
 import { UtCard } from './CardArt';
@@ -163,7 +163,7 @@ function SbcSheet({ s, club, onClose, onSubmit, onToast }: { s: Sbc; club: ClubC
   const team = teamNeed(cards.map((c) => c.rc.ovr), s.size, teamReq?.ovr ?? 0);
   const left = s.size - cards.length;
   const fill = () => {
-    // never the cards that play: the starters and the first three off the bench (a football squad's all of them)
+    // Every occupied slot can play, including both end-of-bench reserves.
     // Claude (packs-1): each copy's mint goes along, so a numbered card is never auto-filled
     const spare = club.filter((c) => !playsIn(SPORT, c.slot)).map((c) => ({ ...c, mint: c.oc.mint }));
     const got = autoFill(s, spare);
@@ -172,7 +172,7 @@ function SbcSheet({ s, club, onClose, onSubmit, onToast }: { s: Sbc; club: ClubC
       onToast(
         guardBlocked(s, spare)
           ? 'Auto-fill never trades special, numbered or high-value cards. Put those in by hand.'
-          : 'Not enough cards outside your ' + pickFor(SPORT, { nba: 'starters and first three off the bench', nfl: 'squad', soccer: 'squad' }) + ' meet all of this yet.'
+          : 'You need more eligible cards outside your active squad.'
       );
       return;
     }

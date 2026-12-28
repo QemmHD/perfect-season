@@ -2,7 +2,7 @@
    (src/shell/DangerZone.tsx, audit M8). Styled apart from the rest of Settings: a red-tinted plate
    with a bevel and a warning rim. Design px in the 390 frame; every control is at least 44 tall. */
 
-.danger {
+section.danger {
   display: flex;
   flex-direction: column;
   gap: 8px;

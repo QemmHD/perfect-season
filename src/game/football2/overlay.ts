@@ -8,6 +8,8 @@
 // are the same with them drawn or not (overlay.test.ts). The colours are the V2 ring palette: gold,
 // teal and red mean only these things on the field.
 import type { Body, Play, Pt } from './types';
+import type { ContactRead } from './contact-read';
+import { keeperLane, optionRead, pocketThreat } from './engine';
 
 export const RING = { you: '#f6b93b', target: '#4fe3c1', pressure: '#ff5d5d' } as const;
 
@@ -56,22 +58,9 @@ export function groundRing(ctx: CanvasRenderingContext2D, L: Lens, at: Pt, r: nu
  * nearest rusher who's free or close, and how close (0-1), or null when nobody's on him.
  */
 export function rushFrom(p: Play): { angle: number; heat: number } | null {
-  const qb = p.qb;
-  if (p.phase !== 'drop' || p.carrier !== qb || p.call !== 'pass') return null;
-  let best: Body | null = null;
-  let bd = 99;
-  for (const b of p.bodies) {
-    if (b.side !== 'D') continue;
-    const d = Math.hypot(b.x - qb.x, b.y - qb.y);
-    if (d < bd) {
-      bd = d;
-      best = b;
-    }
-  }
-  if (!best || bd > 5.5) return null;
-  const heat = Math.max(p.pressure, Math.min(1, (5.5 - bd) / 4));
-  if (heat < 0.15) return null;
-  return { angle: Math.atan2(best.y - qb.y, best.x - qb.x), heat };
+  const rush = pocketThreat(p);
+  if (!rush || rush.pressure < 0.15) return null;
+  return { angle: Math.atan2(rush.defender.y - p.qb.y, rush.defender.x - p.qb.x), heat: rush.pressure };
 }
 
 /** The red pressure arc on the rush's side of the quarterback (V2 §B.2.4). */
@@ -105,6 +94,73 @@ export function pressureArc(ctx: CanvasRenderingContext2D, L: Lens, p: Play) {
   ctx.globalAlpha = a0;
 }
 
+// One warning on the grass. Open brackets mark the approaching defender.
+// A solid ring and the existing ! mark a committed tackle. The short stroke
+// sits on the carrier's pressured side, even when playing across the screen.
+export function contactMark(ctx: CanvasRenderingContext2D, L: Lens, carrier: Body, read: ContactRead, art: number) {
+  const d = read.defender;
+  const f = L.at(d.x, d.y);
+  const rx = Math.max(9, f.s * art * 0.85);
+  const ry = Math.max(5, rx * Math.sin(L.pitch(d.y)) * 0.9);
+  const x = Math.round(f.x);
+  const y = Math.round(f.y);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  const ink = read.committed ? RING.pressure : '#ffbf70';
+  if (read.committed) ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  else {
+    for (const side of [0, Math.PI]) {
+      const a = side - 0.9;
+      ctx.moveTo(x + Math.cos(a) * rx, y + Math.sin(a) * ry);
+      ctx.ellipse(x, y, rx, ry, 0, a, side + 0.9);
+    }
+  }
+  outline(ctx, ink, Math.max(2, f.s * 0.12));
+
+  const c = L.at(carrier.x, carrier.y);
+  const ahead = L.at(carrier.x + Math.cos(read.angle), carrier.y + Math.sin(read.angle));
+  const w = Math.max(8, c.s * art * 0.6 + 2);
+  const h = Math.max(4, w * Math.sin(L.pitch(carrier.y)) * 0.9);
+  const side = Math.atan2((ahead.y - c.y) / h, (ahead.x - c.x) / w);
+  ctx.beginPath();
+  ctx.ellipse(Math.round(c.x), Math.round(c.y), w, h, 0, side - 0.45, side + 0.45);
+  outline(ctx, ink, Math.max(3, c.s * 0.16));
+  ctx.restore();
+}
+
+function outline(ctx: CanvasRenderingContext2D, ink: string, width: number) {
+  ctx.strokeStyle = '#171421';
+  ctx.lineWidth = width + 2;
+  ctx.stroke();
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = width;
+  ctx.stroke();
+}
+
+/** The thin white recovery stroke uses the actual lockout, separate from stamina.
+ * Reduced motion gets a fixed pair of ticks until the move is ready. */
+export function recoveryMark(ctx: CanvasRenderingContext2D, L: Lens, p: Play, art: number, reduced: boolean) {
+  const c = p.carrier;
+  if (!c || !p.move || p.phase !== 'run' || p.end || p.down || p.covered || p.t >= p.moveReady) return;
+  const ready = (p.t - p.move.at) / Math.max(0.01, p.moveReady - p.move.at);
+  const f = L.at(c.x, c.y);
+  const rx = Math.max(10, f.s * art * 0.6 + 4);
+  const ry = Math.max(5, rx * Math.sin(L.pitch(c.y)) * 0.9);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  const start = -Math.PI / 2;
+  if (reduced) {
+    for (const side of [0, Math.PI]) {
+      ctx.moveTo(f.x + Math.cos(side - 0.4) * rx, f.y + Math.sin(side - 0.4) * ry);
+      ctx.ellipse(f.x, f.y, rx, ry, 0, side - 0.4, side + 0.4);
+    }
+  } else ctx.ellipse(f.x, f.y, rx, ry, 0, start, start + Math.max(0.05, ready) * 2 * Math.PI);
+  outline(ctx, '#ffffff', 2);
+  ctx.restore();
+}
+
 /** The run's path for a run call: from the back, through the hole, a few yards past the line. */
 export function lanePath(p: Play): Pt[] {
   const rb = p.rb;
@@ -117,30 +173,63 @@ export function lanePath(p: Play): Pt[] {
 
 /** Whether the lane shows: a run call before the snap and through the mesh (until the back is past the line). */
 export function laneShown(p: Play): boolean {
-  if (p.call !== 'run' || p.end) return false;
+  if (p.placeKick || p.call !== 'run' || p.end) return false;
   if (p.phase === 'pre') return true;
   // through the mesh: the quarterback still has it on his drop, or the back has it short of the line
   const mesh = p.carrier === p.rb || (p.carrier === p.qb && p.phase === 'drop');
   return (p.phase === 'drop' || p.phase === 'run') && mesh && p.rb.y < p.los + 0.5 && p.t < 1.6;
 }
 
+/**
+ * A carrier with vision can read the danger at the line sooner. Use only visible
+ * feet and engagement at the called gap, never future movement or random rolls.
+ */
+export function gapRead(p: Play): 'unread' | 'clear' | 'closing' {
+  if (p.call !== 'run' || p.phase === 'pre' || !laneShown(p)) return 'unread';
+  const vision = Math.min(1, Math.max(0, ((p.rb.p.a.BCV ?? p.rb.p.a.AWR ?? 60) - 45) / 54));
+  if (p.t < 0.64 - 0.4 * vision) return 'unread';
+  const reach = 1.45 + 1.6 * vision;
+  const danger = p.bodies.some(b => b.side === 'D' && b.heldUntil <= p.t && b.stunUntil <= p.t
+    && b.y > p.rb.y && Math.hypot(b.x - p.hole, b.y - p.los - 0.7) < reach);
+  return danger ? 'closing' : 'clear';
+}
+
 /** The faint lane arrow on the turf (V2 §B.2.4 "runs need tails": the crease you're blocked for). */
 export function laneArrow(ctx: CanvasRenderingContext2D, L: Lens, p: Play, alpha = 1) {
-  if (!laneShown(p)) return;
-  const pts = lanePath(p);
+  const cue = optionRead(p);
+  if (p.option && !p.placeKick && !p.end) {
+    const mesh = p.phase === 'pre' || p.phase === 'drop';
+    if (mesh) {
+      const end = p.bodies[p.option.edge];
+      groundRing(ctx, L, end, 1.12, RING.pressure, alpha);
+    }
+    if (mesh || (p.option.keep && p.phase === 'run' && p.qb.y < p.los + 0.5 && p.t < 2.4)) {
+      const lane = keeperLane(p);
+      const path = [{ x: p.qb.x, y: p.qb.y }, { x: lane, y: p.los }, { x: lane, y: p.los + 6 }];
+      const fade = mesh ? 1 : Math.min(1, (p.los + 0.5 - p.qb.y) / 3);
+      drawLane(ctx, L, path, '246,185,59', cue !== 'watch' && cue !== 'give', alpha * fade * (cue === 'give' ? 0.4 : 1));
+    }
+  }
+  if (!laneShown(p) || p.option?.keep) return;
+  const read = cue === 'give' ? 'clear' : cue === 'keep' ? 'closing' : cue === 'watch' ? 'unread' : gapRead(p);
+  const ink = read === 'clear' ? '79,227,193' : read === 'closing' ? '255,128,76' : '242,247,250';
   // fade out as the back reaches the line
   const fade = p.phase === 'pre' ? 1 : Math.max(0, Math.min(1, (p.los + 0.5 - p.rb.y) / 3));
+  drawLane(ctx, L, lanePath(p), ink, read !== 'unread', alpha * fade);
+}
+
+function drawLane(ctx: CanvasRenderingContext2D, L: Lens, pts: Pt[], ink: string, active: boolean, alpha: number) {
   const scr = pts.map((q) => L.at(q.x, q.y));
   // (sized by the turf at the line, capped: the back can stand right under the camera)
-  const w = Math.max(6, Math.min(26, L.at(p.hole, p.los).s * 0.9));
+  const w = Math.max(6, Math.min(26, scr[1].s * 0.9));
   const a0 = ctx.globalAlpha;
-  ctx.globalAlpha = a0 * alpha * fade;
+  ctx.globalAlpha = a0 * alpha;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   // a soft wide band, then a brighter core
   for (const [color, width] of [
-    ['rgba(242,247,250,0.16)', w],
-    ['rgba(242,247,250,0.38)', Math.max(2, w * 0.28)]
+    ['rgba(' + ink + ',0.16)', w],
+    ['rgba(' + ink + (active ? ',0.78)' : ',0.38)'), Math.max(2, w * 0.28)]
   ] as const) {
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
@@ -153,7 +242,7 @@ export function laneArrow(ctx: CanvasRenderingContext2D, L: Lens, p: Play, alpha
   const e = scr[scr.length - 1];
   const ang = Math.atan2(e.y - a.y, e.x - a.x);
   const hl = Math.max(9, Math.min(30, e.s * 1.1));
-  ctx.fillStyle = 'rgba(242,247,250,0.5)';
+  ctx.fillStyle = 'rgba(' + ink + ',0.82)';
   ctx.beginPath();
   ctx.moveTo(e.x + Math.cos(ang) * hl * 0.7, e.y + Math.sin(ang) * hl * 0.7);
   ctx.lineTo(e.x + Math.cos(ang + 2.4) * hl * 0.6, e.y + Math.sin(ang + 2.4) * hl * 0.6);
@@ -167,26 +256,38 @@ export function ballAt(p: Play, t: number): (Pt & { h: number }) | null {
   const b = p.ball;
   if (!b) return null;
   const k = Math.max(0, Math.min(1, (t - b.t0) / (b.t1 - b.t0)));
-  return { x: b.from.x + (b.to.x - b.from.x) * k, y: b.from.y + (b.to.y - b.from.y) * k, h: 1.8 + 4 * b.peak * k * (1 - k) };
+  return { x: b.from.x + (b.to.x - b.from.x) * k, y: b.from.y + (b.to.y - b.from.y) * k, h: (p.placeKick ? .14 : 1.8) + 4 * b.peak * k * (1 - k) };
 }
 
 /** The ball itself: dark seam outline, brown leather, white laces; it turns over in flight. */
 export function football(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, t: number, alpha = 1) {
-  const X = Math.round(x);
-  const Y = Math.round(y);
   const { w, h } = ballBox(s);
-  const turn = Math.floor(t * 12) % 2;
-  const a0 = ctx.globalAlpha;
-  ctx.globalAlpha = a0 * alpha;
-  ctx.fillStyle = '#2e1606';
-  ctx.fillRect(X - Math.ceil(w / 2), Y - Math.ceil(h / 2), w, h);
-  ctx.fillStyle = '#8b4a1f';
-  ctx.fillRect(X - Math.ceil(w / 2) + 1, Y - Math.ceil(h / 2), Math.max(1, w - 2), Math.max(1, h - 1));
-  ctx.fillStyle = '#b8743a';
-  ctx.fillRect(X - Math.ceil(w / 2) + 1, Y - Math.ceil(h / 2), Math.max(1, w - 3), 1);
-  ctx.fillStyle = turn ? '#f4f4f4' : '#d6d6d6';
-  ctx.fillRect(X - Math.floor(w / 4), Y - Math.ceil(h / 2), Math.max(1, Math.floor(w / 2)), 1);
-  ctx.globalAlpha = a0;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(t ? Math.sin(t * 14) * .54 : -.13);
+  ctx.globalAlpha *= alpha;
+  ctx.lineWidth = Math.max(.7, w * .102);
+  ctx.fillStyle = '#9b5026';
+  ctx.strokeStyle = '#331c11';
+  ctx.beginPath();
+  ctx.moveTo(-w*.56,0);
+  ctx.bezierCurveTo(-w*.32, -h*.73, w*.32, -h*.73, w*.56,0);
+  ctx.bezierCurveTo(w*.32,h*.73,-w*.32,h*.73,-w*.56,0);
+  ctx.fill();
+  ctx.stroke();
+  ctx.clip();
+  ctx.fillStyle='#602c18';
+  ctx.fillRect(-w*.5,h*.12,w,h*.4);
+  ctx.fillStyle='#eeb36c';
+  ctx.fillRect(-w*.42,-h*.38,w*.74,h*.13);
+  const seam=Math.cos(t*16);
+  if (seam>-.45) {
+    ctx.translate(0,-h*.17*seam);
+    ctx.fillStyle='#fff1d6';
+    ctx.fillRect(-w*.22,-h*.06,w*.44,Math.max(.6,h*.11));
+    if(w>8)for(let i=-2;i<=2;i++)ctx.fillRect(w*.085*i,-h*.13,.5,h*.24);
+  }
+  ctx.restore();
 }
 
 /** The ball's shadow on the turf: a dark ring that tightens as the ball comes down (height you can read). */

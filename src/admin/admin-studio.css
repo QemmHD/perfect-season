@@ -44,13 +44,33 @@
   box-sizing: border-box;
   min-width: 0;
   width: 100%;
-  min-height: 44px;
-  padding: 10px;
+  min-height: 46px;
+  padding: 10px 12px;
   border: 1px solid var(--line-2);
   border-radius: 9px;
   background: var(--bg);
   color: var(--text);
   font: 500 16px var(--body);
+}
+/* Keep native iOS pickers. Paint only the closed control. */
+.admin-studio select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 40px;
+  text-overflow: ellipsis;
+  background-color: var(--bg);
+  background-image: linear-gradient(45deg, transparent 47%, var(--teal) 48% 68%, transparent 69%),
+                    linear-gradient(-45deg, transparent 47%, var(--teal) 48% 68%, transparent 69%);
+  background-repeat: no-repeat;
+  background-size: 7px 8px;
+  background-position: right 21px center, right 15px center;
+}
+.admin-studio select:focus, .admin-studio input:focus {
+  outline: 2px solid var(--teal);
+  outline-offset: 1px;
+}
+@media (forced-colors: active) {
+  .admin-studio select { appearance: auto; background-image: none; }
 }
 .admin-recipe {
   display: grid;
@@ -271,7 +291,7 @@
   padding: 8px 0;
   color: var(--sub);
   font-size: 10px;
-  min-height: 38px;
+  min-height: 46px;
   text-decoration: underline;
   text-underline-offset: 4px;
 }
@@ -279,7 +299,8 @@
   text-align: left;
   color: var(--teal);
   text-decoration: none;
-  min-height: 30px;
+  font-size: 12px;
+  font-weight: 800;
   padding: 0;
 }
 .adm-pack-hero {
@@ -387,19 +408,15 @@
   color: var(--soft);
 }
 .adm-tier > button {
-  width: 38px;
-  height: 38px;
-  background: #ffffff06;
+  width: 46px;
+  height: 46px;
+  flex: none;
+  background: #10313a;
   border: 1px solid var(--line-2);
   border-radius: 99px;
   color: var(--teal);
   font-size: 20px;
   position: relative;
-}
-.adm-tier > button::before {
-  content: "";
-  position: absolute;
-  inset: -4px;
 }
 .adm-tier > button:disabled {
   opacity: 0.3;
@@ -540,11 +557,11 @@
   background: var(--bg-2);
   color: var(--text);
 }
-.adm-player-results > button > span {
+.adm-player-results > button > span:last-child {
   min-width: 0;
   flex: 1;
 }
-.adm-player-results b {
+.adm-player-results > button > span:last-child > b {
   font-size: 13px;
 }
 .adm-player-results small {
@@ -568,8 +585,8 @@
 .adm-pack-group .admin-pack {
   min-width: 0;
 }
-.adm-pack-group .admin-pack b {
-  font-size: 11px;
+.adm-pack-group .admin-pack > b {
+  font-size: 14px;
   overflow-wrap: anywhere;
 }
 
@@ -660,4 +677,200 @@
   flex: none;
   border-radius: 50%;
   background: rgba(25, 227, 201, 0.1);
+}
+
+/* Astra / Codex. Owner previews share the exact player-facing pack layout. */
+.adm-sample-stage {
+  position: absolute;
+  z-index: 12000;
+  inset: 0;
+  --sat: var(--ps-inset-top, env(safe-area-inset-top, 0px));
+  --sab: var(--ps-inset-bottom, env(safe-area-inset-bottom, 0px));
+}
+.adm-test {
+  display: grid;
+  gap: 10px;
+  text-align: left;
+  padding: 20px 0 12px;
+  border-top: 1px solid #79d0c622;
+  margin-top: 14px;
+}
+.adm-test .eyebrow { color: var(--cyan, #5debd3); }
+.adm-test > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin .adm-test .adm-test-spotlight {
+  flex: 0 0 100%;
+  background:linear-gradient(110deg, #143440, #102b45 55%, #2c224c);
+  border:1px solid #64efe563;
+}
+.adm-test-spotlight > span:last-child { display:grid; gap:2px; text-align:left; }
+.adm-test-spotlight small { font-family:var(--body); font-weight:600; letter-spacing:0; text-transform:none; }
+.adm-test .btn {
+  min-width: 0;
+  padding: 6px 10px;
+  height: auto;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.adm-test .foil-pack { width: 28px; flex: none; transform: rotate(-5deg); }
+.adm-test small, .ut-preview-note { color:#b6cbd1; font-size:12px; text-align:center; }
+.ut-preview-note { margin:0 0 8px; }
+.adm-test-recipe { width:100%; }
+
+/* One 44px navigation row keeps all four actions available on short phones. */
+.admin .adm-chrome { padding:4px 0; }
+/* Cover the sheet's inset when the sticky owner header pins during scroll. */
+.admin .adm-chrome::before {
+  content:""; position:absolute; inset:-24px 0 0; z-index:-1;
+  background:var(--panel); pointer-events:none;
+}
+.sheet.bottom:has(.admin) .grip { z-index:5; }
+.admin .adm-chrome .admin-nav {
+  margin:10px 0 4px;
+  grid-template-columns:.68fr 1fr 1fr 1fr;
+  gap:3px; padding:3px;
+}
+.admin .adm-chrome .admin-nav button {
+  font:italic 900 11px/1.08 var(--display);
+  font-stretch:75%;
+  min-height:44px;
+  letter-spacing:0; padding:5px 3px;
+}
+.admin .adm-top > span { font-size:10px; text-transform:uppercase; }
+.admin .adm-hero {
+  min-height:128px; border-radius:13px; padding:16px 14px 10px;
+  background:linear-gradient(98deg,#081a22 1%,#022c35ea 46%,#13606542),url("../assets/astra/arena.webp") center 58%/cover;
+  box-shadow:inset 0 0 0 1px #5eeee830;
+}
+.admin .adm-hero .eyebrow { color:#92ece1; font-size:9px; letter-spacing:.17em; }
+.admin .adm-hero h3 { margin-top:10px; font-size:39px; letter-spacing:.01em; }
+.admin .adm-hero h3::first-line { color:var(--text); }
+.admin .adm-hero h3 { color:var(--teal); }
+.admin .adm-fan { right:19px; bottom:12px; opacity:1; }
+.admin .adm-fan .ut-pack { font-size:6px; margin-right:-11px; }
+.admin .adm-fan .ut-pack:last-child { margin:0; }
+.admin .adm-balance { padding:9px 0; border-top:0; }
+.admin .adm-balance > small { font-size:11px; font-weight:700; }
+.admin .adm-launch { min-height:77px; }
+.admin .adm-launch small { font-size:12px; color:#afc6cc; }
+.admin .adm-heading h3 { margin-top:6px; font-size:30px; }
+.admin .adm-pack-deck > button { padding:13px 4px 10px; gap:6px; }
+.admin .adm-pack-deck .ut-pack { font-size:5.5px; margin-bottom:3px; }
+.admin .adm-pack-deck > button > b { font-size:11.5px; }
+.admin .adm-pack-deck > button > span:last-child { font-weight:800; font-size:9px; }
+.admin .adm-note { font-size:12px; }
+.admin .adm-test { padding:12px 0 14px; margin-top:0; gap:8px; }
+.admin .adm-test .ut-pack { width:30px; height:43px; font-size:2.5px; }
+.admin .adm-test .btn { height:57px; background:linear-gradient(118deg,#12303b,#091a27); }
+.admin button, .admin summary, .admin input { scroll-margin-top:102px; }
+.stage.fit-compact .admin .adm-launch { min-height:66px; padding-block:10px; }
+.stage.fit-compact .admin .adm-hero { min-height:109px; padding-block:10px; }
+.stage.fit-compact .admin .adm-hero h3 { font-size:34px; }
+.stage.fit-compact .admin .adm-fan .ut-pack { font-size:5.4px; }
+.adm-sample-stage .ut-cinema:focus { outline:none; }
+
+/* Codex (OpenAI). Sport-specific fixed offers and their direct gift flow. */
+.adm-match-offers { display:grid; gap:8px; padding:14px 0; text-align:left; }
+.adm-match-offers > .eyebrow, .adm-direct-choice .eyebrow { color:var(--teal); }
+.adm-match-offers small { color:var(--sub); font-size:12px; line-height:1.4; }
+.adm-match-offer {
+  --ink:#73f5d3; --shade:#0c3435;
+  display:grid; grid-template-columns:auto repeat(2,minmax(0,1fr)); gap:8px;
+  align-items:center; padding:11px; border-radius:13px;
+  border:1px solid var(--line-2); background:linear-gradient(125deg,var(--shade),var(--bg-2) 90%);
+}
+.adm-match-offer.s-primetime { --ink:#ffd499; --shade:#431932; }
+.adm-match-offer > div { display:grid; gap:2px; grid-column:2 / -1; }
+.adm-match-offer > div > b { color:var(--ink); font-size:15px; }
+.admin .adm-match-offer .ut-pack { width:48px; height:68px; font-size:4px; transform:rotate(-5deg); margin-inline:4px 8px; }
+.admin .adm-match-offer > .btn { min-height:44px; height:auto; padding:8px 3px; font-size:11px; }
+.admin .adm-match-offer > .btn:first-of-type { grid-column:2; }
+.admin .adm-match-offer > .btn:last-of-type { background:var(--ink); color:#0e1d26; }
+.adm-direct, .adm-direct-choice { margin:14px 0; }
+.adm-direct-choice { display:grid; gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.adm-direct-choice > :is(span,p) { grid-column:1 / -1; }
+.admin .adm-direct-choice .btn { min-height:44px; padding-inline:6px; }
+.admin .adm-direct .admin-pack .chip { width:44px; height:44px; }
+.admin .adm-direct .ut-pack { width:36px; height:51px; font-size:3px; margin-right:3px; }
+.admin .adm-direct .admin-pack > b { overflow-wrap:anywhere; font-size:12px; }
+.admin .adm-direct .admin-pack { gap:4px; padding:8px 6px; }
+.admin .adm-direct-heading .adm-page-title { margin:0; font-size:24px; }
+.admin .adm-direct-heading { padding:0; }
+.admin .adm-direct-flow .adm-context button { font-size:11px; padding:6px 3px; }
+.admin .adm-direct-flow .adm-note { margin-top:6px; }
+/* The reference stage scales to 82% on a 320px screen. */
+@media (max-width:365px) {
+  .admin .adm-match-offer > .btn,
+  .admin .adm-direct-flow .admin-pack .chip,
+  .admin .adm-direct-flow > div > .btn { min-height:54px; font-size:13px; }
+  .admin .adm-direct-flow .admin-pack .chip { width:54px; }
+  .admin .adm-match-offers small, .admin .adm-direct-flow .adm-note { font-size:14px; }
+  .admin .adm-direct-flow .adm-steps { margin-bottom:2px; }
+  .admin .adm-direct-flow .adm-page-title { font-size:22px; }
+  .admin .adm-direct-flow .adm-step-title { margin:10px 0; }
+  .admin .adm-direct-flow .adm-gift-review { margin-bottom:9px; padding:12px; gap:7px; }
+}
+
+/* Codex (OpenAI). Keep normal gift controls at thumb size and avoid styling
+   the nested foil label and portrait as flex items. */
+.admin .adm-pack-group .admin-packs { grid-template-columns:minmax(0,1fr); gap:6px; }
+.adm-pack-group .admin-pack { padding:7px 10px; gap:9px; }
+.adm-pack-group .admin-pack .ut-pack { width:35px; height:50px; font-size:2.92px; }
+.adm-pack-group .admin-pack > b > small { display:block; margin-top:3px; color:var(--gold); }
+.admin .admin-pack .chip, .admin .admin-random .chip {
+  width:46px; height:46px; flex:none;
+  background:#10313a; border-color:#72e8d942; color:var(--teal);
+  font-size:20px; font-weight:700;
+}
+.admin .admin-pack .chip:disabled, .admin .admin-random .chip:disabled { opacity:.4; }
+.admin .admin-pack:has(.chip:first-of-type:enabled) {
+  background:linear-gradient(115deg,#10423f,#0b232c);
+  border-color:#60e4d05c;
+}
+.admin .admin-pack > i { min-width:23px; font-size:16px; letter-spacing:0; }
+.adm-page-picker { display:grid; align-items:center; grid-template-columns:1fr auto 1fr; gap:10px; }
+.adm-page-picker button, .adm-picked button {
+  min-height:46px; border-radius:11px; border:1px solid var(--line-2);
+  color:var(--teal); font-size:12px; font-weight:800; background:var(--panel-2);
+}
+.adm-page-picker button:disabled { opacity:.4; }
+.adm-page-picker .num { color:var(--sub); text-align:center; font-size:13px; }
+.adm-player-results > button { flex:none; }
+.adm-player-results > button[aria-pressed=true] { background:#0c3436; border-color:var(--teal); }
+.adm-player-results small { font-size:12px; }
+.adm-picked { display:grid; gap:5px; margin-top:14px; }
+.adm-picked button { display:flex; align-items:center; justify-content:space-between; padding:6px 12px; }
+.adm-picked b { font-size:19px; font-weight:500; }
+.admin-player { flex:none; min-height:54px; }
+.admin-player b span { color:var(--sub); font-size:12px; }
+.adm-delivery { color:var(--gold); font-size:14px; line-height:1.4; margin:10px 0 0; }
+.adm-selection li, .admin .adm-note, .adm-pack-deck b, .adm-review-list b, .adm-presets button { overflow-wrap:anywhere; }
+.adm-presets { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.admin .admin-gift .adm-details > summary { font-size:14px; }
+.admin .adm-chrome .admin-nav button { min-height:46px; }
+/* The 390px reference stage is scaled by the same amount in both directions. */
+@media (max-width:365px) {
+  .admin-studio label, .adm-tier > b { font-size: 14px; }
+  .admin-studio input, .admin-studio select, .adm-details > summary, .adm-quiet { min-height:54px; }
+  .adm-tier > button { width:54px; height:54px; }
+  .adm-tier { min-height:64px; }
+  .admin .adm-chrome .admin-nav button { min-height:54px; font-size:13px; }
+  .admin .adm-chrome .admin-nav { margin-top:6px; }
+  .admin .admin-pack .chip, .admin .admin-random .chip { width:54px; height:54px; }
+  .admin .admin-gift .seg.admin-to button, .adm-categories button,
+  .admin-gift .btn, .admin-gift .adm-details > summary, .adm-picked button,
+  .adm-page-picker button, .adm-presets button { min-height:54px; }
+  .admin .admin-gift .seg.admin-to button, .adm-steps button { font-size:12px; }
+  .adm-categories button, .adm-gift-review ul, .adm-selection ul { font-size:15px; }
+  .admin-gift .adm-steps { margin-bottom:6px; }
+  .admin-gift .adm-step-title { margin:10px 0; }
+  .admin-gift .adm-gift-review { margin-bottom:9px; padding:12px; gap:7px; }
+  .admin .adm-direct-flow .adm-gift-review ul { font-size:14px; }
+  .admin .adm-direct-flow .adm-note { margin-top:4px; }
+  .admin .adm-pack-group .admin-pack > b { font-size:16px; }
+  .adm-player-results small, .admin-player small { font-size:13px; }
+  .adm-player-results > button > span:last-child > b { font-size:16px; }
+  .admin select, .admin button, .admin summary, .admin input { scroll-margin-top:117px; }
 }

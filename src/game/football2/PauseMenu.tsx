@@ -3,39 +3,61 @@
 // offline, Quit through the host's onQuit with a confirm. Online, pausing stops only your own game:
 // the rival keeps playing, so the menu says so. A native modal dialog keeps the game underneath
 // inert and puts focus back where it was.
+import { CameraSwitch, ModelSwitch } from './shared-v2';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import './pause.css';
 
 /** The control map shown under CONTROLS (V2 §B.2.2): what each thumb does, moment by moment. */
-export function controlMap(burstButton: boolean): { state: string; rows: [string, string][] }[] {
+export function controlMap(burstButton: boolean, touchSkills = false): { state: string; rows: [string, string][] }[] {
+  const run: [string, string][] = [['Stick', burstButton ? 'Steer at any speed.' : 'Steer. Push past the ring to sprint.']];
+  if (touchSkills) {
+    run.push(['SKILL', 'Tap to spin. Swipe across the field to juke or upfield for power.'],
+      ['Field', 'Swipe on the right to make the same moves. Hold still to cover up.']);
+  } else {
+    run.push(['A', 'Juke toward the stick. With it centred, swipe across the field off A. Swipe up or down in landscape.'],
+      ['B · C', 'Spin or power through a tackle.'],
+      ['Field', 'Hold still on the right to cover up.']);
+  }
+  run.push([burstButton ? 'B' : 'D', 'Dive for the line or slide with the quarterback.']);
+  if (burstButton) run.push(['D', 'Hold to sprint. Sprinting costs stamina.']);
   return [
-    { state: 'Before the snap', rows: [['A', 'SNAP'], ['B', 'AUDIBLE: flip the play between run and pass'], ['Tray', 'fourth down: pick GO, FIELD GOAL or PUNT, then A']] },
     {
-      state: 'In the pocket',
+      state: 'Before the snap',
       rows: [
-        ['Stick', 'move the quarterback: slide, step up, roll out. Over the line he runs'],
-        ['Field', 'drag back anywhere on the right and let go to throw, or touch a name over a receiver'],
-        ['A', 'RUN IT inside the tackles · THROW AWAY outside them'],
-        ['C', 'TOUCH, BULLET or LOB (a second finger while you aim does the same)']
+        ['A · B', 'Snap or call an audible.'],
+        ['Tray', 'Choose a play. On fourth down you can kick or punt.'],
+        ['Option', 'Open BOOK and pick Read Option. Watch the red ring after the snap. If the end cuts in, tap KEEP to run outside. If he stays wide, wait for the handoff.'],
+        ['Read', 'Two deep safeties? Look between them. One deep? Try a crossing route.']
       ]
     },
     {
-      state: 'With the ball',
-      rows: burstButton
-        ? [
-            ['Stick', 'steer'],
-            ['A', 'JUKE toward the stick, or swipe off A to pick the side'],
-            ['B · C', 'SPIN · POWER (a truck or a stiff arm); near the sticks B is DIVE, SLIDE for a quarterback'],
-            ['D', 'hold to BURST (it costs stamina)'],
-            ['Hold', 'a thumb held still on the field covers the ball up']
-          ]
-        : [
-            ['Stick', 'steer; push past the ring to burst (it costs stamina)'],
-            ['A', 'JUKE toward the stick, or swipe off A to pick the side'],
-            ['B · C', 'SPIN · POWER (a truck or a stiff arm)'],
-            ['D', 'DIVE near the sticks or the goal line · SLIDE for a quarterback'],
-            ['Hold', 'a thumb held still on the field covers the ball up']
-          ]
+      state: 'In the pocket',
+      rows: [
+        ['Stick', 'Step up against an edge rush. Roll wide for a short outlet or cross the line to run.'],
+        ['Name', touchSkills ? 'Tap for a lob. Hold for a bullet.' : 'Touch a name to throw the selected pass.'],
+        ['Ring', 'The QB suggests a read. Orange means tight coverage. You can throw to anyone.'],
+        ['Field', 'Drag back on the right and let go to throw.'],
+        ['A', 'Run inside the tackles or throw away outside.'],
+        ['B', 'EVADE once per play. Aim with the stick or tap to slip away from pressure. Let the QB plant for a more accurate pass.'],
+        ['C', touchSkills ? 'Choose a throw type for drag passes.' : 'Choose touch, bullet or lob.']
+      ]
+    },
+    {
+      state: 'In the air',
+      rows: [
+        ['Stick', 'Turn the stick during the pass to steer the receiver as he catches it.'],
+        ['Swipe', 'On the right, swipe across the field to juke or back to spin just as the ball arrives.'],
+        ['A', 'SECURE cancels the move and helps in traffic. The receiver goes down at the catch spot.']
+      ]
+    },
+    { state: 'With the ball', rows: run },
+    {
+      state: 'Card abilities',
+      rows: [
+        ['Edge', 'An Edge Threat linebacker can force wide runs inside. Cut under him as he plants.'],
+        ['Heat', 'Heat Check helps the offense catch fire. Against a hot QB one defender can rush or break on the ball sooner.'],
+        ['Kick', 'Heat Check widens the timing window on kicks of 40 yards or more.']
+      ]
     }
   ];
 }
@@ -43,6 +65,8 @@ export function controlMap(burstButton: boolean): { state: string; rows: [string
 export function PauseMenu({
   online,
   burstButton,
+  touchSkills,
+  onTouchSkills,
   onBurstButton,
   feedback,
   onFeedback,
@@ -52,6 +76,8 @@ export function PauseMenu({
 }: {
   online: boolean;
   burstButton: boolean;
+  touchSkills: boolean;
+  onTouchSkills: (on: boolean) => void;
   onBurstButton: (on: boolean) => void;
   /** sound and haptics as the profile has them; without it those switches aren't offered */
   feedback?: { sound: boolean; haptics: boolean };
@@ -106,9 +132,11 @@ export function PauseMenu({
               </svg>
               RESUME
             </button>
+            <CameraSwitch />
+            <ModelSwitch />
             <button type="button" className="fb2-pm-row" onClick={() => setPage('controls')}>
               <span>
-                CONTROLS<small>The stick, A B C D, and the burst layout</small>
+                CONTROLS<small>Touch skills, sprint and button guide</small>
               </span>
               <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
                 <path d="M5 2.5 9.5 7 5 11.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -130,23 +158,26 @@ export function PauseMenu({
           </>
         )}
         {page === 'controls' && (
-          <div className="fb2-pm-controls">
-            {controlMap(burstButton).map((m) => (
-              <div key={m.state} className="fb2-pm-map">
-                <b>{m.state}</b>
-                {m.rows.map(([k, v]) => (
-                  <p key={k}>
-                    <kbd>{k}</kbd>
-                    <span>{v}</span>
-                  </p>
-                ))}
-              </div>
-            ))}
-            {toggle('BURST BUTTON', burstButton, onBurstButton, burstButton ? 'Hold D to burst, DIVE moves to B; the ring does nothing' : 'Off: push the stick past its ring to burst')}
+          <>
+            <div className="fb2-pm-controls">
+              {toggle('TOUCH SKILLS', touchSkills, onTouchSkills, touchSkills ? 'Tap to lob, hold for a bullet. Swipe SKILL to cut.' : 'Use one move button and tap or hold to pass.')}
+              {toggle('BURST BUTTON', burstButton, onBurstButton, burstButton ? 'Hold D to sprint. Dive moves to B.' : 'Push the stick past the ring to sprint.')}
+              {controlMap(burstButton, touchSkills).map((m) => (
+                <div key={m.state} className="fb2-pm-map">
+                  <b>{m.state}</b>
+                  {m.rows.map(([k, v]) => (
+                    <p key={k}>
+                      <kbd>{k}</kbd>
+                      <span>{v}</span>
+                    </p>
+                  ))}
+                </div>
+              ))}
+            </div>
             <button type="button" className="fb2-pm-back" onClick={() => setPage('main')}>
               BACK
             </button>
-          </div>
+          </>
         )}
         {page === 'quit' && onQuit && (
           <div className="fb2-pm-confirm">

@@ -6,6 +6,9 @@
 //    overall and its attack / creation / defence sub-ratings (docs/SOCCER.md)
 //  - Ultimate Team cards → elevens: the card's own face stats
 //  - a level match's shootout both phones agree on, and the kits.
+import { pitchForm } from './draft-form';
+import { rivalLevel } from './autopilot';
+import { blendGrade } from '../draft-form';
 import { teamOf } from '../../data/teams';
 import { hashString, rng } from '../../engine/rng';
 import type { Lineup, Player } from '../../engine/types';
@@ -15,10 +18,12 @@ import { aiAttacksOf, ATTACKS, STOPPAGE } from './match';
 import { GK_KEYS, OUT_KEYS, rateSoccerLine, squadFrom, squadOvr } from './ratings';
 import { simShootout, type Side } from './shootout';
 import type { SoccerPlayer, SoccerPos, Squad } from './types';
+import { selectedSquad } from './shape';
 
 export { Soccer2 } from './Soccer2';
+export { soccerStop, type SoccerStopInput } from './stop';
 export type { ShootoutResult } from './Soccer2';
-export { aiAttacksOf, ATTACKS, STOPPAGE, squadOvr };
+export { aiAttacksOf, ATTACKS, STOPPAGE, squadOvr, soccerKits };
 export type { Squad, SoccerKits };
 
 /** Attacks a side plays, stoppage time included. */
@@ -77,14 +82,18 @@ const posOf = (s: string | undefined): SoccerPos => (POS.includes(s as SoccerPos
 export function draftedPlayer(p: Player): SoccerPlayer {
   const roles = (p.roles ?? [p.role ?? 'CM']).map(posOf);
   const ovr = Math.round(p.s.ovr ?? 70);
+  const original=pitchForm(p.id);
+  const source=(p.primedFrom && pitchForm(p.primedFrom.cellId + ':' + p.pid)) || original;
+  const codes=roles[0]==='GK'?GK_KEYS:OUT_KEYS;
+  const face=draftFace(roles[0],ovr,p.sub).map((v,i)=>blendGrade(v,source?.skills[codes[i]],.78*(source?.confidence??0)));
   return rateSoccerLine({
     pid: p.pid,
     name: p.name,
     pos: roles.join('/'),
     ovr,
-    face: draftFace(roles[0], ovr, p.sub),
-    ht: null,
-    num: null,
+    face,
+    ht: original?.ht ?? null,
+    num: original?.num ?? null,
     season: p.to,
     fr: p.cellId,
     abbr: p.abbr,
@@ -115,6 +124,9 @@ export function draftSquad(lineup: Lineup, info: { name: string; abbr: string; c
 
 /** One Ultimate Team card as it plays (its own face stats, in OUT or GK key order). */
 export interface CardForPitch {
+  /** Temporary data reconstructed from a legal full squad's existing wire slots. */
+  slot?: string;
+  formation?: NonNullable<Squad['shape']>['formation'];
   pid: string;
   name: string;
   /** every position on the card, main first */
@@ -138,12 +150,13 @@ export function cardPlayer(c: CardForPitch): SoccerPlayer {
 }
 
 /**
- * An Ultimate Team eleven: the squad's cards into the engine's back four, midfield three and front
- * three, by position (squadFrom: a 4-4-2's second striker plays as a forward, a 3-5-2's wing-back at
- * full-back). Cards given in a fixed order so both phones build the same eleven.
+ * Play the selected XI in its own shape. Untagged exhibitions, short sides and
+ * drafts still use the original selection and depth-player rules.
  */
 export function cardSquad(cards: CardForPitch[], info: { name: string; abbr: string; c1: string; c2: string }): Squad {
   const players = cards.map(cardPlayer);
+  const selected = selectedSquad(cards, players, info);
+  if (selected) return selected;
   const mean = players.length ? players.reduce((a, p) => a + p.ovr, 0) / players.length : 65;
   const fill = players.length >= 11 ? [] : squadPlayers(info.abbr + ':' + players.length, Math.round(clamp(mean - 8, 50, 70)));
   return squadFrom([...players, ...fill], info);
@@ -186,11 +199,15 @@ export interface SimFor {
 
 /**
  * The one door to the AI's simulations (Claude 2026-11-10, studio overhaul soccer-1): the Arcade's
- * AI attacks, takeovers and SIM, and Ultimate Team's simBoth all call it. Today it plays exactly as
- * aiProgress, whoever it is for. Online, phone A works out B's attacks as the rival's while B works
+ * AI attacks, takeovers and SIM, and Ultimate Team's simBoth all call it. Only the offline opponent
+ * uses rivalLevel. Online, phone A works out B's attacks as the rival's while B works
  * out the same attacks as its own, so anything that reads `ctx` (the solo difficulty ladder) must
  * apply only when !ctx.online, or the two phones disagree on the score. agreement.test.ts holds it.
  */
-export function aiProgressFor(attack: Squad, defense: Squad, seed: string, skill: number, defIQ: number, _ctx: SimFor) {
+export function aiProgressFor(attack: Squad, defense: Squad, seed: string, skill: number, defIQ: number, ctx: SimFor) {
+  if (ctx.rival && !ctx.online) {
+    const rival = rivalLevel(skill, defIQ);
+    return aiProgress(attack, defense, seed, rival.skill, rival.defIQ);
+  }
   return aiProgress(attack, defense, seed, skill, defIQ);
 }

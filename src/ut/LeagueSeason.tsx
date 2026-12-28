@@ -1,9 +1,10 @@
+import { DefenseSwitch } from '../game/stops/DefenseSwitch';
 // Codex (OpenAI): a full-season competition in the existing clubhouse materials.
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HQArrow } from './Clubhouse';
 import { LEVELS, LEVEL_NAME, type Level } from './battles';
 import {
-  leagueBoost,
+  fixtureSeason,
   leagueOpponent,
   leagueOverall,
   leagueRequest,
@@ -14,14 +15,26 @@ import {
   seasonGames,
   type LeagueRequest
 } from './league';
-import { withLeagueForm } from './league-form';
-import { rateCard } from './rate';
+import {
+  clubScore, clubTotals, gamePlan, latestResults, leaderStats,
+  leadersFor, lineStats, playoffRace, squadReport, wonOnPens
+} from './league-scout';
+import { CupTrophy, PixelPlayer } from './play-art';
+import { pickFor } from '../engine/sport';
 import type { Pool } from './pool';
-import { slotsFor } from './squad';
 import type { UtState } from './state';
-import { Trophy } from '../ui/icons';
 import './league.css';
-import { Lede } from './ui';
+
+// Codex (OpenAI) · the same season route and fixtures in all three sports.
+const difficultyGuide: Record<Level,string> = {
+  rookie: 'More space to learn the controls and find the open player.',
+  pro: 'Balanced matchups, with tougher opponents as you improve.',
+  allstar: 'Faster reads and stronger lineups from the start.',
+  legend: 'Top difficulty. Expect tighter windows and very little room for error.'
+};
+const knockout = ['Quarterfinal','Semifinal','Final'];
+const signed = (v: number) => (v > 0 ? '+' : '') + v;
+const trend = (v: number) => v > 0 ? 'league-hot' : v < 0 ? 'league-cold' : '';
 export function LeagueSeasonView({
   ut,
   pool,
@@ -42,8 +55,10 @@ export function LeagueSeasonView({
   const [level, setLevel] = useState<Level>('pro'),
     [creating, setCreating] = useState(false),
     [tab, setTab] = useState('Season'),
-    [selected, setSelected] = useState(1),
-    [shown, setShown] = useState(10);
+    [selected, setSelected] = useState(0),
+    [metric, setMetric] = useState(0),
+    [showRest, setShowRest] = useState(false),
+    [showPast, setShowPast] = useState(false);
   const pageRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     // Claude: `.page` is the element that scrolls here (flex column, overflow-y auto);
@@ -52,87 +67,112 @@ export function LeagueSeasonView({
     if (page) page.scrollTop = 0;
     const body = page?.closest('.ut-body');
     if (body) body.scrollTop = 0;
-  }, [ut.league?.active.id, tab, creating]);
-  const s = ut.league?.active,
+  }, [ut.league?.active.id, tab, creating, selected]);
+  const active = ut.league?.active;
+  const s = useMemo(() => active && ready && active.phase !== 'complete'
+      ? fixtureSeason(active,clubOvr) : active, [active,ready,clubOvr]),
     standing = useMemo(() => (s ? leagueStandings(s) : []), [s]),
-    total = seasonGames(pool.sport);
+    total = seasonGames(pool.sport),
+    soccer = pool.sport === 'soccer',
+    hoops = pool.sport === 'nba',
+    clubCount = pickFor(pool.sport, { nba: 30, nfl: 32, soccer: 20 }),
+    contest = soccer ? 'match' : 'game',
+    unit = soccer ? 'matches' : 'games',
+    plan = useMemo(() => {
+      const pair = s && nextLeagueGame(s);
+      if (!s || !pair) return null;
+      const rival = s.teams[pair.h === 0 ? pair.a : pair.h];
+      return rival ? gamePlan(pool,s,rival) : null;
+    }, [pool, s]);
   if (!s || creating)
     return (
-      <div ref={pageRef} className="page hq-page league-page">
-        <Lede>
-          Take your squad through a full schedule against {pool.sport === 'nba' ? 30 : 32} clubs. The top eight make the playoffs.
-        </Lede>
-        <div className="league-facts">
-          <span>
-            <b className="disp num">{total}</b>
-            <i>GAMES</i>
-          </span>
-          <span>
-            <b className="disp num">{pool.sport === 'nba' ? 30 : 32}</b>
-            <i>CLUBS</i>
-          </span>
-          <span>
-            <b className="disp num">8</b>
-            <i>PLAYOFF SPOTS</i>
-          </span>
-        </div>
-        <div>
-          <span className="eyebrow">STARTING DIFFICULTY</span>
-          <div
-            className="utb-levels"
-            role="radiogroup"
-            aria-label="Season difficulty"
-          >
-            {LEVELS.map((l) => (
-              <button
-                key={l}
-                role="radio"
-                aria-checked={l === level}
-                className={'utb-level' + (l === level ? ' on' : '')}
-                onClick={() => setLevel(l)}
-              >
-                {LEVEL_NAME[l]}
-              </button>
-            ))}
+      <div className="page league-page ut-docked">
+        <div ref={pageRef} className="page hq-page">
+          <header className="league-banner">
+            <div>
+              <span className="eyebrow">YOUR SQUAD · SEASON {String((s?.number ?? 0)+1).padStart(2,'0')}</span>
+              <h2 className="disp">CHASE THE<br/><em>TITLE.</em></h2>
+            </div>
+            <CupTrophy kind="open" size={95} />
+          </header>
+          <div className="league-facts">
+            <span>
+              <b className="disp num">{total}</b>
+              <i>{unit.toUpperCase()}</i>
+            </span>
+            <span>
+              <b className="disp num">{clubCount}</b>
+              <i>CLUBS</i>
+            </span>
+            <span>
+              <b className="disp num">8</b>
+              <i>QUALIFY</i>
+            </span>
+          </div>
+          <div>
+            <span className="eyebrow">STARTING DIFFICULTY</span>
+            <div
+              className="utb-levels"
+              role="radiogroup"
+              aria-label="Season difficulty"
+            >
+              {LEVELS.map((l) => (
+                <button
+                  key={l}
+                  role="radio"
+                  aria-checked={l === level}
+                  className={'utb-level' + (l === level ? ' on' : '')}
+                  onClick={() => setLevel(l)}
+                >
+                  {LEVEL_NAME[l]}
+                </button>
+              ))}
+            </div>
+            <p role="status" className="league-difficulty">{difficultyGuide[level]}</p>
+          </div>
+          <div className="hq-panel league-how">
+            <span className="eyebrow">HOW IT WORKS</span>
+            <p>
+              {soccer
+                ? 'Play home and away. Draws go to penalties. The top eight play three knockout rounds.'
+                : hoops
+                  ? 'Finish in the top eight, then win three best-of-seven series for the title.'
+                  : 'Finish in the top eight, then win three single-elimination games for the title.'}
+            </p>
+            <p>
+              Your rivals play each other and adapt to results after each {contest}. Your cards keep their ratings.
+            </p>
           </div>
         </div>
-        <div className="hq-panel league-how">
-          <span className="eyebrow">HOW IT WORKS</span>
-          <p>
-            AI clubs play each other after every game you finish. Hot teams and breakout players improve; struggling teams cool off. Your own cards keep their ratings.
-          </p>
-          <p>
-            {pool.sport === 'nba'
-              ? 'Playoffs: three rounds of best-of-seven series.'
-              : 'Playoffs: three single-elimination rounds.'}{' '}
-            Matches use the normal match length. Difficulty is set for the whole season.
-          </p>
-        </div>
-        <div className="ut-cta-bar">
-        <button
-          className="btn primary"
-          onClick={() => {
-            if (!ready) {
-              onSquad();
-              return;
-            }
-            setCreating(false);
-            setTab('Season');
-            onStart(level);
-          }}
-        >
-          {ready
-            ? s
-              ? 'START NEXT SEASON'
-              : 'START SEASON'
-            : 'COMPLETE YOUR SQUAD'}{' '}
-          <HQArrow />
-        </button>
-        {s && (
-          <button className="btn" onClick={() => setCreating(false)}>
-            BACK TO SEASON RESULTS
+        <div className="ut-cta-bar league-start">
+          <button
+            className="btn primary"
+            onClick={() => {
+              if (!ready) {
+                onSquad();
+                return;
+              }
+              setCreating(false);
+              setTab('Season');
+              setSelected(0);
+              setMetric(0);
+              setShowRest(false);
+              setShowPast(false);
+              onStart(level);
+            }}
+          >
+            {ready
+              ? s
+                ? 'START NEXT SEASON'
+                : 'START SEASON'
+              : 'COMPLETE YOUR SQUAD'}{' '}
+            <HQArrow />
           </button>
-        )}
+          {s && (
+            <button className="btn" onClick={() => setCreating(false)}>
+              BACK TO SEASON RESULTS
+            </button>
+          )}
         </div>
       </div>
     );
@@ -140,42 +180,39 @@ export function LeagueSeasonView({
     rank = standing.findIndex((t) => t.id === 0) + 1,
     fixture = nextLeagueGame(s),
     request = leagueRequest(s),
-    opponent = request ? leagueOpponent(pool, ut, request) : null,
+    opponent = request ? leagueOpponent(pool, ut, request, s.clubOvr) : null,
+    shift = opponent ? opponent.rating.ovr - opponent.team.base - (opponent.team.levelOffset ?? 0) : 0,
     done = s.phase === 'complete';
   const results = s.results.filter((g) => g.h === 0 || g.a === 0),
-    lastRound = s.results.length
-      ? s.results.filter(
-          (g) =>
-            g.phase === s.results[s.results.length - 1].phase &&
-            g.round === s.results[s.results.length - 1].round
-        )
-      : [];
+    last = results[results.length - 1],
+    lastRound = latestResults(s),
+    totals = clubTotals(s);
   const schedule = leagueSchedule(s.sport).map((games, i) => {
     const [h, a] = games.find(([h, a]) => h === 0 || a === 0)!;
     return { h, a, round: i, key: s.id + ':r:' + i + ':' + h + ':' + a };
   });
-  const roster = s.teams[selected] ?? s.teams[1],
+  const roster = s.teams[selected || opponent?.team.id || 1],
     summary = leagueSummary(s),
-    leaders = s.teams
-      .slice(1)
-      .flatMap((t) =>
-        t.players
-          .filter((p) =>
-            s.sport === 'nba'
-              ? !p.slot.startsWith('B')
-              : /^(QB|RB|WR|TE)/.test(p.slot)
-          )
-          .map((p) => ({
-            p,
-            t,
-            value:
-              (s.sport === 'nba' ? p.stats.points : p.stats.yards) /
-              Math.max(1, p.stats.games)
-          }))
-      )
-      .filter((x) => x.p.stats.games > 0)
-      .sort((a, b) => b.value - a.value)
-      .slice(0, 8);
+    stats = leaderStats[s.sport],
+    stat = stats[metric] ?? stats[0],
+    leaders = leadersFor(s, stat),
+    completed = Math.min(total, s.round),
+    first = showPast ? 0 : Math.max(0, completed - (completed === total ? 10 : 2)),
+    through = showRest ? total : Math.min(total, completed + 8),
+    playoffs = s.results.filter(g => g.phase === 'playoffs' && (g.h===0 || g.a===0)),
+    lastMeet = opponent && results.slice().reverse().find(g =>
+      g.a === opponent.team.id || g.h === opponent.team.id),
+    score = (g: (typeof results)[number]) => clubScore(s.sport,g);
+  const decision = (g: (typeof results)[number]) => {
+    if (g.forfeit) return <small className="league-pens">FORFEIT</small>;
+    if (g.hs !== g.as) return null;
+    return (
+      <small className="league-pens">
+        {g.winner === 0 ? 'YOU' : s.teams[g.winner].abbr}{' '}
+        {wonOnPens(s.sport, g) ? 'ON PENS' : 'ON TIEBREAK'}
+      </small>
+    );
+  };
   return (
     <div ref={pageRef} className="page hq-page league-page">
       <div className="league-scorecard">
@@ -190,7 +227,7 @@ export function LeagueSeasonView({
             {team.l}
           </b>
           <span>
-            <b className="num">#{rank}</b> OF {s.teams.length}
+            <b className="num">{s.round ? '#' + rank : '—'}</b> OF {s.teams.length}
             <small>
               {done
                 ? 'FINAL STANDING'
@@ -211,9 +248,15 @@ export function LeagueSeasonView({
           <i style={{ width: (s.round / total) * 100 + '%' }} />
         </div>
         <small>
-          {s.round} / {total} games ·{' '}
-          {rank <= 8 ? 'In the playoff places' : 'Chasing the top eight'}
+          {s.round} / {total} {unit} ·{' '}
+          {done ? (s.champion === 0 ? 'League champions' : 'Season complete')
+            : s.phase === 'playoffs' ? knockout[s.playoffRound]
+            : playoffRace(s,standing)}
         </small>
+        {last && <div className="league-recap">
+          <span>{last.phase === 'playoffs' ? knockout[last.round] : 'Last'} {last.h ? 'at' : 'vs'} {s.teams[last.h || last.a].abbr}</span>
+          <b className={last.winner === 0 ? 'league-hot' : 'league-cold'}>{score(last)}</b>
+        </div>}
       </div>
       <div
         className="hq-filter league-tabs"
@@ -230,7 +273,7 @@ export function LeagueSeasonView({
         <>
           {done ? (
             <div className="hq-panel league-finale">
-              <Trophy size={44} />
+              <CupTrophy kind={s.champion === 0 ? "open" : "silver"} size={70} />
               <span className="eyebrow">
                 {s.champion === 0
                   ? 'THE TITLE IS YOURS.'
@@ -244,9 +287,14 @@ export function LeagueSeasonView({
               <p>
                 {s.champion === 0
                   ? 'Your club won the championship.'
-                  : 'League champions · ' + s.teams[s.champion ?? 0].abbr}{' '}
-                Your {team.w}–{team.l} season and final standing are saved.
+                  : s.teams[s.champion ?? 0].abbr + ' won the title.'}{' '}
+                Your {team.w}–{team.l} record and final standing are saved.
               </p>
+              <div className="league-honors">
+                {s.champion === 0 && <b>CHAMPION</b>}
+                {rank === 1 ? <b>TOP SEED</b> : rank <= 8 ? <b>PLAYOFF CLUB</b> : null}
+                {team.w === total && <b>PERFECT RECORD</b>}
+              </div>
               <button className="btn primary" onClick={() => setCreating(true)}>
                 NEXT SEASON <HQArrow />
               </button>
@@ -255,8 +303,8 @@ export function LeagueSeasonView({
             <div className="hq-panel league-next">
               <span className="eyebrow">
                 {s.phase === 'playoffs'
-                  ? 'PLAYOFF ROUND ' + (s.playoffRound + 1)
-                  : 'GAME ' + (s.round + 1) + ' OF ' + total}{' '}
+                  ? knockout[s.playoffRound]?.toUpperCase()
+                  : (soccer ? 'MATCHDAY ' : 'GAME ') + (s.round + 1) + ' OF ' + total}{' '}
                 · {fixture?.h === 0 ? 'HOME' : 'AWAY'}
               </span>
               <h2 className="disp">
@@ -272,18 +320,14 @@ export function LeagueSeasonView({
                     <i className="disp">VS</i>
                     <span>
                       <b className="disp num">{opponent.rating.ovr}</b>
-                      <small>AI OVR</small>
+                      <small>AI OVR{shift !== 0 && <strong className={trend(shift)}> {signed(shift)}</strong>}</small>
                     </span>
                   </div>
                   <div className="league-opponent-meta">
                     <span>
                       {opponent.team.w}–{opponent.team.l} RECORD
                     </span>
-                    <span
-                      className={
-                        opponent.team.form >= 0 ? 'league-hot' : 'league-cold'
-                      }
-                    >
+                    <span className={trend(Math.abs(opponent.team.form) < 0.5 ? 0 : opponent.team.form)}>
                       {opponent.team.form >= 0.5
                         ? 'HOT FORM'
                         : opponent.team.form <= -0.5
@@ -293,24 +337,14 @@ export function LeagueSeasonView({
                   </div>
                   {s.phase === 'playoffs' && (
                     <p>
-                      {s.bracket
-                        .filter((b) => b.h === 0 || b.a === 0)
-                        .map(
-                          (b) =>
-                            'Series ' +
-                            (b.h === 0 ? b.hw : b.aw) +
-                            '–' +
-                            (b.h === 0 ? b.aw : b.hw)
-                        )
-                        .join('')}{' '}
-                      ·{' '}
-                      {s.sport === 'nba'
-                        ? 'First to four wins'
-                        : 'Win or go home'}
+                      {hoops ? s.bracket.filter(b=>b.h===0 || b.a===0).map(b=>
+                        'Series ' + (b.h===0 ? b.hw : b.aw) + '–' + (b.h===0 ? b.aw : b.hw) +
+                        ' · First to four wins').join('') : 'Win or go home'}
                     </p>
                   )}
                 </>
               )}
+              <DefenseSwitch />
               <button
                 className="btn primary"
                 disabled={!request || !opponent}
@@ -319,15 +353,38 @@ export function LeagueSeasonView({
                 {ready
                   ? 'PLAY ' +
                     (s.phase === 'playoffs'
-                      ? 'PLAYOFF GAME'
-                      : 'GAME ' + (s.round + 1))
+                      ? (soccer ? knockout[s.playoffRound].toUpperCase() : 'PLAYOFF GAME')
+                      : (soccer ? 'MATCH ' : 'GAME ') + (s.round + 1))
                   : 'COMPLETE YOUR SQUAD'}{' '}
                 <HQArrow />
               </button>
-              <button className="hq-text-button" onClick={onSquad}>
-                MANAGE SQUAD <HQArrow />
-              </button>
+              <div className="league-actions">
+                <button className="hq-text-button" onClick={onSquad}>
+                  MY SQUAD <HQArrow />
+                </button>
+                {opponent && <button className="hq-text-button" onClick={() => {
+                  setSelected(opponent.team.id);
+                  setTab('Stats');
+                }}>
+                  SCOUT {opponent.team.abbr} <HQArrow />
+                </button>}
+              </div>
             </div>
+          )}
+          {plan && !done && (
+            <section className="league-scout" aria-label="Scouting report">
+              <div className="league-face">
+                <PixelPlayer line={plan.rc.line} />
+                <b>MATCH {plan.match}</b>
+              </div>
+              <div>
+                <span className="eyebrow">WATCH · {plan.label}</span>
+                <h3>{plan.player.name}</h3>
+                <b>{plan.player.slot} · {plan.value} {plan.skill}</b>
+                {lastMeet && <small>Last meeting · {score(lastMeet)}</small>}
+                <p>{plan.tip}</p>
+              </div>
+            </section>
           )}
           <div className="league-summary">
             <span>
@@ -336,7 +393,7 @@ export function LeagueSeasonView({
                   ? (team.pf / (team.w + team.l)).toFixed(1)
                   : '—'}
               </b>{' '}
-              POINTS FOR / GAME
+              {soccer ? 'GOALS / MATCH' : 'POINTS FOR / GAME'}
             </span>
             <span>
               <b className="num">
@@ -344,20 +401,25 @@ export function LeagueSeasonView({
                   ? (team.pa / (team.w + team.l)).toFixed(1)
                   : '—'}
               </b>{' '}
-              POINTS AGAINST / GAME
+              {soccer ? 'CONCEDED / MATCH' : 'POINTS AGAINST / GAME'}
             </span>
           </div>
           <details className="hq-panel league-explainer">
             <summary>How the league adapts</summary>
             <p>
               Results and scoring margins move the league’s challenge gradually.
-              AI player form and team overalls develop through their own
-              simulated results. Ratings lock before tip-off or kickoff; they
-              never change during a game. Your own card stats stay intact.
+              AI players and teams improve or cool down with results.
+              Ratings lock before each {contest}. Your cards stay intact.
             </p>
+            {opponent && <p>
+              {opponent.team.abbr} started at {opponent.rating.ovr - shift} OVR. {shift
+                ? 'Form, your lineup and results have moved the matchup to ' + opponent.rating.ovr + ' OVR.'
+                : 'The matchup is still at that rating.'} OVR includes chemistry. Match ratings reflect individual skills.
+            </p>}
             <p>
-              Regular-season ties in the table use point differential, then
-              points scored. Tied match scores go to the normal match tiebreak.
+              {soccer
+                ? 'Wins come first, then goal difference and goals scored. Every tied match goes to penalties. Shootout kicks decide who wins and don’t count as goals.'
+                : 'Wins come first, then point differential and points scored. Tied scores use the regular match tiebreak.'}{' '}
               The top eight qualify for this season’s championship bracket.
             </p>
           </details>
@@ -374,6 +436,7 @@ export function LeagueSeasonView({
                   <span>{g.h === 0 ? 'YOU' : s.teams[g.h].abbr}</span>
                   <b className="num">
                     {g.hs} – {g.as}
+                    {decision(g)}
                   </b>
                   <span>{g.a === 0 ? 'YOU' : s.teams[g.a].abbr}</span>
                 </div>
@@ -382,8 +445,8 @@ export function LeagueSeasonView({
           ) : (
             <div className="hq-panel">
               <p>
-                The league tips off with your first game. Every club’s results
-                and stats will appear here as the season unfolds.
+                Your first {contest} starts the season. Every club’s results
+                and stats will appear here.
               </p>
             </div>
           )}
@@ -428,7 +491,7 @@ export function LeagueSeasonView({
                   <th scope="col"># / CLUB</th>
                   <th scope="col">W</th>
                   <th scope="col">L</th>
-                  <th scope="col">DIFF</th>
+                  <th scope="col">{soccer ? 'GD' : 'DIFF'}</th>
                   <th scope="col">OVR</th>
                 </tr>
               </thead>
@@ -451,7 +514,7 @@ export function LeagueSeasonView({
                         }}
                         disabled={t.id === 0}
                       >
-                        <i className="num">{i + 1}</i>{' '}
+                        <i className="num">{s.round ? i + 1 : '–'}</i>{' '}
                         {t.id === 0 ? 'YOUR CLUB' : t.abbr}
                       </button>
                     </th>
@@ -479,8 +542,40 @@ export function LeagueSeasonView({
       )}
       {tab === 'Schedule' && (
         <>
-          <h2 className="disp">THE ROAD AHEAD.</h2>
-          {schedule.slice(0, shown).map((f) => {
+          {s.seeds.length > 0 && (
+            <div className="hq-panel league-bracket">
+              <h3 className="disp">{done ? 'FINAL' : knockout[s.playoffRound]?.toUpperCase()}</h3>
+              <p>{hoops ? 'Best of seven · series wins' : 'Single elimination'}</p>
+              {s.bracket.map((b) => {
+                const played = !hoops && s.results.find(g => g.phase === 'playoffs' &&
+                  ((b.h===g.h && b.a===g.a) || (b.a===g.h && b.h===g.a)));
+                return (
+                  <div className={'league-result' + (!b.h || !b.a ? ' yours' : '')} key={b.h + ':' + b.a}>
+                    <span>{b.h ? s.teams[b.h].abbr : 'YOU'}</span>
+                    <b className="num">
+                      {hoops ? b.hw + ' – ' + b.aw : played ?
+                        (played.h===b.h ? played.hs : played.as)+' – '+(played.a===b.a ? played.as : played.hs) : 'VS'}
+                      {played && decision(played)}
+                    </b>
+                    <span>{b.a ? s.teams[b.a].abbr : 'YOU'}</span>
+                  </div>
+                );
+              })}
+              {playoffs.length > 0 && <details>
+                <summary>YOUR PLAYOFF RESULTS</summary>
+                {playoffs.map(g => (
+                  <div className="league-result" key={g.key}>
+                    <span>{knockout[g.round]}</span><b>{score(g)}</b><span>{s.teams[g.h || g.a].abbr}</span>
+                  </div>
+                ))}
+              </details>}
+            </div>
+          )}
+          <h2 className="disp">REGULAR SEASON</h2>
+          {first > 0 && (
+            <button className="btn" onClick={() => setShowPast(true)}>EARLIER RESULTS ({first})</button>
+          )}
+          {schedule.slice(first, through).map((f) => {
             const g = s.results.find((g) => g.key === f.key),
               opp = s.teams[f.h === 0 ? f.a : f.h];
             return (
@@ -503,129 +598,137 @@ export function LeagueSeasonView({
                     g ? (g.winner === 0 ? 'league-hot' : 'league-cold') : 'num'
                   }
                 >
-                  {g
-                    ? (g.winner === 0 ? 'W ' : 'L ') +
-                      (f.h === 0 ? g.hs : g.as) +
-                      '–' +
-                      (f.h === 0 ? g.as : g.hs)
-                    : '—'}
+                  {g ? score(g) : f.round === s.round ? 'NEXT' : '—'}
                 </b>
               </div>
             );
           })}
-          {shown < total && (
-            <button
-              className="btn"
-              onClick={() => setShown((n) => Math.min(total, n + 20))}
-            >
-              SHOW MORE GAMES ({total - shown})
+          {through < total && (
+            <button className="btn" onClick={() => setShowRest(true)}>
+              REST OF SCHEDULE ({total - through})
             </button>
-          )}
-          {s.seeds.length > 0 && (
-            <div className="hq-panel">
-              <h3 className="disp">PLAYOFF BRACKET</h3>
-              {s.bracket.map((b) => (
-                <div className="league-result" key={b.h + ':' + b.a}>
-                  <span>{s.teams[b.h].abbr}</span>
-                  <b className="num">
-                    {b.hw} – {b.aw}
-                  </b>
-                  <span>{s.teams[b.a].abbr}</span>
-                </div>
-              ))}
-            </div>
           )}
         </>
       )}
       {tab === 'Stats' && (
         <>
-          <div className="hq-panel">
-            <h2 className="disp">AI LEAGUE LEADERS</h2>
-            <p>
-              {s.sport === 'nba'
-                ? 'Points per game'
-                : 'Yards per game · passing, rushing or receiving'}{' '}
-              · regular-season AI box scores.
-            </p>
-            {leaders.length ? (
-              leaders.map(({ p, t, value }, i) => (
-                <div className="league-player" key={t.id + ':' + p.slot}>
-                  <i className="num">{i + 1}</i>
-                  <span>
-                    <b>{p.name}</b>
-                    <small>
-                      {t.abbr} · {p.slot} · {p.stats.games} GP
-                    </small>
-                  </span>
-                  <b className="num">{value.toFixed(1)}</b>
-                </div>
-              ))
-            ) : (
-              <p>Play your opening game to start the league’s stat race.</p>
-            )}
+          <div className="league-views" role="group" aria-label="Statistics view">
+            <button type="button" aria-pressed={!selected} onClick={() => setSelected(0)}>
+              League stats
+            </button>
+            <button type="button" aria-pressed={!!selected} onClick={() => setSelected(roster.id)}>
+              Scout roster
+            </button>
           </div>
-          <label className="league-select">
-            <span className="eyebrow">SCOUT A CLUB</span>
-            <select
-              value={roster.id}
-              onChange={(e) => setSelected(Number(e.target.value))}
-            >
-              {s.teams.slice(1).map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="hq-panel">
-            <h2 className="disp">{roster.name}</h2>
-            <p>
-              {roster.w}–{roster.l} · {roster.pf} PF / {roster.pa} PA ·{' '}
-              {leagueOverall(s, roster, pool)} OVR
-            </p>
-            {roster.players.map((p) => {
-              const rc = withLeagueForm(
-                rateCard(
-                  pool.byId.get(p.cardId)!,
-                  1,
-                  slotsFor(s.sport).find((slot) => slot.id === p.slot)?.pos ??
-                    undefined
-                ),
-                leagueBoost(s, roster, p)
-              );
-              return (
-                <div className="league-player" key={p.slot}>
-                  <span className="league-pos">{p.slot}</span>
-                  <span>
-                    <b>{p.name}</b>
-                    <small>
-                      {s.sport === 'nba'
-                        ? `${p.stats.points} PTS · ${p.stats.rebounds} REB · ${p.stats.assists} AST`
-                        : /^(QB|RB|WR|TE)/.test(p.slot)
-                          ? `${p.stats.yards} ${p.slot === 'QB' ? 'PASS' : p.slot === 'RB' ? 'RUSH' : 'REC'} YDS · ${p.stats.touchdowns} TD`
-                          : p.slot === 'K'
-                            ? `${p.stats.points} KICKING PTS`
-                            : /^(LT|LG|C|RG|RT)$/.test(p.slot)
-                              ? 'OFFENSIVE LINE'
-                              : `${p.stats.tackles} TKL · ${p.stats.sacks} SACKS`}{' '}
-                      · {p.stats.games} GP
-                    </small>
-                  </span>
-                  <span className="league-player-ovr">
-                    <b className="num">{rc.ovr}</b>
-                    <small
-                      className={
-                        rc.ovr >= p.base ? 'league-hot' : 'league-cold'
-                      }
+          {!selected ? (
+            <>
+              {totals.games > 0 && (
+                <section className="hq-panel league-club" aria-label="Your recorded stats">
+                  <span className="eyebrow">YOUR CLUB · REGULAR SEASON</span>
+                  <div>
+                    {totals.entries.map(entry => (
+                      <span key={entry.label}>
+                        <b className="disp num">{entry.value}</b>
+                        {entry.label}
+                      </span>
+                    ))}
+                  </div>
+                  <small>
+                    {totals.games === s.round
+                      ? 'From ' + totals.games + ' completed ' + (totals.games === 1 ? contest : unit) + '.'
+                      : 'Recorded plays available for ' +
+                        totals.games +
+                        ' of ' +
+                        s.round +
+                        ' ' +
+                        unit +
+                        '.'}
+                  </small>
+                </section>
+              )}
+              <div className="hq-panel league-leaders">
+                <h2 className="disp">LEAGUE LEADERS</h2>
+                <div role="group" className="league-categories" aria-label="Statistic">
+                  {stats.map((item, i) => (
+                    <button
+                      type="button"
+                      aria-pressed={item === stat}
+                      key={item.label}
+                      onClick={() => setMetric(i)}
                     >
-                      {rc.ovr > p.base ? '+' : ''}
-                      {rc.ovr - p.base}
-                    </small>
-                  </span>
+                      {item.label}
+                    </button>
+                  ))}
                 </div>
-              );
-            })}
-          </div>
+                <p>
+                  {stat.label} · simulated AI {stat.average ? 'per game' : 'totals'} · regular season
+                </p>
+                {leaders.length ? (
+                  leaders.map(({ p, t, value }, i) => (
+                    <div className="league-player" key={t.id + ':' + p.slot}>
+                      <i className="num">{i + 1}</i>
+                      <span>
+                        <b>{p.name}</b>
+                        <small>
+                          {t.abbr} · {p.slot} · {p.stats.games} GP
+                        </small>
+                      </span>
+                      <b className="num">
+                        {stat.average ? value.toFixed(1) : value} {stat.unit}
+                      </b>
+                    </div>
+                  ))
+                ) : (
+                  <p>
+                    {s.round
+                      ? 'No results in this category yet.'
+                      : 'Play your first ' + contest + ' to start the race.'}
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <label className="league-select">
+                <span className="eyebrow">SCOUT A CLUB</span>
+                <select value={roster.id} onChange={e => setSelected(Number(e.target.value))}>
+                  {s.teams.slice(1).map(t => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="hq-panel">
+                <h2 className="disp">{roster.name}</h2>
+                <p>
+                  {roster.w}–{roster.l} · {roster.pf} {soccer ? 'GF' : 'PF'} / {roster.pa}{' '}
+                  {soccer ? 'GA' : 'PA'} · {leagueOverall(s, roster, pool)} OVR
+                </p>
+                {roster.formation && <p>{roster.formation} · STARTING XI</p>}
+                <p className="league-rating-key">
+                  Match rating · change from opening day. AI stats are simulated.
+                </p>
+                {squadReport(pool, s, roster).map(({ player: p, match, change }) => {
+                  return (
+                    <div className="league-player" key={p.slot}>
+                      <span className="league-pos">{p.slot}</span>
+                      <span>
+                        <b>{p.name}</b>
+                        <small>
+                          {lineStats(s.sport, p)} · {p.stats.games} GP
+                        </small>
+                      </span>
+                      <span className="league-player-ovr">
+                        <b className="num">{match}</b>
+                        <small className={trend(change)}>{signed(change)}</small>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </>
       )}
       <p className="hq-footnote">

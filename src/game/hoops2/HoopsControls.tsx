@@ -3,8 +3,10 @@
 // and turns the inputs into engine calls.
 //
 // | Context            | A (gold)                                   | B (teal)            | C (glass)                 |
-// | Offense, ball      | SHOOT: hold and let go · tap = pump fake ·  | PASS: 120 ms wind-up | CALL: SCREEN / CUT / ISO  |
+// | Offense, ball      | SHOOT: hold and let go · tap = pump fake ·  | PASS: tap / hold lob | CALL: SCREEN / CUT / ISO  |
 // |                    | swipe = cross / step-back / spin (euro)     | held = lob          |                           |
+// | Finishing          | hold then slide onto PASS                   | pass out of a drive | dimmed during the finish  |
+// | Screen approaching |                                             |                     | SLIP for an early roll    |
 // | Rebound race       | BOARD: jump on down                         | hidden              | hidden                    |
 // | Dead ball          | tap: skip the replay                        | dimmed              | dimmed                    |
 // D is hidden in NBA. A teammate on the court is a pass target (tap him).
@@ -12,10 +14,78 @@ import React from 'react';
 import { Cluster, type ClusterInput, Radial, type Slot, type SlotSpec } from '../hud/Cluster';
 import { Stick } from '../StickPad';
 import type { StickOut } from '../stick';
-import { PUMP_EVERY, pumpFake, unrise } from './engine';
+import { SWIPE_PX, TAP_MS, TAP_PX } from '../hud/gestures';
+import { canDish, canSlip, PUMP_EVERY, pumpFake, unrise } from './engine';
 import type { Possession } from './types';
+import { incoming } from './receiving';
 
 export type HoopsCtx = 'offense' | 'board' | 'dead';
+export type Read = 'normal' | 'dish' | 'slip';
+
+/** Codex (OpenAI). No extra buttons. PASS lights up through the gather and
+ * CALL becomes SLIP just while the original screen can still be changed. */
+export function readOf(p: Possession | null, replaying: boolean): Read {
+  if (!p || replaying || p.end) return 'normal';
+  return canDish(p) ? 'dish' : canSlip(p) ? 'slip' : 'normal';
+}
+
+type PassBounds = { left: number; top: number; width: number; height: number };
+
+/** One SHOOT touch. A quick flick stays a move, even if it crosses PASS.
+ * For a deliberate pass, first hold still for a tap, then enter the button
+ * itself. Include the final point when Safari batches motion with lift. */
+export class ShotTouch {
+  private start: ClusterInput | null = null;
+  private flick = false;
+
+  begin(e: ClusterInput) {
+    this.start = e;
+    this.flick = false;
+  }
+
+  clear() {
+    this.start = null;
+  }
+
+  read(e: ClusterInput, atRim: boolean, bounds: () => PassBounds | undefined): 'wait' | 'swipe' | 'dish' | 'lift' | 'cancel' {
+    const start = this.start;
+    if (!start) return 'wait';
+    if (e.phase === 'cancel') {
+      this.clear();
+      return 'cancel';
+    }
+    const held = e.t - start.t >= TAP_MS;
+    if (!held && (e.dist ?? 0) >= TAP_PX) this.flick = true;
+    const slide = atRim && held && !this.flick;
+    let towardPass = false;
+    if (slide && (e.dist ?? 0) >= SWIPE_PX && e.x !== undefined && e.y !== undefined) {
+      const r = bounds();
+      if (r) {
+        const x = r.left + r.width / 2 - e.x;
+        const y = r.top + r.height / 2 - e.y;
+        const radius = Math.min(r.width, r.height) / 2;
+        if (Math.hypot(x, y) <= radius) {
+          this.clear();
+          return 'dish';
+        }
+        // Only defer a swipe headed through the button. A step-back or
+        // euro in any other direction stays available for its full window.
+        const dx = e.x - (start.x ?? e.x), dy = e.y - (start.y ?? e.y);
+        towardPass = dx * x + dy * y > 0 && Math.abs(dx * y - dy * x) <= radius * Math.hypot(dx, dy);
+      }
+    }
+    // A held slide can cross the gesture threshold several samples before
+    // the thumb arrives. Drifting short of the pass button keeps the shot.
+    if (!towardPass && e.gesture?.kind === 'swipe') {
+      this.flick = true;
+      if (e.phase === 'up') this.clear();
+      return 'swipe';
+    }
+    if (e.phase !== 'up') return 'wait';
+    this.clear();
+    return 'lift';
+  }
+}
 
 /** The CALL radial's items. ISO clears a side for the top-usage card (NBA-03). */
 export const CALLS: { id: 'screen' | 'cut' | 'iso'; label: string }[] = [
@@ -60,7 +130,7 @@ const BOARD = svg(
 );
 
 /** The four slots for a context (pure: tested). */
-export function slotsFor(ctx: HoopsCtx): Record<Slot, SlotSpec> {
+export function slotsFor(ctx: HoopsCtx, read: Read = 'normal'): Record<Slot, SlotSpec> {
   const hidden: SlotSpec = { label: '', tone: 'glass', hidden: true };
   if (ctx === 'board')
     return {
@@ -79,17 +149,17 @@ export function slotsFor(ctx: HoopsCtx): Record<Slot, SlotSpec> {
       disabled: ctx === 'dead',
       aria: 'Shoot: hold and let go at the top. Tap to pump fake. Swipe for a move.'
     },
-    B: { label: 'PASS', icon: PASS, tone: 'teal', disabled: ctx === 'dead', aria: 'Pass to the man you aim at. Hold for a lob.' },
-    C: { label: 'CALL', icon: CALL, tone: 'glass', disabled: ctx === 'dead', aria: 'Call a play: screen, cut or isolation' },
+    B: {
+      label: 'PASS', icon: PASS, tone: 'teal', disabled: ctx === 'dead',
+      aria: read === 'dish' ? 'Pass out of the finish. Slide here from Shoot or tap.' : 'Pass to the man you aim at. Hold for a lob.'
+    },
+    C: read === 'slip' && ctx === 'offense'
+      ? { label: 'SLIP', icon: PASS, tone: 'teal', aria: 'Send your screener to the rim now' }
+      : { label: 'CALL', icon: CALL, tone: 'glass', disabled: ctx === 'dead', aria: 'Call a play: screen, cut or isolation' },
     D: hidden
   };
 }
 
-/**
- * Which slots are dimmed right now, as the `data-off` value the loop writes every frame (NBA-18: the
- * old buttons kept the state of their last React render). A: nobody to shoot or jump for; B: no ball
- * in hand to pass; C: no ball in hand, or the call still recharging.
- */
 /**
  * SHOOT lifted (nba-2 fix): the gesture decides, never the engine's clock. A tap is a pump fake while
  * he hasn't left the floor, and still one when the gather rose at most UNRISE_S before the lift got
@@ -98,27 +168,32 @@ export function slotsFor(ctx: HoopsCtx): Record<Slot, SlotSpec> {
  *   'pump' a fake went up · 'wait' a tap, but too soon after the last fake · 'release' shoot · 'none'
  */
 export function liftShoot(p: Possession, tap: boolean): 'pump' | 'wait' | 'release' | 'none' {
-  const gathering = !!p.meter?.gather || (!!p.finish && p.t < p.finish.tUp && !p.ball);
+  const gathering = !!p.meter?.gather || (!!p.finish && !p.finish.committed && p.t < p.finish.tUp && !p.ball);
   if (tap && (gathering || unrise(p))) {
     const h = p.handler !== null ? p.bodies[p.handler] : null;
     const tooSoon = !!h && p.t - (h.pumpAt ?? -9) < PUMP_EVERY;
     if (pumpFake(p)) return 'pump';
     return tooSoon ? 'wait' : 'none';
   }
+  // Dunks have no timing meter, but lifting still commits to the finish.
+  if (p.finish) p.finish.committed = true;
   return p.meter && p.meter.off === undefined ? 'release' : 'none';
 }
 
+/** The loop dims a slot on the frame its action becomes unavailable (NBA-18). */
 export function offOf(p: Possession | null, replaying: boolean): string {
   const dead = !p || !!p.end || replaying;
   const out: string[] = [];
-  if (dead || (p.handler === null && p.ball?.kind !== 'loose') || p.meter?.off !== undefined) out.push('a');
-  if (dead || p.handler === null || !!p.ball || !!p.meter || !!p.finish) out.push('b');
-  if (dead || p.handler === null || !!p.ball || (!!p.meter && !p.meter.gather) || !!p.finish || p.t < (p.callReadyAt ?? 0)) out.push('c');
+  if (dead || (p.handler === null && p.ball?.kind !== 'loose' && !incoming(p)) || p.meter?.off !== undefined) out.push('a');
+  if (dead || ((p.handler === null || !!p.ball) && !incoming(p)) || ((!!p.meter || !!p.finish) && !canDish(p))) out.push('b');
+  if (dead || p.handler === null || !!p.ball || (!!p.meter && !p.meter.gather) || !!p.finish ||
+      (p.t < (p.callReadyAt ?? 0) && !canSlip(p))) out.push('c');
   return out.join(' ');
 }
 
 export function HoopsControls({
   ctx,
+  read = 'normal',
   buttonsOnly,
   callOpen,
   rootRef,
@@ -131,6 +206,7 @@ export function HoopsControls({
   onCallClose
 }: {
   ctx: HoopsCtx;
+  read?: Read;
   buttonsOnly: boolean;
   callOpen: boolean;
   /** the loop toggles `data-off` on this element as the possession changes (NBA-18) */
@@ -144,10 +220,10 @@ export function HoopsControls({
   onCallClose: () => void;
 }) {
   return (
-    <div className="hg2-controls" ref={rootRef}>
+    <div className="hg2-controls" ref={rootRef} data-read={ctx === 'offense' ? read : 'normal'}>
       <div className="ps-scrim" aria-hidden="true" />
       <Stick onChange={onStick} onSprintEdge={onSprintEdge} onOtherTap={(x, y) => onCourtTap(x, y)} />
-      <Cluster slots={slotsFor(ctx)} onInput={onInput} buttonsOnly={buttonsOnly} arc={ctx === 'offense' ? MOVE_ARC : undefined} arcOff={callOpen} onArc={onArc} />
+      <Cluster slots={slotsFor(ctx, read)} onInput={onInput} buttonsOnly={buttonsOnly} arc={ctx === 'offense' ? MOVE_ARC : undefined} arcOff={callOpen} onArc={onArc} />
       <Radial items={CALLS} at="C" open={callOpen && ctx === 'offense'} onPick={onCall} onClose={onCallClose} />
     </div>
   );

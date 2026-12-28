@@ -2,17 +2,17 @@ import { MintNumber } from './CardSerial';
 // Codex: presentation-only arena entrance for the already-awarded pack. Position/team clues,
 // tier-aware impact and an extra GOAT escalation precede the original full-pack reveal.
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { packSound, sfx, vibrate } from '../lib/sound';
+import { duckMusic, packSound, sfx, vibrate } from '../lib/sound';
 import { Confetti } from '../ui/common';
 import { CountUp, reducedMotion } from '../ui/motion';
 import './pack-reveal.css';
 import './pack-cinema.css';
 import { PackAtmosphere } from './PackAtmosphere';
 import { packSequence } from './pack-sequence';
-import { GoatCrown, Laurel, Pulse, UtCard, UtCardBack } from './CardArt';
+import { GoatCrown, Laurel, Pulse, UtCard, UtCardBack, useCardCover } from './CardArt';
 import { weekLabel } from './editions';
 import { bigWalkout, walkoutClues } from './walkout';
-import { PackArt } from './Hub';
+import { PackArt } from './PackArt';
 import { revealOrder, walkoutLevel } from './packs';
 import { seasonText } from './pool';
 import { TIER_NAMES } from './rate';
@@ -22,6 +22,8 @@ type Phase = 'pack' | 'tear' | 'walkout' | 'reveal';
 
 /** Card width in the reveal grid, by how many there are. */
 function gridFor(n: number): { cols: number; w: number } {
+  if (n === 1) return { cols: 1, w: 194 };
+  if (n === 2) return { cols: 2, w: 143 };
   if (n <= 3) return { cols: n, w: 104 };
   if (n <= 6) return { cols: 3, w: 96 };
   if (n <= 12) return { cols: 4, w: 76 };
@@ -31,17 +33,21 @@ function gridFor(n: number): { cols: number; w: number } {
 
 export function PackOpening({
   opening,
+  preview = false,
   onDone,
   dupes,
   onSellDupes,
 }: {
   opening: Opening;
+  /** An owner-only visual sample, with no reward or inventory actions. */
+  preview?: boolean;
   onDone: (to?: UtView) => void;
   /** Claude: this pack's spare copies in Duplicate Storage, and quick-selling them */
   dupes?: { uids: string[]; coins: number };
   onSellDupes?: (uids: string[]) => void;
 }) {
-  const [sellStep, setSellStep] = useState<0 | 1 | 2>(0);
+  const [sale, setSale] = useState<{ uids: string[]; coins: number; confirm: () => void } | 'sold' | null>(null);
+  const offer = sale === 'sold' ? undefined : sale ?? dupes;
   const modal = useRef<HTMLDivElement>(null);
   const invoker = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   useLayoutEffect(() => {
@@ -63,11 +69,14 @@ export function PackOpening({
   // Claude: the two content-drop promos get their own walkout flourish
   const promoEdition = star?.tier === 'standout' || star?.tier === 'landmark' ? star.tier : null;
   const level = star ? walkoutLevel(star) : 0;
+  // Warm a static photo while the pack is sealed. Never reveal it before the walkout.
+  useCardCover(level ? star?.line : undefined);
   const sequence = packSequence(star?.tier, level);
   // Claude wave 2: the big walkout's clue sequence (era → conference/division → franchise → card)
   const clues = star && level >= 2 && bigWalkout(star) ? walkoutClues(star) : null;
   const [division, setDivision] = useState(false);
 
+  useEffect(() => duckMusic(), []);
   const [surge, setSurge] = useState(false);
   const score = useRef<(() => void)[]>([]);
   const silence = () => {
@@ -163,7 +172,17 @@ export function PackOpening({
   };
 
   const g = gridFor(order.length);
+  // Keep the full preview visible on narrow phones, including the NFL's 16 slots.
+  if (preview && typeof window !== 'undefined') {
+    g.w = Math.min(g.w, Math.max(36, Math.floor((window.innerWidth - 40 - 10 * (g.cols - 1)) / g.cols)));
+  }
   const done = phase === 'reveal' && flipped >= order.length;
+  // A keyboard or switch user can activate a button that disappears with
+  // the previous stage. Keep Escape and Tab inside this dialog afterwards.
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body)
+      modal.current?.focus({ preventScroll: true });
+  }, [phase, step, done]);
   const golds = order.filter((c) => c.tier !== 'bronze' && c.tier !== 'silver').length;
   const l = star?.line;
   const packLabel = opening.title.replace(/ Pack$/, '').toUpperCase();
@@ -186,7 +205,7 @@ export function PackOpening({
       ref={modal}
       tabIndex={-1}
       aria-modal="true"
-      aria-label={'Opening ' + opening.title}
+      aria-label={(preview ? 'Preview ' : 'Opening ') + opening.title}
       onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); if (done) onDone(); else skip(); }
         if (event.key !== 'Tab') return;
@@ -197,8 +216,21 @@ export function PackOpening({
           event.preventDefault(); (event.shiftKey ? last : first).focus();
         }
       }}
-      onClick={() => (phase === 'pack' ? tear() : phase === 'walkout' && step >= 4 ? setPhase('reveal') : undefined)}
+      onClick={() => {
+        if (phase === 'pack') tear();
+        else if (phase === 'walkout' && step >= 4) {
+          silence();
+          setPhase('reveal');
+        }
+      }}
     >
+      {phase !== 'reveal' && (
+        <div className="arena-portal" aria-hidden="true">
+          <div className="arena-tunnel" />
+          <div className="arena-ribbon left" />
+          <div className="arena-ribbon right" />
+        </div>
+      )}
       {!still && !walkoutSkipped.current && phase !== 'reveal' && (
         <PackAtmosphere phase={phase} step={step} surge={surge} goat={star?.tier === 'goat'} premium={level >= 3} seed={opening.id} />
       )}
@@ -206,13 +238,13 @@ export function PackOpening({
         <div className="ut-cinema-brand" aria-hidden="true">
           <i />
           <span>
-            PERFECT
+            {preview ? 'TEST' : 'PERFECT'}
             <br />
-            <b>SEASON</b>
+            <b>{preview ? 'PREVIEW' : 'SEASON'}</b>
           </span>
         </div>
       )}
-      {phase === 'walkout' && (
+      {phase === 'walkout' && step === 0 && (
         <div className="ut-cinema-doors" aria-hidden="true">
           <i />
           <i />
@@ -243,7 +275,7 @@ export function PackOpening({
                 tear();
               }}
             >
-              BREAK THE SEAL <span>Tap to open</span>
+              BREAK THE SEAL <span aria-hidden="true">»</span>
             </button>
           ) : (
             <span className="ut-tear-hint">LIGHTS DOWN. EYES UP.</span>
@@ -356,7 +388,7 @@ export function PackOpening({
                 {star.tier === 'gold' ? (level >= 2 ? 'GOLD STAR' : 'GOLD') : TIER_NAMES[star.tier].toUpperCase()}
               </b>
               <span className="ut-walk-card">
-                <UtCard rc={star} mint={starCopy?.mint} numbered w={190} attrs pose={level >= 2 ? 'cheer' : 'stand'} tilt={step >= 4} />
+                <UtCard rc={star} mint={preview ? undefined : starCopy?.mint} numbered={!preview} w={190} attrs pose="stand" tilt={step >= 4} />
               </span>
               <span className="ut-walk-ovr">
                 <b className="disp num">
@@ -369,7 +401,7 @@ export function PackOpening({
                   </small>
                 </span>
               </span>
-              {special && opening.mint && (
+              {special && !preview && opening.mint && (
                 <div className="ut-rare-number">
                   <span className="eyebrow">YOUR REGISTERED COPY</span>
                   <strong className="disp num">
@@ -416,7 +448,7 @@ export function PackOpening({
 
       {phase === 'reveal' && (
         <div className="ut-reveal">
-          <span className="eyebrow">{opening.title}</span>
+          <span className="eyebrow">{preview && 'PREVIEW · '}{opening.title}</span>
           <h2 className="disp">
             {!done
               ? 'Opening…'
@@ -434,9 +466,10 @@ export function PackOpening({
                       ? 'A Hot Season!'
                       : golds
                         ? golds + (golds === 1 ? ' gold' : ' golds')
-                        : order.length + ' new cards'}
+                        : order.length + (preview ? ' sample cards' : ' new cards')}
           </h2>
-          {done && opening.mint && (
+          {preview && <p className="ut-preview-note">Sample only · No cards awarded</p>}
+          {done && !preview && opening.mint && (
             <p className="ut-mint-receipt">
               {starCopy?.mint ? (
                 <>
@@ -449,7 +482,7 @@ export function PackOpening({
               )}
             </p>
           )}
-          {done && !!opening.stored && (
+          {done && !preview && !!opening.stored && (
             <p className="ut-storage-receipt">
               {opening.stored} duplicate {opening.stored === 1 ? 'copy was' : 'copies were'} saved to Duplicate Storage.
             </p>
@@ -466,7 +499,7 @@ export function PackOpening({
                     <UtCardBack w={g.w} />
                   </span>
                   <span className="ut-flip-front">
-                    <UtCard rc={rc} mint={copies[i]?.mint} numbered w={g.w} />
+                    <UtCard rc={rc} mint={preview ? undefined : copies[i]?.mint} numbered={!preview} w={g.w} />
                   </span>
                 </span>
               </span>
@@ -482,33 +515,34 @@ export function PackOpening({
               </span>
             ))}
           </div>
-          {done && dupes && dupes.uids.length > 0 && onSellDupes && sellStep < 2 && (
+          {done && !preview && offer && offer.uids.length > 0 && onSellDupes && (
             <div className="ut-dupes-bar rise-in">
               <span>
-                <b className="num">{dupes.uids.length}</b> {dupes.uids.length === 1 ? 'duplicate' : 'duplicates'} sent to storage
+                <b className="num">{offer.uids.length}</b> {offer.uids.length === 1 ? 'duplicate' : 'duplicates'} sent to storage
               </span>
               <button
-                className={'btn' + (sellStep ? ' gold' : '')}
+                className={'btn' + (sale ? ' gold' : '')}
                 onClick={() => {
                   sfx.click();
-                  if (sellStep === 0) setSellStep(1);
-                  else {
-                    onSellDupes(dupes.uids);
-                    setSellStep(2);
+                  if (!sale) {
+                    setSale({ ...offer, confirm: () => onSellDupes(offer.uids) });
+                  } else if (sale !== 'sold') {
+                    sale.confirm();
+                    setSale('sold');
                   }
                 }}
               >
-                {sellStep ? 'CONFIRM +' + dupes.coins.toLocaleString('en-US') : 'QUICK SELL DUPES'}
+                {sale ? 'CONFIRM +' + offer.coins.toLocaleString('en-US') : 'QUICK SELL DUPES'}
               </button>
             </div>
           )}
           {done && (
             <div className="ut-reveal-btns rise-in">
-              <button className="btn" onClick={() => (sfx.click(), onDone('club'))}>
+              {!preview && <button className="btn" onClick={() => (sfx.click(), onDone('club'))}>
                 SEE CLUB
-              </button>
+              </button>}
               <button className="btn primary" onClick={() => (sfx.click(), onDone())}>
-                DONE
+                {preview ? 'BACK TO PACK STUDIO' : 'DONE'}
               </button>
             </div>
           )}

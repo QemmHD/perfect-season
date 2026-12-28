@@ -5,7 +5,20 @@ import React, { useState } from 'react';
 import { daysBetween, nextSeason, per, promosOn, seasonOn, upcoming } from './calendar';
 import { HQArrow } from './Clubhouse';
 import { fcToDisplay } from './fc-scale';
+import { pickFor } from '../engine/sport';
 import type { UtSport } from './types';
+
+// The calendar and pass IDs are shared across sports, the visible promo copy follows the league.
+function leagueCopy(season: NonNullable<ReturnType<typeof seasonOn>>, sport: UtSport) {
+  const football: Record<string,[string,string]> = {
+    'Opening Tip': ['Opening Drive', 'Every dynasty starts with a kickoff.'],
+    'Holiday Hoops': ['Holiday Gridiron', 'From the Christmas slate to the final week of the season.'],
+    'Road to the Ring': ['Road to the Ring', 'Legends of the postseason. One perfect season.'],
+    'Year Two: Opening Night': ['Year Two: Kickoff', 'One year in. Still undefeated?'],
+  };
+  const overrides=pickFor<[string,string] | undefined>(sport, { nba: undefined, nfl: football[season.name], soccer: undefined });
+  return { name: overrides?.[0] ?? season.name, tagline: overrides?.[1] ?? season.tagline };
+}
 
 const fmtDay = (d: string) => {
   const dt = new Date(d + 'T12:00:00Z');
@@ -17,6 +30,7 @@ export function SeasonBanner({ day, sport, onStore, compact = false }: { day: st
   const [open, setOpen] = useState(false);
   const s = seasonOn(day);
   if (!s) return null;
+  const copy = leagueCopy(s,sport);
   const left = daysBetween(day, s.end) + 1;
   const live = promosOn(day).filter((p) => per(p.count, sport));
   const next = upcoming(day, 3, sport);
@@ -28,8 +42,8 @@ export function SeasonBanner({ day, sport, onStore, compact = false }: { day: st
       <span className="eyebrow">
         THIS SEASON · {String(s.n).padStart(2, '0')} · {left} {left === 1 ? 'DAY' : 'DAYS'} LEFT
       </span>
-      <b className="disp">{s.name}</b>
-      <small>{s.tagline}</small>
+      <b className="disp">{copy.name}</b>
+      <small>{copy.tagline}</small>
       {live.length > 0 && (
         <span className="ut-season-chips">
           {live.map((p) => (
@@ -58,7 +72,7 @@ export function SeasonBanner({ day, sport, onStore, compact = false }: { day: st
         ))}
         {soon && (
           <span>
-            <b>{fmtDay(soon.start)}</b> Season {String(soon.n).padStart(2, '0')}: {soon.name}
+            <b>{fmtDay(soon.start)}</b> Season {String(soon.n).padStart(2, '0')}: {leagueCopy(soon,sport).name}
           </span>
         )}
         {!next.length && !soon && <span>New programs drop on Fridays.</span>}

@@ -61,6 +61,14 @@ describe('touch prefs', () => {
     expect(firstTime('nfl', 2)).toBe(true);
     expect(loadPrefs().hints).toEqual({ nba: 12, nfl: 4 });
   });
+  it('remembers each camera without disturbing a calibration or accepting arbitrary modes', () => {
+    mem.setItem(PREFS_KEY, JSON.stringify({ v: 1, offsetMs: -45, camera: { nba: 'wide', nfl: 'high', hockey: 'live' } }));
+    expect(loadPrefs()).toEqual({ v: 1, offsetMs: -45, camera: { nba: 'wide' } });
+    savePrefs({ camera: { nfl: 'close' } });
+    savePrefs({ hints: { soccer: 16 } });
+    savePrefs({ camera: { soccer: 'live' } });
+    expect(loadPrefs()).toEqual({ v: 1, offsetMs: -45, hints: { soccer: 16 }, camera: { nba: 'wide', nfl: 'close', soccer: 'live' } });
+  });
   it('works with no storage at all (a locked-down browser)', () => {
     const keep = globalThis.localStorage;
     (globalThis as unknown as { localStorage: unknown }).localStorage = undefined;

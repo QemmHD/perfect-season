@@ -87,47 +87,187 @@ export interface Placed extends LabelReq {
 
 const GAP = 2;
 
-/**
- * Place the chips: highest priority first, each at its wanted spot, else nudged up then down in
- * steps of its height (within its slack and the screen), else left out. Nothing placed overlaps.
- */
-export function layoutLabels(reqs: LabelReq[], W: number, H: number): Placed[] {
-  const placed: Placed[] = [];
-  const order = reqs.map((r, i) => ({ r, i })).sort((a, b) => b.r.pri - a.r.pri || a.i - b.i);
-  const hits = (x: number, y: number, w: number, h: number) => placed.some((p) => x < p.bx + p.bw + GAP && p.bx < x + w + GAP && y < p.by + p.bh + GAP && p.by < y + h + GAP);
-  for (const { r } of order) {
-    const bw = chipWidth(r.text);
-    const bh = CHIP_H;
-    const bx = Math.round(Math.min(Math.max(1, r.x - bw / 2), Math.max(1, W - bw - 1)));
-    const slack = r.slack ?? 3 * (bh + GAP);
-    const tries = [0];
-    for (let d = bh + GAP; d <= slack; d += bh + GAP) tries.push(-d, d);
-    for (const d of tries) {
-      const by = Math.round(r.y + d);
-      if (by < 0 || by + bh > H) continue;
-      if (hits(bx, by, bw, bh)) continue;
-      placed.push({ ...r, bx, by, bw, bh });
-      break;
+interface Obstacle {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+type Projected = { x: number; y: number; s: number };
+
+const ballRadius = (s: number) => Math.max(4.5, s * 0.59); // .41 ft + outline, up to 1.32× stretch
+
+/** A small nudge at gather only. Where the outer arch crosses the net,
+ * move outward, leaving 2.4 projected feet for the hand to rise inside.
+ * A central or inside overlap would need a large move, so leave it alone. */
+export function meterOffset(cx: number, cy: number, radius: number, thickness: number, rim: Projected, ball: Projected) {
+  const dx = cx-rim.x, dy = cy-rim.y;
+  const free = radius - thickness/2 - 3 - ballRadius(ball.s);
+  const limit = Math.min(4, Math.floor(free - rim.s*2.4));
+  if (limit <= 0 || dy <= radius*.25 || Math.abs(dx) < rim.s*.75 || Math.abs(dx) >= radius*.8) return 0;
+  const net = Math.hypot(dx, dy-1.3*rim.s);
+  if (net < radius || net > radius + thickness/2 + 3 + .65*rim.s) return 0;
+  const amount = Math.sign(dx)*limit;
+  if (Math.hypot(cx+amount-ball.x, cy-ball.y) >= free) return 0;
+  // The fixed target projects beyond the track on its right shoulder.
+  const marker = radius + thickness/2 + 5;
+  if (dx < 0 && Math.hypot(dx+amount+.607*marker, dy-.794*marker) < rim.s+5) return 0;
+  return amount;
+}
+
+export interface LabelArea {
+  top: number;
+  bottom: number;
+  heads: {x:number; y:number}[];
+  width: (text:string) => number;
+  ball?: Projected;
+  rim?: Projected;
+  meter?: Obstacle;
+  previous?: readonly Placed[];
+}
+
+// CSS pixels, in the same camera frame as the chips. Reserve the full
+// bounce/flight stretch and net recoil, so a change of pose or a swish
+// doesn't by itself shuffle the readout.
+function protectedCourt(area?: LabelArea): Obstacle[] {
+  const blocks: Obstacle[] = [];
+  if (area?.ball) {
+    const { x, y, s } = area.ball;
+    const r = ballRadius(s);
+    blocks.push({ left: x-r, right: x+r, top: y-r, bottom: y+r });
+  }
+  if (area?.rim) {
+    const { x, y, s } = area.rim;
+    const r = s * 1.15; // .75 ft + paint, perspective and the swaying net
+    blocks.push({ left: x-r, right: x+r, top: y-s, bottom: y+2.1*s });
+  }
+  if (area?.meter) blocks.push(area.meter);
+  return blocks;
+}
+
+const blocked = (blocks: Obstacle[], x: number, y: number, w: number, h: number) =>
+  blocks.some(b => x < b.right + GAP && b.left < x + w + GAP && y < b.bottom + GAP && b.top < y + h + GAP);
+
+// A narrow phone can have no free row between the hoop and the HUD. Try
+// nearby obstacle edges, including the lanes beside the ball and the rim.
+function place(area: LabelArea | undefined, blocks: Obstacle[], r: LabelReq, W: number, H: number, w: number, h: number) {
+  const shot = area && (area.rim || area.meter || area.ball) && r.pri >= 5 && r.slack === undefined;
+  const name = !!area && (r.pri === 3 || r.pri === 4);
+  const prior = area?.previous?.find(p => p.pri === r.pri && (shot || p.text === r.text));
+  // The camera can cross the centreline during a shot. Keep feedback
+  // over the same shoulder from gather to release, clear of the flight.
+  const left = prior ? prior.bx + prior.bw/2 < prior.x : area?.rim && area.rim.x > r.x;
+  const wanted = r.x - w/2 + (shot ? (left ? -1 : 1) * (w/2+16) : 0);
+  const x = Math.round(Math.max(1, Math.min(W-w-1, wanted)));
+  const y = Math.round(r.y) + (shot ? CHIP_H-h : 0);
+  const slack = shot ? Infinity : r.slack ?? 3*(CHIP_H+GAP);
+  const top = Math.ceil(Math.max(y-slack, area?.top ?? 0));
+  // A name must stay above its player, with the pointer near his head.
+  const base = Math.floor(Math.min(y + (name ? Math.min(slack, 5) : slack), (area?.bottom ?? H)-h));
+  const side = shot ? W : name && slack ? Math.ceil(w/2)+20 : 0;
+  const min = Math.max(1, x-side), max = Math.min(W-w-1, x+side);
+  if (top > base || min > max) return;
+  // Follow the player immediately but let a displaced tag settle gently.
+  const ease = (v: number, to: number) => Math.round(v + Math.max(-2, Math.min(2, to-v)));
+  const px = Math.max(min, Math.min(max, prior ? ease(r.x + prior.bx + (prior.bw-w)/2 - prior.x, x) : x));
+  const py = Math.max(top, Math.min(base, prior ? ease(y + prior.by - Math.round(prior.y), y) : y));
+  if (!blocked(blocks, px, py, w, h)) return { x: px, y: py };
+
+  // Only do the edge search when the preferred location is blocked.
+  const xs = [px], ys = [py];
+  if (x !== px) xs.push(x);
+  if (y !== py && y >= top && y <= base) ys.push(y);
+  for (const b of blocks) {
+    const l = Math.floor(b.left-w-GAP), right = Math.ceil(b.right+GAP);
+    const t = Math.floor(b.top-h-GAP), bottom = Math.ceil(b.bottom+GAP);
+    if (right <= min || l >= max || bottom <= top || t >= base) continue;
+    if (l >= min) xs.push(l);
+    if (right <= max) xs.push(right);
+    if (t >= top) ys.push(t);
+    if (bottom <= base) ys.push(bottom);
+  }
+  let cost = Infinity;
+  let best: { x: number; y: number } | undefined;
+  for (const bx of xs) for (const by of ys) {
+    // Prefer continuity and avoid dropping a shot readout over faces.
+    const jump = Math.abs(bx-px) + Math.abs(by-py);
+    const score = Math.abs(bx-x) + Math.abs(by-y) + (by > y+4 ? 30 : 0) + (prior ? 2*jump : 0);
+    if (score < cost && !blocked(blocks, bx, by, w, h)) {
+      best = { x: bx, y: by };
+      cost = score;
     }
+  }
+  return best;
+}
+
+/** Place the highest priority shot feedback first, then names and odds.
+ * Drop a lower priority chip if there's no clear place within its slack. */
+export function layoutLabels(reqs: LabelReq[], W: number, H: number, area?: LabelArea): Placed[] {
+  const placed: Placed[] = [];
+  const order = reqs.slice().sort((a,b) => b.pri-a.pri);
+  const blocks = protectedCourt(area);
+  const width = (r: LabelReq) => Math.min(W-2, area ? area.width(r.text) : chipWidth(r.text));
+  let heads = false;
+  for (let i = 0; i < order.length; i++) {
+    const r = order[i], other = order[i+1];
+    if (area && r.pri < 5 && !heads) {
+      for (const p of area.heads) blocks.push({ left: p.x-6, right: p.x+6, top: p.y, bottom: p.y+11 });
+      heads = true;
+    }
+    // A timing or coverage line and its caption move as one unit.
+    const pair = area?.meter && r.pri === 6 && other?.pri === 5 && other.x === r.x &&
+      r.slack === undefined && other.slack === undefined;
+    const bw = width(r), caption = pair ? width(other) : 0;
+    const height = CHIP_H + (r.pri === 3 || r.pri === 4 ? 3 : 0); // include the pointer
+    let stack = pair ? CHIP_H + GAP : 0;
+    let w = Math.max(bw, caption);
+    let spot = place(area, blocks, r, W, H, w, height+stack);
+    if (!spot && stack) {
+      stack = 0;
+      w = bw;
+      spot = place(area, blocks, r, W, H, w, height);
+    }
+    if (!spot) continue;
+    const { x, y } = spot;
+    placed.push({ ...r, bx: x + Math.round((w-bw)/2), by: y+stack, bw, bh: CHIP_H });
+    if (stack) {
+      placed.push({ ...other, bx: x + Math.round((w-caption)/2), by: y, bw: caption, bh: CHIP_H });
+      i++;
+    }
+    blocks.push({ left: x, right: x+w, top: y, bottom: y+height+stack });
   }
   return placed;
 }
 
-/** Draw a placed chip: a dark plate, the folded text in the pixel font (z = 2). */
+// Codex (OpenAI) · Astra. Use the app's local face on the same dark,
+// angled plates as football. Keep the 3×5 font above for the score art.
+export const COURT_FONT = 'italic 900 11px Archivo, sans-serif';
 export function drawChip(ctx: CanvasRenderingContext2D, p: Placed): void {
-  ctx.fillStyle = 'rgba(8,10,18,0.82)';
-  ctx.fillRect(p.bx, p.by, p.bw, p.bh);
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  ctx.fillRect(p.bx, p.by, p.bw, 1);
-  ctx.fillStyle = p.color;
-  const z = CHIP_Z;
-  const s = p.text;
-  const x0 = p.bx + 2 * z;
-  const y0 = p.by + z;
-  for (let i = 0; i < s.length; i++) {
-    const g = F35[s[i]] ?? F35[' '];
-    for (let r = 0; r < 5; r++) for (let col = 0; col < 3; col++) if (g[r * 3 + col] === '1') ctx.fillRect(x0 + (i * 4 + col) * z, y0 + r * z, z, z);
+  const { bx:x, by:y, bw:w, bh:h, color }=p;
+  ctx.fillStyle = 'rgba(3,20,31,.93)';
+  ctx.beginPath();
+  ctx.moveTo(x+3,y);
+  ctx.lineTo(x+w,y);
+  ctx.lineTo(x+w-3,y+h);
+  ctx.lineTo(x,y+h);
+  ctx.closePath();
+  ctx.fill();
+  if (p.pri === 3 || p.pri === 4) {
+    // Mark the actual player, even when his name has to shift in from touch.
+    const mid = Math.min(x+w-7, Math.max(x+5,p.x));
+    ctx.fillStyle = p.pri === 4 ? '#ffd35a' : '#25efd1';
+    ctx.beginPath();
+    ctx.moveTo(mid-3,y+h);
+    ctx.lineTo(mid+3,y+h);
+    ctx.lineTo(mid,y+h+3);
+    ctx.closePath();
+    ctx.fill();
   }
+  ctx.font = COURT_FONT;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(p.text, x+w*0.5, y+h*0.5+0.5, Math.max(1,w-8));
 }
 
 /** A chip's text, ready for the font (folded). */

@@ -1,25 +1,121 @@
-/* Implemented by Codex. Spotlight uses the same foil/crimp structure as existing store packs. */
-.ut-pack.p-spotlight {
-  --pk1: #7654aa;
-  --pk2: #112332;
-  --pkink: #faf0ff;
-  background: none;
-  border: 0;
+/* Codex (OpenAI). Pressed foil seams, a printed sport plate and edition-specific inks.
+   em units preserve the same composition in the tray, store, rewards and cinema. */
+.foil-pack.ut-pack.p-spotlight { --pk1:#e7c6ff; --pk2:#8048d1; --foil:#b99afc; }
+.foil-pack.ut-pack.p-goat { --pk1:#ffe7ad; --pk2:#b0742c; --foil:#ffd882; }
+.foil-pack.ut-pack.p-icon { --pk1:#ffefce; --pk2:#b79862; --foil:#fff0c8; }
+.foil-pack.p-premium, .foil-pack.p-jumbo { --foil:#ffe18c; }
+.foil-pack.ut-pack { --foil-tone:var(--foil,var(--pk1)); }
+.foil-pack.ut-pack .ut-pack-body {
+  border-radius:.25em; isolation:isolate;
+  background:linear-gradient(145deg,var(--pk2),#06121e 45%);
+  box-shadow:inset 0 0 0 .16em var(--foil-tone);
 }
-.p-spotlight .ut-pack-body {
+.ut-pack.foil-pack img {
+  position:absolute; z-index:-2; width:100%; height:100%; inset:0;
+  object-fit:cover; object-position:98% center; opacity:.95; pointer-events:none;
+}
+.foil-pack .ut-pack-body::before,.foil-pack .ut-pack-body::after {
+  position:absolute; inset:0; content:''; pointer-events:none;
+}
+.foil-pack .ut-pack-body::before {
+  z-index:-1;
   background:
-    linear-gradient(112deg, transparent 20%, #b6f6e540 43%, transparent 57%), repeating-linear-gradient(132deg, transparent 0 1.1em, #d4bcff17 1.1em 1.18em),
-    radial-gradient(90% 75% at 50% 38%, #72529b, #152a35 80%);
-  box-shadow:
-    inset 0 0 0 0.2em #d2b8f378,
-    inset 0 0 3em #080d244d;
+    linear-gradient(134deg, var(--foil-tone) 0 3%,transparent 3.5% 4.5%,var(--foil-tone) 5% 5.6%,transparent 6% 91%,var(--foil-tone) 91.5% 92.5%,transparent 93% 94%,var(--foil-tone) 94.5%),
+    linear-gradient(0deg,#040c18 0%,#030e1ad6 26%,transparent 60%),
+    linear-gradient(125deg,#050e1c95, transparent 56%,var(--pk2));
 }
-.p-spotlight .ut-pack-body b {
-  color: #f5dc9d;
-  text-shadow: 0 0.05em #422653;
-  filter: drop-shadow(0 0 0.4em #f9e8bf22);
+.foil-pack .ut-pack-body::after {
+  background:
+    linear-gradient(101deg, #0a0e1980, #fffa 4%, #06070e55 6%, transparent 12% 88%,#040f1a50 94%, #fffa 96%, #0a0e1980),
+    linear-gradient(116deg, transparent 9%,#dfffff35 18%,transparent 30%);
+  opacity:.7; box-shadow:inset 0 0 0 .15em var(--foil-tone), inset 0 0 1.5em .3em var(--pk2);
 }
-.p-spotlight .ut-pack-label {
-  background: #090f224d;
-  color: #d0fbee;
+.ut-pack.foil-pack .ut-pack-body b {
+  position:absolute; bottom:21%; left:11%; z-index:1;
+  font-size:4.85em; color:var(--foil-tone); letter-spacing:-.035em; font-stretch:65%;
+  text-shadow:0 .05em 0 var(--pk2),0 .08em .05em #000;
 }
+.ut-pack.foil-pack .ut-pack-sport {
+  position:absolute; top:6%; left:10%; padding:.3em .45em;
+  color:#fff; background:#03101cc9; font-size:1.1em; letter-spacing:.13em;
+  border-left:.2em solid var(--foil-tone); line-height:1;
+}
+.ut-pack.foil-pack .ut-pack-label {
+  position:absolute; left:9%; right:9%; bottom:6%; z-index:1;
+  padding:.22em .2em; background:var(--foil-tone); border-radius:0; color:#081520;
+  text-align:center; font-size:1.32em; font-stretch:70%; line-height:1.15; letter-spacing:.02em;
+  transform:skewX(-7deg); box-shadow:0 -.15em 0 #030c18;
+}
+.foil-pack.ut-pack .ut-pack-crimp {
+  background:repeating-linear-gradient(90deg,#fcffff60 0 .1em,#04132355 .14em .25em,transparent .25em .34em),
+    linear-gradient(180deg, var(--pk2), var(--foil-tone) 58%, var(--pk2));
+  clip-path:polygon(0 0,100% 0,100% 100%,0 100%);
+}
+.foil-pack.ut-pack .ut-pack-foil { opacity:.66; }
+.foil-pack.small .ut-pack-foil { animation:none; background-position:64% 0; }
+.foil-pack.small .ut-pack-label { font-size:1.45em; }
+
+/* Differentiate the products when the front is only a thumb wide. */
+.ut-pack.foil-pack.p-goat img, .ut-pack.foil-pack.p-icon img {
+  object-position:center top;
+  object-fit:fill;
+  opacity:1;
+}
+.ut-pack.foil-pack:is(.p-goat,.p-icon) .ut-pack-body b {
+  bottom:19%; left:0; right:0; text-align:center;
+  font-size:3.65em; letter-spacing:-.02em;
+}
+.ut-pack.foil-pack.p-icon .ut-pack-body::before {
+  background:linear-gradient(to top,#ac814263,transparent 33%);
+}
+.ut-pack.foil-pack.p-icon .ut-pack-body b {
+  color:#4d2805;
+  text-shadow:0 .055em #fff5d2,0 .1em .04em #74410d61;
+}
+.ut-pack.foil-pack.p-icon .ut-pack-label { color:#fff8d9; background:#643c14; }
+.ut-pack.foil-pack.p-silver img { filter:grayscale(.94) sepia(.22) hue-rotate(153deg); }
+.ut-pack.foil-pack.p-bronze img { filter:sepia(.85) saturate(1.55); }
+.ut-pack.foil-pack.p-premium { --pk1:#f6da94; --pk2:#30175c; --foil:#ffd470; }
+.ut-pack.foil-pack.p-premium .ut-pack-body::before {
+  background:
+    linear-gradient(130deg,#a472ff 0 5%, transparent 5.3% 7%,#e8d4ff 7% 7.5%,transparent 7.8% 86%,#d0adff 86.3% 88%,#631ee9 88.5%),
+    linear-gradient(0deg,#19003e 6%, #420496e6 29%, #400bb411 61%,#4e18ce80);
+}
+.ut-pack.foil-pack.p-spotlight .ut-pack-body::before {
+  background:conic-gradient(from -12deg at 50% 98%,#5b1eae77,transparent 21deg,#582099c9 38deg,#1f054d 300deg,#7b34ed8a);
+}
+.ut-pack.foil-pack:is(.p-starter,.p-reward,.p-scout) .ut-pack-body::before {
+  background:linear-gradient(0deg,#00363c,#00736bbc 30%,#00cba92a 67%,#0226267a);
+}
+
+/* Codex (OpenAI). Printed Game Changers use existing sport artwork under
+   a two-ink crest, so neither opening nor preview needs another image. */
+.ut-pack.foil-pack.p-lockdown { --pk1:#b2ffe5; --pk2:#006369; --foil:#82ffdc; }
+.ut-pack.foil-pack.p-primetime { --pk1:#ffe3a3; --pk2:#aa2855; --foil:#ffdc8f; }
+.ut-pack.foil-pack:is(.p-lockdown,.p-primetime) img { opacity:.65; }
+.ut-pack.foil-pack.p-lockdown .ut-pack-body::before {
+  background:
+    linear-gradient(41deg, #005357 10%, #10ffbf99 20%, transparent 20.5% 79%, #72ffa533 79.5%),
+    linear-gradient(-41deg, #003838 19%, #48ffe290 19.5% 21%, transparent 21.5% 80%, #66ffde33 80.5%),
+    linear-gradient(0deg, #002c34, #03706285 40%,#00252d35 90%);
+}
+.ut-pack.foil-pack.p-primetime .ut-pack-body::before {
+  background:
+    repeating-conic-gradient(from 14deg at 50% 42%,#ffa56c38 0deg 8deg, transparent 9deg 24deg),
+    linear-gradient(20deg, #540d37, #d0305291 48%, #25024079 80%);
+}
+.ut-pack.foil-pack .ut-pack-crest {
+  position:absolute; left:19%; top:17%; width:62%; height:auto; color:var(--foil-tone);
+  filter:drop-shadow(0 .28em .22em #02101ac2);
+}
+.ut-pack.foil-pack:is(.p-lockdown,.p-primetime) .ut-pack-body b {
+  bottom:20%; left:0; right:0; font-size:3.25em; line-height:1; text-align:center;
+}
+.ut-pack.foil-pack:is(.p-lockdown,.p-primetime) .ut-pack-label { font-size:1.27em; white-space:nowrap; }
+.ut-shopitem.s-lockdown {
+  background:linear-gradient(120deg,#073538,var(--panel) 62%); border-color:#3de4c550;
+}
+.ut-shopitem.s-primetime {
+  background:linear-gradient(120deg,#481d37,var(--panel) 62%); border-color:#fda55e66;
+}
+.ut-odds-row > span .ut-role { flex-basis:100%; font-size:12px; font-weight:700; }

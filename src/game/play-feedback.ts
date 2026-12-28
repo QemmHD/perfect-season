@@ -2,6 +2,7 @@
 import type { Possession } from './hoops2/types';
 import type { Play } from './football2/types';
 import type { Attack } from './soccer2/types';
+import { aimedNearKeeper, finalShot } from './soccer2/finishing';
 export interface PlayFeedback {
   title: string;
   result: string;
@@ -17,6 +18,7 @@ const LABELS: Record<string, string> = {
   oop: 'Alley-oop',
   inside: 'Inside Zone',
   outside: 'Outside Zone',
+  option: 'Read Option',
   verts: 'Four Verticals',
   curls: 'Curl Flats',
   posts: 'Double Post',
@@ -99,10 +101,21 @@ export function footballFeedback(
   const e = p.end,
     run = p.call === 'run';
   const gain = e ? Math.round(e.gain) : 0;
+  const read = p.option;
+  const choice = read && (read.keep ? 'QB keeper' : 'RB handoff');
+  const advice = read && (read.crash
+    ? read.keep
+      ? 'You read the crash. Follow the tackle around the end, then cut upfield.'
+      : 'The end cut inside. Tap KEEP after the snap to take the QB around him.'
+    : read.keep
+      ? 'The end stayed wide. Wait for the handoff to attack inside him.'
+      : 'You read the contain. Let the guards open the inside lane before you burst.');
   const next = settlement?.flag
     ? 'The flag changed this play. Check the new down and distance before choosing your next call.'
-    : e?.kind === 'sack'
-      ? 'Get the ball out sooner, slide away from the rush with the stick, or RUN IT before it reaches the quarterback.'
+    : advice || (e?.kind === 'sack'
+      ? p.evade
+        ? 'EVADE buys a short window. Get the ball out to your nearest open receiver or tap RUN IT.'
+        : 'When the red arc appears, aim the stick away from the rush and tap EVADE. You can still throw.'
       : e?.kind === 'int'
         ? 'Check the defender in the throwing lane, not just the receiver. Touch and lob can clear underneath coverage.'
         : run && p.stamina < 0.25
@@ -113,13 +126,14 @@ export function footballFeedback(
               ? 'Lead the receiver into space. Under pressure, take the shorter throw, step away with the stick, or throw it away outside the tackles.'
               : gain >= 10
                 ? 'Keep exploiting that space. Use a different concept if the next coverage takes it away.'
-                : 'Keep the next down manageable; mix runs with quick throws instead of forcing every play deep.';
+                : 'Mix runs with quick throws to keep the next down manageable.');
   return {
     title: 'Last play',
     result: settlement?.flag ? settlement.text : (e?.text ?? 'Play complete'),
     facts: [
-      { label: run ? 'Run' : 'Concept', value: words(run ? p.run : p.concept) },
-      { label: 'Defense', value: words(p.coverage) + ' coverage' },
+      { label: run ? 'Run' : 'Concept', value: choice || words(run ? p.run : p.concept) },
+      read ? { label: 'Read Option', value: read.crash ? 'End crashed' : 'End stayed wide' }
+        : { label: 'Defense', value: words(p.coverage) + ' coverage' },
       {
         label: settlement?.flag ? 'Gain before flag' : 'Gain',
         value: (gain > 0 ? '+' : '') + gain + ' yd',
@@ -132,23 +146,31 @@ export function footballFeedback(
     next,
   };
 }
+function soccerTip(e: Attack['end'], s: Attack['lastShot']) {
+  if (e?.kind === 'O') return 'Release the pass before your runner crosses the last defender, or use a runner starting deeper.';
+  if (e?.kind === 'T') return 'Play forward earlier. A quick pass can beat a defender and save sprint energy.';
+  if (e?.kind === 'G') return s?.driven ? 'You found room for the longer wind-up. Watch for that space on the next attack.' : 'Keep creating that angle. Watch the keeper before repeating the same finish.';
+  if (e?.kind === 'B') return 'Take a touch sideways to open a shooting lane, or pass across the box.';
+  if (!s) {
+    if (e?.text.startsWith('SMOTHERED')) return 'The keeper closed you down. Shoot sooner or pass across the box as he rushes out.';
+    if (e?.kind === 'S') return 'The keeper reached the ball first. Try a shorter pass or a low cutback.';
+    if (e?.text.startsWith('TACKLED')) return 'Ease off sprint to keep the ball close. Flick sideways as the defender commits.';
+    if (e?.text.startsWith('INTERCEPTED')) return 'Draw the defender toward you, then tap a teammate with a clear passing lane.';
+    return 'Use PASS to escape pressure or THRU for a runner behind the defense.';
+  }
+  if (!s.greened) return s.off < 0 ? 'Hold a little longer. Release as the marker reaches the green.' : 'Release a little sooner, as the marker reaches the green.';
+  if (e?.kind === 'W') {
+    if (e.text.startsWith('OVER')) return 'Good timing. Aim a little lower to keep the ball under the bar.';
+    if (s.driven) return 'Good timing. Power shots spread more. Aim inside the post or use SHOOT for placement.';
+    return 'Good timing. Leave more room inside the post or take another touch toward goal.';
+  }
+  if (s.kind === 'pen') return 'Try a different corner with the same release timing.';
+  if (aimedNearKeeper(s)) return 'Your aim was close to the keeper. Slide farther toward the open post.';
+  return 'Good timing. Try moving the keeper with a pass across goal before the finish.';
+}
 export function soccerFeedback(a: Attack): PlayFeedback {
-  const s = a.lastShot,
-    e = a.end;
-  const next =
-    e?.kind === 'O'
-      ? 'Release the pass before your runner crosses the last defender, or use a runner starting deeper.'
-      : e?.kind === 'T'
-        ? 'Move the ball forward earlier. A quick pass can beat a defender without spending sprint energy.'
-        : e?.kind === 'B'
-          ? 'A defender was close to the strike. Pass across the box or take a touch into space before shooting.'
-          : s && !s.greened
-            ? 'Aim with the SHOOT thumb while the stick keeps your run; release closer to the green slice.'
-            : e?.kind === 'G'
-              ? 'Keep creating that angle. Watch the keeper before repeating the same finish.'
-              : s
-                ? 'The release was well timed. Find the side the keeper leaves open rather than shooting straight at him.'
-                : 'Use PASS to move away from pressure, or THRU for a runner moving into the space behind the defense.';
+  const s = finalShot(a);
+  const e = a.end;
   return {
     title: 'Last attack',
     result: e?.text ?? 'Attack complete',
@@ -156,13 +178,14 @@ export function soccerFeedback(a: Attack): PlayFeedback {
       { label: 'Attack', value: words(a.scenario) },
       ...(s
         ? [
-            { label: 'Shot', value: words(s.kind) },
+            { label: 'Shot', value: s.driven ? 'Power strike' : s.kind === 'shot' ? 'Placed' : words(s.kind) },
             { label: 'Release', value: releaseText(s.off * 1000, s.greened) },
             { label: 'Aim', value: s.assisted ? 'Assisted' : 'Manual' },
+            ...(Number.isFinite(s.speed) ? [{ label: 'Ball speed', value: Math.round(s.speed * 3.6) + ' km/h' }] : []),
           ]
         : []),
       { label: 'Sprint energy', value: Math.round(a.stamina * 100) + '%' },
     ],
-    next,
+    next: soccerTip(e, s),
   };
 }

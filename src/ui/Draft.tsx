@@ -1261,7 +1261,7 @@ export function Draft(props: DraftProps) {
               </span>
               <span className="front">
                 <span className="bigcard s2">
-                  <TradingCard p={pull.player} slot={pull.slot} tilt={false} />
+                  <TradingCard p={pull.player} slot={pull.slot} big tilt={false} />
                 </span>
               </span>
             </span>

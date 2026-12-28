@@ -428,3 +428,23 @@
     display: none;
   }
 }
+
+/* Codex (OpenAI) · only possessions completed in two-way mode. */
+.match-defense {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-block: 1px solid #b0efff25;
+  margin-bottom: 12px;
+}
+.match-defense > span { display: grid; gap: 3px; min-width: 0; }
+.match-defense > span b {
+  font: 900 11px var(--display);
+  color: var(--teal);
+  letter-spacing: 1.2px;
+}
+.match-defense > span small { color: var(--soft); font: 600 12px/1.3 var(--body); }
+.match-defense > strong { display: grid; gap: 4px; text-align: right; font-size: 22px; line-height: 1; }
+.match-defense > strong small { font-size: 10px; color: var(--sub); letter-spacing: .9px; font-style: normal; }

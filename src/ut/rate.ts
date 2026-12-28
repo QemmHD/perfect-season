@@ -1,3 +1,4 @@
+import { matchGrade, promoteSpecialist, showcase, scoutHoops, scoutFootball, scoutPitch } from './scouting';
 import { pickFor } from '../engine/sport';
 import { nflIdentity } from './nfl-identity';
 import { rateEdition } from './editions';
@@ -97,11 +98,15 @@ export const NBA_KEYS: Record<string, string[]> = {
 };
 
 /** Football attribute names, from every position's keys. */
-const NFL_NAME: Record<string, string> = Object.fromEntries(Object.values(NFL_KEYS).flatMap((ks) => ks.map(([c, n]) => [c, n])));
+const NFL_NAME: Record<string, string> = {
+  ...Object.fromEntries(Object.values(NFL_KEYS).flatMap((ks) => ks.map(([c, n]) => [c, n]))),
+  TRK: 'Trucking', SPM: 'Spin move', SFA: 'Stiff arm', BCV: 'Ball carrier vision', STA: 'Stamina',
+};
 
 const SOCCER_NAME: Record<string, string> = Object.fromEntries([...SOCCER_OUT_FACE, ...SOCCER_GK_FACE]);
 export function attrName(code: string, sport?: UtSport): string {
   if (sport === 'soccer') return SOCCER_NAME[code] ?? code;
+  if (sport === 'nfl') return NFL_NAME[code] ?? NBA_NAME[code] ?? code;
   return NBA_NAME[code] ?? NFL_NAME[code] ?? code;
 }
 
@@ -247,9 +252,14 @@ function balanced(line: CardLine, pos: string, ovr: number): number {
 
 /**
  * A card, rated: overall, tier, its attributes (0-99 by card code), the six it shows, abilities.
- * `pos` rates it at another of its positions (basketball's overall doesn't move; football's may).
+ * A listed basketball position changes the assignment, never the player.
+ * Resolve the full natural card first, including any edition, evolution and XP.
+ * matchGrade then evaluates this same profile against the assigned role.
  */
 export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
+  if (line.sport === 'nba' && pos && pos !== line.pos[0] && line.pos.includes(pos)) {
+    return { ...rateCard(line, level), pos };
+  }
   // Claude: Weekly Standout / Landmark Season editions rate their season card, then add their boost (editions.ts).
   if (line.variantOf) return rateVariant(line, level, pos);
   if (line.kind === 'standout' || line.kind === 'landmark') return rateEdition(line, level, pos);
@@ -310,7 +320,13 @@ export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
   // The season profile: attributes and overall brought together, so the face reads like the number.
   // Every edition of the season starts from this same profile.
   const fit = RATING_CONTEXT.support ? supportOverall(line.sport, facePos, attrs, base, { referenced: Object.keys(line.ratingReference?.attrs ?? {}), signature: (line.games ?? 0) >= 10 }) : { attrs, ovr: base };
-  attrs = fit.attrs;
+  // Astra: fit the immutable pack grade with the historic formula, then recalibrate the
+  // actual season skills once, before any boosts. Both phones build this exact profile.
+  attrs = pickFor(line.sport, {
+    nba: () => scoutHoops(line, fit.attrs),
+    nfl: () => scoutFootball(line, at, fit.attrs),
+    soccer: () => fit.attrs,
+  })();
   if (special) {
     // Spotlight/GOAT: unchanged Codex model (signature skills raised to support 100–110).
     attrs = editionAttributes(attrs, boost, limit, true);
@@ -325,23 +341,51 @@ export function rateCard(line: CardLine, level = 1, pos?: string): RatedCard {
   // What the card shows: its overall and face on the displayed UT scale (ut-scale.ts); levels add on top.
   let shownBase = special ? baseOvr : Math.max(40, cap(toDisplay(line.sport, exact)));
   let faceLift = 0;
-  if (line.kind === 'promo' || line.kind === 'legend') {
+  const featured = line.kind === 'promo' || line.kind === 'legend' ? line.kind : undefined;
+  const lv = levelAttrBonus(Math.min(MAX_LEVEL, level));
+  const blockingBack = at === 'RB' && attrs.RBK != null;
+  const seasonAttrs = attrs, seasonKeys = keys;
+  if (featured) {
     // Hot Season (Team-of-the-Year analog) / Legend: the displayed overall comes from the edition's own
     // range (UT_SCALE), ordered by the season it celebrates; the playable profile gains the edition's
     // boost once (weaknesses kept), and the face shows the season face raised to the edition's number.
     const seasonShown = shownBase;
-    shownBase = Math.max(seasonShown + (line.kind === 'promo' ? 1 : 0), editionDisplay(line.sport, line.kind, seasonShown));
-    attrs = editionAttributes(attrs, boost, 99, false);
+    shownBase = Math.max(seasonShown + (line.kind === 'promo' ? 1 : 0), editionDisplay(line.sport, featured, seasonShown));
+    attrs = promoteSpecialist(line, at, editionAttributes(attrs, boost, 99, false), shownBase);
     baseOvr = cap(baseOvr + boost);
     faceLift = Math.max(0, shownBase - Math.round(shownFaceMean(line.sport, facePos, attrs)));
   }
-  const lv = levelAttrBonus(Math.min(MAX_LEVEL, level));
+  // The optional UT breakdown lives on the compressed collectible scale. Anchor
+  // that view to the printed grade while preserving the spread between skills.
+  // Use a single offset before levels. Match skills, pack prices and the values
+  // shown beside the player in the main card view remain independent of it.
+  if (!special && line.sport === 'nfl') {
+    const gap = shownBase - shownFaceMean(line.sport, facePos, attrs);
+    if (Math.abs(gap) > 2.5) faceLift = Math.round(gap - Math.sign(gap) * 2);
+  }
+  if (featured || blockingBack) {
+    keys = showcase(line, at, keys.map(([k]) => k), attrs).map(k => [k, attrName(k, line.sport)]);
+  }
   if (lv) for (const [code] of keys) attrs[code] = bounded((attrs[code] ?? baseOvr) + lv);
+  // Codex (Astra). Showcasing a signature skill can displace a normal XP
+  // target. Preserve the season's levelled minimum without stacking bonuses
+  // or re-rating a second card. Blocking backs share their custom targets.
+  if (lv && featured && !blockingBack) {
+    for (const [code] of seasonKeys) {
+      if (seasonAttrs[code] != null) attrs[code] = Math.max(attrs[code], bounded(seasonAttrs[code] + lv));
+    }
+  }
   if (line.sport === 'nba') {
     const h = hooper(nbaLineOf(line), at, line.num);
     for (const [code, field] of NBA_ATTRS) (h as unknown as Record<string, unknown>)[field] = attrs[code];
-    // a high-volume-era sharpshooter keeps Limitless even when his era took fewer threes a game
-    abil = badges(h, attrs['3PT'] >= 90 ? Math.max(5, line.stats.a3 ?? 0) : line.stats.a3 ?? 0);
+    // Deep range requires volume or exceptional shooting from the full
+    // arc. An edition boost alone cannot establish long-distance range.
+    const threes = line.stats.a3 ?? 0;
+    const realArc = line.season < 1995 || line.season > 1997;
+    const volume = threes * (line.games ?? 0);
+    const specialist = attrs['3PT'] >= 90 && volume >= 90 && (line.stats.fg3 ?? 0) >= 0.375;
+    const deep = realArc ? (specialist ? Math.max(5, threes) : threes) : 0;
+    abil = badges(h, deep);
   } else abil = nflAbilities(groupOf(at), attrs);
   if (line.kind === 'promo') abil.push(PROMO_ABILITY);
   if (line.kind === 'legend' || goat) abil.unshift(LEGEND_ABILITY);
@@ -366,8 +410,10 @@ function rateSoccerCard(line: CardLine, level: number, pos?: string): RatedCard 
   const raw = line.fixedFace ?? [];
   const base = Math.max(40, Math.min(99, Math.round(line.fixedOvr ?? 60)));
   const lv = levelAttrBonus(Math.min(MAX_LEVEL, level));
-  const attrs: Record<string, number> = {};
-  keys.forEach(([code], i) => (attrs[code] = Math.max(1, Math.min(99, Math.round((raw[i] ?? base) + lv)))));
+  const core: Record<string, number> = {};
+  keys.forEach(([code], i) => (core[code] = Math.max(1, Math.min(99, Math.round(raw[i] ?? base)))));
+  const attrs = scoutPitch(line, core);
+  for (const [code] of keys) attrs[code] = Math.min(99, attrs[code] + lv);
   const abil: string[] = [];
   if (line.kind === 'promo') abil.push(PROMO_ABILITY);
   if (line.kind === 'legend') abil.unshift(LEGEND_ABILITY);
@@ -379,8 +425,10 @@ function rateSoccerCard(line: CardLine, level: number, pos?: string): RatedCard 
 
 /** A rated basketball card as the arcade game's player (for the match step). */
 export function toHooper(rc: RatedCard): Hooper {
-  const h = hooper(nbaLineOf(rc.line), rc.pos, rc.line.num);
-  const out = { ...h, ovr: rc.ovr, abil: rc.abil.slice() } as Hooper;
+  // Even missing height estimates must follow the player across positions.
+  const natural = rc.line.pos.includes(rc.pos) ? rc.line.pos[0] : rc.pos;
+  const h = hooper(nbaLineOf(rc.line), natural, rc.line.num);
+  const out = { ...h, pos: rc.pos, ovr: matchGrade(rc), abil: rc.abil.slice() } as Hooper;
   for (const [c, f] of NBA_ATTRS) if (typeof rc.attrs[c] === 'number') (out as unknown as Record<string, number>)[f as string] = rc.attrs[c];
   return out;
 }

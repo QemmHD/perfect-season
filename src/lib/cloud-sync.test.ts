@@ -6,12 +6,14 @@ import {
   type SyncAdapter,
 } from "./cloud-sync";
 import {
+  checkedSnapshot,
   CLOUD_KEYS,
   type CloudCipher,
   type CloudSnapshot,
   progressDigest,
 } from "./cloud-data";
-import { freshProfile } from "./profile";
+import { freshProfile, PROFILE_KEYS, type Profile } from "./profile";
+import { checkpointKey } from "./recovery";
 function snapshot(coins = 50): CloudSnapshot {
   const p = freshProfile();
   p.coins = coins;
@@ -154,6 +156,63 @@ describe("server autosave preservation", () => {
     expect(b.restored()).toBe(true);
     expect(b.get()).toEqual(a.get());
     expect(s.saves).toBe(1);
+  });
+  it("still restores over empty sport profiles, onboarding and zeroed inventories", async () => {
+    const s = server(), local = snapshot();
+    await device(s, snapshot(12000)).sync.sync();
+    local.values[PROFILE_KEYS.nba] = JSON.stringify({ ...freshProfile(), name: "Rookie", firstRun: false });
+    local.values[PROFILE_KEYS.nfl] = JSON.stringify({ v: 1, history: [], ut: { owned: [] }, coins: 0 });
+    local.values[PROFILE_KEYS.soccer] = JSON.stringify({ v: 1, history: [], ut: freshProfile().ut });
+    local.values["perfect-season:training:soccer"] = "{}";
+    local.values["perfect-season:sport"] = "soccer";
+    const b = device(s, checkedSnapshot(local));
+    await b.sync.sync();
+    expect(b.restored()).toBe(true);
+    expect(b.get()).toEqual(snapshot(12000));
+    expect(s.saves).toBe(1);
+  });
+  const club = (progress: Partial<Profile["ut"]>) =>
+    ({ ut: { ...freshProfile().ut, ...progress } });
+  const draft = (sport: keyof typeof PROFILE_KEYS, slots: string[]) => ({
+    v: 1, sport, screen: "draft",
+    run: {
+      id: 1, saveId: "keep", mode: "classic",
+      draft: {
+        mode: "classic", used: [], log: [], freeTeam: 0, freeEra: 0, ptr: 0, picksLeft: 0, cellsDone: 0,
+        lineup: Object.fromEntries(slots.map((slot) => [slot, null])),
+      },
+    },
+  });
+  it.each<[string, string, object]>([
+    ["soccer club", PROFILE_KEYS.soccer, club({
+      owned: [{ uid: "s", cardId: "soccer:season:2015:28003:BAR", xp: 0, level: 1, at: 1 }],
+    })],
+    ["unopened pack", PROFILE_KEYS.nfl, club({ packs: [{ id: "gift", kind: "icon", at: 1 }] })],
+    ["pending promo", PROFILE_KEYS.nba, club({ pendingPromo: { id: "open", kind: "promo", at: 1, price: 50 } })],
+    ["gallery claim", PROFILE_KEYS.soccer, club({ collectionClaims: ["one"] })],
+    ["eligible New Era reward", PROFILE_KEYS.nfl, club({ content: { era: { eligible: true } } })],
+    ["boosters", PROFILE_KEYS.nba, { inventory: { double: 0, prime: 0, trade: 1 } }],
+    ["spent coins", PROFILE_KEYS.nba, { coins: 0 }],
+    ["gift receipt", PROFILE_KEYS.nba, { gifts: ["once"] }],
+    ["NBA training", "perfect-season:training:nba", { shoot: 2 }],
+    ["NFL training", "perfect-season:training:nfl", { throw: 8 }],
+    ["first soccer drill, zero goals", "perfect-season:training:soccer", { penalties: 0 }],
+    ["NBA draft", checkpointKey("nba"), draft("nba", ["PG", "SG", "SF", "PF", "C"])],
+    ["NFL draft", checkpointKey("nfl"), draft("nfl", ["QB", "RB", "WR", "TE", "FLEX", "DL", "LB", "DB"])],
+    ["soccer draft", checkpointKey("soccer"), draft("soccer", ["GK", "CB", "FB", "DM", "AM", "W", "ST", "FLEX"])],
+  ])("preserves the phone and server on first sync with only %s", async (_, key, value) => {
+    const s = server(), local = snapshot(), remote = snapshot(12000);
+    await device(s, remote).sync.sync();
+    const base = key === PROFILE_KEYS.nba ? freshProfile()
+      : key === PROFILE_KEYS.nfl || key === PROFILE_KEYS.soccer ? { v: 1, history: [] } : {};
+    local.values[key] = JSON.stringify({ ...base, ...value });
+    const b = device(s, checkedSnapshot(local));
+    await b.sync.sync();
+    expect(b.sync.status.phase).toBe("conflict");
+    expect(b.restored()).toBe(false);
+    expect(b.get()).toEqual(local);
+    expect(s.saves).toBe(1);
+    expect(JSON.parse(s.current!.payload.cipher)).toEqual(remote);
   });
   it("pauses conflicting devices and preserves the current server copy", async () => {
     const s = server(),

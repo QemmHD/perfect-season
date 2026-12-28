@@ -12,7 +12,10 @@
     "typecheck": "tsc --noEmit",
     "data:registry": "vite-node scripts/build_registry_catalog.ts",
     "audit:ratings": "vite-node scripts/audit_ut_ratings.ts",
-    "data:numbered": "vite-node scripts/build_numbered_catalog.ts"
+    "data:numbered": "vite-node scripts/build_numbered_catalog.ts",
+    "qa:phone": "node scripts/qa/release.mjs",
+    "pretest": "node scripts/qa/release.mjs --review",
+    "data:astra-registry": "vite-node scripts/build_astra_registry.ts --"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.118.0",
@@ -23,10 +26,13 @@
   "devDependencies": {
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
-    "@vitejs/plugin-react": "^4.3.3",
+    "@vitejs/plugin-react": "^5.2.0",
+    "playwright-core": "1.59.0",
     "typescript": "^5.6.3",
-    "vite": "^5.4.10",
-    "vite-plugin-singlefile": "^2.0.3",
-    "vitest": "^2.1.4"
+    "vite": "^7.3.8",
+    "vite-node": "^5.3.0",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2",
+    "ws": "8.23.1"
   }
 }

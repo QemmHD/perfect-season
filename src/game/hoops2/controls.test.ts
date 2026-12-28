@@ -1,7 +1,7 @@
 // nba-2's engine side of the controls (plan §5): the provisional gather on SHOOT, the pump fake and
 // "make him land", a swipe that takes the gather back for free, the euro-step on a drive, PASS held
-// for a lob, and ISO getting the ball to the top-usage card. Plus the guard that none of it touches
-// the AI's race: the autopilot's games come out byte-identical to before nba-2.
+// for a lob, and ISO getting the ball to the top-usage card. The same engine drives the rival's
+// race. Pin the complete marks from the current Astra rules.
 import { describe, expect, it } from 'vitest';
 import { rng } from '../../engine/rng';
 import { autoplay } from './autopilot';
@@ -294,11 +294,11 @@ describe('the NBA slots (plan §5)', () => {
   });
 });
 
-describe("the AI's race is untouched", () => {
-  it('autopilot games come out exactly as before nba-2 (18 seeded games)', () => {
-    // recorded from the engine at 0e788b1 (nba-1), before any nba-2 change
+describe("the AI's race matches the online rules", () => {
+  it('autopilot games come out exactly as on Astra rules 12 (18 seeded games)', () => {
+    // Codex (OpenAI) · Astra spacing, shot calibration, steered crossovers, contact and leaping contests, draft + UT 12
     const GOLDEN =
-      'a0.75:16:22XXX22XTOXX22TO22|a0.9:20:2TO2TO22222222XTOXX|a0.5:14:XTOXXTOX2X22X22TO22|b0.75:14:X222TOTOXTO2222XXTOTO|b0.9:12:XX2XX2XTOXXX22X22|b0.5:10:22XX22TOTOXXTOTOTO2XX|c0.75:12:33X33XXXXXXXXXXX|c0.9:21:X3X3X33XXXXTO3X33|c0.5:20:X3XX33X2X3X3X3XX|d0.75:24:22XXX2AA2222X2TO2|d0.9:29:23223X232222TOTO22|d0.5:18:2XX22X222XX2X2TO2|e0.75:25:33X32X3X32X3X3TOX|e0.9:31:3333X32XX23XX333|e0.5:20:XX23XTO223XX2222TO|f0.75:14:X222X2X22TOXX2XTOX|f0.9:12:TOTOTO2TO2TOTO22TOTOX2TO2|f0.5:14:22TOXTO2XXX2XX222X';
+      'a0.75:12:2XXXX2TO22TO22XTOTOTO|a0.9:19:XTO2XXTOATOXX222AA2|a0.5:14:XTOX2TOX22X2XX22X2|b0.75:16:XXXXAXXXTOA2222TO2|b0.9:8:XTOTOTOXTOXTOX2TO222TOX|b0.5:16:XTOX2X22TOX222X22TO|c0.75:28:XTO3X3XTO33TO223333|c0.9:20:2XXXX3TO23TOX2323X|c0.5:14:XTOX323TOXXXXXXX33|d0.75:23:232X3XXXX23222TO2|d0.9:24:2XXX3223232XTO3TO2|d0.5:16:2TOX233X2XXX2XXX2|e0.75:26:X3X33XX233X3X33TO|e0.9:32:3XX3XX233333333X|e0.5:21:X3TO33X3X33XXXX3X|f0.75:25:23TO2TOX2X32333X2X|f0.9:16:TOXTO3TO2TO33XXTO32TOTO|f0.5:15:X2XXXX32XX3XTO2TO3';
     const out: string[] = [];
     for (const seed of ['a', 'b', 'c', 'd', 'e', 'f']) {
       const A = synthSquad('A' + seed);

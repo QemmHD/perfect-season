@@ -1,5 +1,9 @@
 # Documentation index
 
+## Astra · December 2026
+
+[Start here](ASTRA.md) for the Codex (OpenAI) release map, [phone screenshots](astra/PHONES.md), [gameplay](astra/TWO-WAY.md), [training](astra/DRILLS.md), [team building](astra/SCOUTING.md), [season simulation](astra/CLUB-SEASON.md), [registry](astra/CIRCULATION.md), [admin](ADMIN-STUDIO.md) and [installation checks](astra/PWA.md). Earlier guides follow.
+
 Every document in the repository, grouped by topic. New here? Read the [front page](../README.md), then [`DEVELOPMENT.md`](DEVELOPMENT.md) to run and build the game, then [`CLAUDE.md`](../CLAUDE.md) for the save rules and module map.
 
 ## Gameplay

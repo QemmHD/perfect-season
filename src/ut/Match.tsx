@@ -2,6 +2,7 @@ import { cupOpponent, CUP_ROUNDS, cupOf, type CupRequest } from './cup';
 import { MatchDebrief } from './MatchDebrief';
 import { rememberUtReturn } from './return-view';
 import { leagueOpponent, type LeagueRequest } from './league';
+import type { LeagueTeam } from './league-state';
 import { applyLeagueTeams } from './league-match';
 import { withLeagueForm } from './league-form';
 import { Promotion } from './Rivals';
@@ -67,11 +68,10 @@ import { packName } from './packs';
 import { eventRung } from './events';
 import { circuitRung } from './circuit';
 import { hqOf } from './progression';
-import { decide, PAID_GAMES_A_DAY, settle, type UtMatchRequest } from './play';
+import { abandonOnline, decide, PAID_GAMES_A_DAY, quitByUs, settle, type UtMatchRequest } from './play';
 import { byValue, getPool, type Pool } from './pool';
 import { weekOf } from './sbc';
 import {
-  rateSquad,
   CHEM_BONUS,
   setSoccerFormation,
   type SquadRating,
@@ -111,7 +111,8 @@ import type { UtSport } from './types';
 // soccer 2 (Claude 2026-11-02): the aim/shoot, keeper and passing update changes how a match comes out
 // Wave 1 (Claude 2026-11-16, studio overhaul): NBA 11, NFL 12, soccer 3, for the same match changes as
 // DRAFT_RULES in src/net/match.ts.
-const UT_RULES: Record<UtSport, number> = { nba: 11, nfl: 12, soccer: 3 };
+// Codex (OpenAI) · Astra match ratings and rules. Same accounts, card IDs, gifts and leaderboards.
+const UT_RULES: Record<UtSport, number> = { nba: 12, nfl: 13, soccer: 4 };
 const queueOf = (pool: Pool) => 'ut-' + UT_RULES[pool.sport] + '-' + pool.print;
 /** Seconds of searching before an AI squad steps in: the window is at its widest (10) from 40. */
 export const UT_AI_AFTER = 50;
@@ -123,6 +124,7 @@ const VS_MS = 2800;
 
 interface Side {
   form?: Record<string, number>;
+  seasonTeam?: LeagueTeam;
   name: string;
   sq: SquadCards;
   wire: SquadWire;
@@ -159,6 +161,8 @@ interface OppView {
 }
 
 interface Outcome {
+  pens?: Pens;
+  defended?: number;
   won: boolean;
   tiebreak: boolean;
   us: number;
@@ -209,8 +213,9 @@ const END_LABEL: Record<string, string> = pick({
   nfl: HOOPS_FOOTBALL_LABEL,
   soccer: {
     G: 'GOAL',
-    S: 'SAVE',
-    W: 'WIDE',
+    // Includes a keeper claiming a cross (S) or a pass over the end line (W).
+    S: 'GK',
+    W: 'OUT',
     B: 'BLK',
     L: 'LOST',
     O: 'OFF',
@@ -224,11 +229,15 @@ const END_POINTS: Record<string, number> = pick({
   soccer: { G: 1 },
 });
 /** read aloud: soccer's words (its letters mean nothing alone), the other sports' codes as before */
+const spokenAttack: Record<string, string> = {
+  G: 'goal', S: 'keeper stop', W: 'out', B: 'blocked', L: 'ball lost',
+  O: 'offside', T: 'time', FF: 'forfeit',
+};
 const endSpoken = (e: string) =>
   pick({
     nba: e,
     nfl: e,
-    soccer: END_LABEL[e] === '·' ? 'time' : (END_LABEL[e] ?? e).toLowerCase(),
+    soccer: spokenAttack[e] ?? e,
   });
 
 const clock = (s: number) =>
@@ -427,19 +436,15 @@ export default function UtMatch(props: {
       return;
     }
     if (req.league) {
-      const season = leagueOpponent(pool, profileRef.current.ut, req.league);
+      const season = leagueOpponent(pool, profileRef.current.ut, req.league, me.rating.ovr);
       if (!season) {
         setError('This season fixture is no longer active. Return to Play.');
         setStage('error');
         return;
       }
       const sq = squadFromWire(pool, season.squad);
-      const rated = Object.fromEntries(
-        Object.entries(lineupOf(sq)).map(([slot, rc]) => [
-          slot,
-          rc ? withLeagueForm(rc, season.form[rc.line.id] ?? 0) : null,
-        ]),
-      );
+      // The opponent has its own saved formation, chemistry and form. Never
+      // re-rate its XI with our editor's formation on the way to the match.
       setSetup({
         seed: 'league:' + req.league.game,
         me,
@@ -447,9 +452,10 @@ export default function UtMatch(props: {
           name: season.team.name,
           sq,
           wire: season.squad,
-          rating: rateSquad(SPORT, rated),
+          rating: season.rating,
           fav: season.team.abbr,
           form: season.form,
+          seasonTeam: season.team,
         },
         online: null,
         rung: {
@@ -662,9 +668,9 @@ export default function UtMatch(props: {
 
   const teams = useMemo(() => {
     if (!setup) return null;
-    const base = teamsOf(SPORT, setup.me.sq, setup.rival.sq, setup.seed);
+    const base = teamsOf(SPORT, setup.me.sq, setup.rival.sq, setup.seed, !setup.draft);
     return setup.league && pool
-      ? applyLeagueTeams(base, pool, setup.rival.form ?? {})
+      ? applyLeagueTeams(base, pool, setup.rival.form ?? {}, setup.rival.seasonTeam)
       : base;
   }, [setup, pool]);
   const kits = useMemo(
@@ -694,11 +700,13 @@ export default function UtMatch(props: {
     how: 'played' | 'sim',
     pens?: Pens,
     ff?: 'us' | 'them',
-    quit?: boolean,
+    soloQuit?: boolean,
   ) => {
     if (done.current || !setup || !pool) return;
     done.current = true;
-    bankActivity('ut:' + req.id, 'complete');
+    // Codex (OpenAI): use one decision for playtime, rewards, Evolution and the result screen.
+    const quit = quitByUs(ff, soloQuit);
+    bankActivity('ut:' + req.id, quit ? 'forfeit' : 'complete');
     const s = setup;
     // two squads exactly as good: a coin both phones read the same way off the match
     const coin = () => {
@@ -744,6 +752,7 @@ export default function UtMatch(props: {
         them: them.score,
         how,
         ends: [us.ends, them.ends],
+        pens, defended: us.defended, forfeit: quit,
         coins: 0,
         xp: 0,
         ups: [],
@@ -766,6 +775,7 @@ export default function UtMatch(props: {
       event: s.event,
       circuit: s.circuit,
       league: s.league,
+      ...(s.league && { seasonPool: pool, pens, clubEnds: us.ends }),
       cup: s.cup,
       clubOvr: s.me.rating.ovr,
       opponent: s.rival.name,
@@ -832,6 +842,7 @@ export default function UtMatch(props: {
       them: them.score,
       how,
       ends: [us.ends, them.ends],
+      pens, defended: us.defended,
       coins: shown.coins,
       xp: shown.xp,
       ups,
@@ -959,12 +970,28 @@ export default function UtMatch(props: {
           rivalGone={!!setup.online && (!!opp?.gone || !!opp?.left)}
           tookMe={setup.online ? (opp?.arcadeTook ?? null) : null}
           autoplay={props.autoplay}
+          twoWay={!setup.online && !props.autoplay}
           manualOnly={!!setup.circuit || !!setup.league || !!setup.cup}
           kits={kits}
           soccerFavs={{ mine: setup.me.fav, theirs: setup.rival.fav }}
           host={setup.online ? !!setup.online.host : true}
           onProgress={(p) => conn?.update((s) => ({ ...s, arcade: p }))}
           onTakeover={(k) => conn?.update((s) => ({ ...s, arcadeTook: k }))}
+          connection={() => !!conn?.connected()}
+          onAbandon={() => {
+            if (!setup.online || !conn || connRef.current !== conn || done.current) return;
+            done.current = true;
+            bankActivity('ut:' + req.id, 'forfeit');
+            // Local confirmed loss only. No score or fabricated completion goes to the opponent.
+            const ref = { matchId: setup.online.matchId, week, day: easternDateKey(), at: Date.now() };
+            const ut = abandonOnline(profileRef.current.ut, ref);
+            props.update(p => ({ ...p, ut: abandonOnline(p.ut, ref) }));
+            void publishRivals({ ...profileRef.current, ut }, week);
+            conn.close(true);
+            connRef.current = null;
+            props.onToast('You left the match. It counts as a loss.');
+            props.onExit();
+          }}
           onFinish={(us, them, how, _took, pens, ff) => finish(us, them, how, pens, ff)}
           onQuit={(us, them) => finish(us, them, 'played', undefined, 'us', true)}
         />
@@ -1040,7 +1067,7 @@ export default function UtMatch(props: {
           rememberUtReturn('store');
           leave();
         }}
-        onPractice={SOCCER ? undefined : props.onPractice}
+        onPractice={props.onPractice}
         onAgain={() => {
           sfx.click();
           const r = setup.rung;
@@ -1409,7 +1436,7 @@ function ResultView({
           : setup.draft
             ? LABEL.utDraft + ' · Game ' + (setup.draft.game + 1) + ' / ' + DRAFT_GAMES
             : setup.league
-              ? LABEL.clubSeason + ' · league results and standings updated'
+              ? LABEL.clubSeason + ' · Result saved'
               : setup.circuit
                 ? 'Solo ' + LABEL.championsCircuit + ' · Match ' +
                   (setup.circuit.round + 1) +
@@ -1465,10 +1492,12 @@ function ResultView({
       {(out.tiebreak || out.how === 'sim') && (
         <p className="utm-note">
           {out.how === 'sim' ? 'Simmed. ' : ''}
-          {out.tiebreak
-            ? 'A tie goes to the better squad: ' +
-              (out.won ? 'yours.' : 'theirs.')
-            : ''}
+          {out.pens
+            ? out.pens.us === out.pens.them
+              ? 'Penalties level at ' + out.pens.us + '–' + out.pens.them + '. ' +
+                (out.won ? 'You won' : 'Your rival won') + ' the squad tiebreak.'
+              : (out.won ? 'Won ' : 'Lost ') + out.pens.us + '–' + out.pens.them + ' on penalties.'
+            : out.tiebreak ? (out.won ? 'You won the squad tiebreak.' : 'Your rival won the squad tiebreak.') : ''}
         </p>
       )}
       {setup.event && out.won && (
@@ -1527,8 +1556,8 @@ function ResultView({
       )}
       {out.draft ? null : out.forfeit ? (
         <p className="utm-note">
-          You quit this game: it counts as a loss and pays no coins, XP or
-          season points.
+          You quit this game. It counts as a loss and pays no coins, XP or
+          Season Points.
         </p>
       ) : out.capped ? (
         <p className="utm-note">
@@ -1592,6 +1621,7 @@ function ResultView({
       <MatchDebrief
         sport={SPORT}
         ends={out.ends[0]}
+        defended={out.defended ? out.ends[1].slice(0, out.defended) : undefined}
         simulated={out.how === 'sim'}
         onPractice={onPractice}
       />

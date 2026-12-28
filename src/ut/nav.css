@@ -290,20 +290,28 @@
   color: var(--sub);
 }
 
-/* a call to action kept in reach at the bottom of a long screen */
+/* Codex (OpenAI) · WebKit misplaces sticky bottom edges inside a scaled stage.
+   Keep the action in its own row, like HOME, with only the details scrolling. */
+.ut .page.ut-docked {
+  overflow: hidden;
+  padding: 0;
+  gap: 0;
+}
+.ut .ut-docked > .page {
+  flex: 1 1 0;
+  padding-bottom: 10px;
+}
 .ut-cta-bar {
-  position: sticky;
-  bottom: -16px;
-  z-index: 3;
-  margin: 0 -16px -16px;
-  padding: 12px 16px 16px;
-  background: linear-gradient(180deg, rgba(4, 18, 26, 0), rgba(4, 18, 26, 0.92) 30%, var(--bg));
+  flex: none;
+  padding: 8px 16px 12px;
+  background: linear-gradient(0deg, #03141c 77%, rgba(3, 20, 28, 0));
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 .ut-cta-bar .btn {
   flex: none;
+  min-height: 54px;
   width: 100%;
   display: flex;
   align-items: center;

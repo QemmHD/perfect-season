@@ -14,6 +14,30 @@ export interface CollectionReward {
   coins: number;
   pack?: string;
 }
+/** Cache a bounded set while discovering the most recent name. The archive
+ * has teams with only one to three players. Those can be completed too. */
+const clubs = new WeakMap<Pool, { id: string; name: string; need: number }[]>();
+function franchiseGoals(pool: Pool) {
+  const prior = clubs.get(pool);
+  if (prior) return prior;
+  const teams = new Map<string, { name: string; season: number; players: Set<string> }>();
+  for (const line of pool.lines) {
+    let t = teams.get(line.fr);
+    if (!t) {
+      t = { name: line.teamName, season: line.season, players: new Set() };
+      teams.set(line.fr, t);
+    }
+    if (line.season > t.season) {
+      t.name = line.teamName;
+      t.season = line.season;
+    }
+    if (t.players.size < 5) t.players.add(line.pid);
+  }
+  const result = Array.from(teams, ([id, t]) => ({ id, name: t.name, need: t.players.size }));
+  clubs.set(pool, result);
+  return result;
+}
+
 export function collectionRewards(pool: Pool, ut: UtState): CollectionReward[] {
   const seen = new Set([...(ut.collected ?? []), ...ut.owned.map((c) => c.cardId)]);
   const valid = [...seen].flatMap((id) => {
@@ -28,10 +52,16 @@ export function collectionRewards(pool: Pool, ut: UtState): CollectionReward[] {
     coins: [100, 150, 250, 400, 750, 1000][i],
     ...(i >= 2 ? { pack: i >= 4 ? 'premium' : 'gold' } : {}),
   }));
-  const teams = new Map<string, { name: string; pids: Set<string> }>();
-  for (const l of pool.lines) if (!teams.has(l.fr)) teams.set(l.fr, { name: l.teamName, pids: new Set() });
-  for (const l of valid) teams.get(l.fr)?.pids.add(l.pid);
-  const sets: CollectionReward[] = [...teams].map(([fr, t]) => ({ id: 'franchise:' + fr, title: t.name + ' collection', have: t.pids.size, need: 5, coins: 100, pack: 'silver' }));
+  const players = new Map<string, Set<string>>();
+  for (const l of valid) {
+    const group = players.get(l.fr);
+    if (group) group.add(l.pid);
+    else players.set(l.fr, new Set([l.pid]));
+  }
+  const sets: CollectionReward[] = franchiseGoals(pool).map(({ id, name, need }) => ({
+    id: 'franchise:' + id, title: name + ' collection', have: players.get(id)?.size ?? 0,
+    need, coins: 100, pack: 'silver',
+  }));
   return [...milestones, ...sets];
 }
 export function claimCollection(pool: Pool, ut: UtState, id: string, at: number) {

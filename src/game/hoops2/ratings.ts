@@ -5,6 +5,7 @@
 // 95+, a handful of 90s, most rotation players in the 70s.
 import { CELLS } from '../../engine/data';
 import type { Player } from '../../engine/types';
+import { blendGrade } from '../draft-form';
 import type { Attrs } from '../attrs';
 import type { Hooper } from './types';
 
@@ -183,6 +184,25 @@ export function hooper(l: NbaLine, spot: string, num: number | null): Hooper {
 }
 
 /** Abilities, unlocked at 2K-like thresholds. */
+// Astra · the Draft player has decade-level evidence. Only the Draft path
+// uses this blend, keeping every season, reward and special edition independent.
+export function draftedHooper(p: Player, a: Attrs | null, spot:string): Hooper {
+  const h=hooper(lineOf(p,a),spot,a?.num ?? null);
+  const f=a?.form;
+  if (f?.confidence) {
+    for (const [k, target] of Object.entries(f.skills)) {
+      const v=h[k as keyof Hooper];
+      if(typeof v!=='number' || ['ht','wt','num','ovr'].includes(k)) continue;
+      (h as unknown as Record<string,number>)[k]=blendGrade(v,target, f.confidence * 0.78);
+    }
+    h.ovr=blendGrade(h.ovr,f.overall,0.54*f.confidence);
+    h.abil=badges(h,a?.a3??0);
+  }
+  h.from=p.from;
+  h.to=p.to;
+  return h;
+}
+
 export function badges(h: Hooper, a3: number): string[] {
   const out: string[] = [];
   if (h.ddk >= 84 && h.vrt >= 68) out.push('posterizer');

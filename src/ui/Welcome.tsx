@@ -3,6 +3,7 @@ import { pick } from '../engine/sport';
 import { type Favorites, markFavoritesAsked, readFavorites, saveFavorites } from '../lib/favorites';
 import { nameProblem, randomName } from '../lib/names';
 import { sfx } from '../lib/sound';
+import { MatchdayArt } from './MatchdayArt';
 import { Fit } from './common';
 import { FavPicker } from './Favorites';
 import { NameField } from './Leaderboard';
@@ -13,12 +14,6 @@ export function Welcome({ onDone }: { onDone: (name: string) => void }) {
   const [err, setErr] = useState<string | null>(null);
   const [step, setStep] = useState<'name' | 'teams'>('name');
   const [favs, setFavs] = useState<Favorites>(readFavorites);
-  const letters = (word: string, offset: number) =>
-    word.split('').map((ch, i) => (
-      <i key={i} style={{ animationDelay: offset + i * 45 + 'ms' }}>
-        {ch}
-      </i>
-    ));
   const go = () => {
     const problem = nameProblem(name);
     if (problem) {
@@ -79,18 +74,11 @@ export function Welcome({ onDone }: { onDone: (name: string) => void }) {
         go();
       }}
     >
-      <h1 className="logo intro" aria-label="Perfect Season">
-        <span className="disp l1" aria-hidden="true">
-          {letters('PERFECT', 80)}
-        </span>
-        <span className="disp l2" aria-hidden="true">
-          {letters('SEASON', 300)}
-        </span>
-      </h1>
-      <div className="welcome-card rise-in" style={{ animationDelay: '500ms' }}>
+      <MatchdayArt welcome />
+      <div className="welcome-card rise-in" style={{ animationDelay: '80ms' }}>
         <span className="eyebrow wide">Welcome, rookie</span>
         <h2 className="disp">Pick your name</h2>
-        <p>It goes on the global leaderboards and shows up when you play real people head to head.</p>
+        <p>Choose the name players will see in head-to-head games and on the leaderboard.</p>
         <NameField
           value={name}
           onChange={(v) => {
@@ -107,7 +95,7 @@ export function Welcome({ onDone }: { onDone: (name: string) => void }) {
           <p className="note">2–16 letters or numbers. Tap the dice for a random one. You can change it later.</p>
         )}
       </div>
-      <ul className="welcome-perks rise-in" style={{ animationDelay: '650ms' }}>
+      <ul className="welcome-perks rise-in" style={{ animationDelay: '140ms' }}>
         <li>
           <b>Draft</b> {pick({ nba: 'five', nfl: 'eight', soccer: 'eight' })} players from random {pick({ nba: 'NBA teams', nfl: 'NFL teams', soccer: 'clubs' })} and decades
         </li>

@@ -70,7 +70,7 @@ export function streamProgress(ut: UtState, id: string): number {
   return contentOf(ut).streams?.[id] ?? 0;
 }
 
-/** Cards a stream can take: not locked, not playing in the squad (bench extras and storage welcome). */
+/** Cards a stream can take: not locked, outside the active squad (storage welcome). */
 export function streamCandidates<C extends { uid: string; rc: RatedCard; slot: string | null }>(ut: UtState, sport: RatedCard['line']['sport'], cards: C[]): C[] {
   const locked = lockedSet(ut);
   return cards.filter((c) => !locked.has(c.uid) && !playsIn(sport, c.slot)).sort((a, b) => itemScore(a.rc) - itemScore(b.rc));

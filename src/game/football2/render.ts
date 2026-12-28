@@ -1,11 +1,16 @@
-// Draws arcade football as pixel art. Sideways it's the classic side-on look (the whole field drawn
+import { MatchSurface } from '../pixel/surface';
+import { floorGlass, gridLines } from '../pixel/markings';
+import { ModelAtlas } from '../pixel/court3d/atlas';
+// Draws arcade football in Astra's arena. Sideways it's the broadcast sideline (the whole field drawn
 // once, blitted under a camera that follows the ball); upright it's a broadcast camera from behind
 // the offense with perspective, the grass drawn a row at a time. On top: twenty-two rigged players
 // in their kits, the ball, the posts, the lines, the routes before the snap and the slingshot's arc.
 // What each player looks like and which clip or pose he shows is chosen in pixel/select-nfl.ts.
 import { drawBody, SpriteCache, CanvasOut, freeCanvas } from '../pixel/body';
 import { drawField, type FieldCam, fieldAt, fieldCam, fieldFacing, type FieldTheme } from '../pixel/field';
-import { frameAt, mocapJoints, mocapKey } from '../pixel/mocap';
+import { makeSideline } from './sideline';
+import { mocapJoints, mocapKey } from '../pixel/mocap';
+import { carryStance, motionFor, SpriteBudget } from '../pixel/motion';
 import { drawGate } from '../pixel/ready';
 import { type ArtScale, ART_C, type ArtSprite, blitSprite, quantPx, toView } from '../pixel/art-scale';
 import { drawGroundMark } from '../pixel/ground';
@@ -13,12 +18,16 @@ import { drawFloor, type FieldTex, fieldTexture, type PCam, pitchAt, project } f
 import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import type { Look } from '../pixel/body';
 import { animOf, ballArm, lookFor, type Memo } from '../pixel/select-nfl';
-import { ballNow, dist, FIELD_W, flightTime, isLine, maxThrow, peakOf, projectRoute, sight, speedOf, throwErrorRadius, windupOf } from './engine';
+import { ballNow, dist, FIELD_W, flightTime, isLine, maxThrow, peakOf, projectRoute, sight, speedOf, throwErrorRadius } from './engine';
+import { contactRead } from './contact-read';
+import { cameraMode } from './shared-v2';
 import { ART, FootballCamera, FRAME, lensFor, type SafeBox } from './camera';
-import { airBall, Bounce, football, groundRing, laneArrow, LineFlash, pressureArc, RING } from './overlay';
+import { airBall, Bounce, contactMark, football, groundRing, laneArrow, LineFlash, pressureArc, recoveryMark, RING } from './overlay';
 import { heaviness, leanForward, sprintLean, widen } from '../pixel/style';
 import type { Juice } from '../juice';
 import type { Body, Play, Pt } from './types';
+import { receiveMark } from '../pixel/receive-mark';
+import { routeLabel, type RouteBox } from './route-label';
 
 export interface FbKit {
   jersey: string;
@@ -46,6 +55,12 @@ export interface FbOverlay {
   juice?: Juice;
   /** nfl-2: the screen shows the receivers' name chips itself (no slot tags on the canvas) */
   chips?: boolean;
+  /** Only the player controlling the live carrier needs skill prompts. */
+  contact?: boolean;
+  /** Local defensive turn. Never reveal the opponent's call, routes or gap. */
+  defender?: { b: Body; show: boolean; hot: boolean; guide: Pt | null };
+  /** White locates the club card in a local trial. Control and pass rings keep their usual colors. */
+  guestId?: string;
   /** nfl-3: the camera's frame: the C15 action-safe box, reduced motion, Clutch staging, and the
    * pre-snap look-around (yards to shift the view by while the player drags the field) */
   frame?: { safe: SafeBox | null; reduced: boolean; clutch?: boolean; look?: Pt | null };
@@ -62,7 +77,17 @@ interface Lens {
   pitch(y: number): number;
 }
 
+/** The left stick is larger on the shared defensive HUD than on offense.
+ * Leave room for the ring and the carrier's body. A positive lead looks
+ * downfield. Avoid spending the whole side view on a very narrow phone. */
+export function pocketLead(side: FieldCam, defending: boolean, inset: number): number {
+  const ringRight = defending ? 84 + 60 : 70 + 52;
+  const left = Math.min(side.W * 0.44, Math.max(0, inset) + ringRight + 18);
+  return (side.ax - left) / side.k;
+}
+
 export class FootballRenderer {
+  private readonly models = new ModelAtlas();
   W = 0;
   H = 0;
   zoom = 1;
@@ -71,13 +96,14 @@ export class FootballRenderer {
   private persp: PCam | null = null;
   private field: { canvas: HTMLCanvasElement; cam: FieldCam } | null = null;
   private tex: FieldTex | null = null;
-  private floor: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; img: ImageData; px: Uint32Array; key: string } | null = null;
+  private floor: { lined: boolean; canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; img: ImageData; px: Uint32Array; key: string } | null = null;
   private sprites = new SpriteCache<ArtSprite>(600);
   /** the art pixel (pixel/art-scale.ts), set by the screen from its canvas each frame */
   art: ArtScale = ART_C;
 
   /** The game's over: hand back every canvas this drew with, now (iOS caps a page's canvas memory). */
   dispose() {
+    this.models.dispose();
     this.sprites.dispose();
     for (const s of this.last.values()) freeCanvas(s.canvas);
     this.last.clear();
@@ -91,15 +117,17 @@ export class FootballRenderer {
   /** the slingshot's drawn back this frame: the quarterback cocks his arm */
   private aiming = false;
   private follow: Pt | null = null;
+  private pocketLead = Infinity;
   /** each player's drawing last frame, and how many new drawings this frame may still make */
   private last = new Map<string, ArtSprite>();
-  private budget = 0;
+  private budget = new SpriteBudget();
   /** turf kicked up, confetti and the On Fire flames: field position and height, speed, life left, color, size */
   private bits: { x: number; y: number; h: number; vx: number; vy: number; vh: number; life: number; color: string; size: number; rise?: boolean }[] = [];
   /** what each player was doing last frame, to see a tackle or a move start */
   private acts = new Map<number, string>();
   private playSeen: Play | null = null;
   private lastNow = 0;
+  private closing?: Body;
   /** nfl-3: the broadcast camera (camera.ts), the incompletion's bounce and the line to gain's flash (overlay.ts) */
   readonly cam = new FootballCamera();
   private bounce = new Bounce();
@@ -123,7 +151,8 @@ export class FootballRenderer {
 
   constructor(
     private theme: FieldTheme,
-    private kits: [FbKit, FbKit]
+    private kits: [FbKit, FbKit],
+    readonly surface = new MatchSurface(),
   ) {}
 
   /** Game pixels are screen pixels (crisp on any phone); upright gets the perspective camera. */
@@ -221,10 +250,17 @@ export class FootballRenderer {
     const openHips = b.act === 'backpedal' && Math.hypot(b.vx, b.vy) > 4.8 && assignment && assignment.y > b.y - 1;
     const watch = b.act === 'backpedal' && !openHips ? p.qb : null;
     let dir = grounded ? memo.face : watch ? { x: watch.x - b.x, y: watch.y - b.y } : moving ? { x: b.vx, y: b.vy } : b.side === 'O' ? { x: 0, y: 1 } : { x: 0, y: -1 };
+    if (p.placeKick && (b === p.qb || b === p.rb)) {
+      dir = b === p.qb ? {x:-1,y:0} : {x:.35,y:1};
+      memo.face = dir;
+    }
     if (!grounded) {
       const target = Math.atan2(dir.y, dir.x), old = Math.atan2(memo.face.y, memo.face.x);
       const delta = Math.atan2(Math.sin(target - old), Math.cos(target - old));
-      const facing = old + delta * Math.min(1, Math.max(0, t - memo.faceAt) * 14);
+      // Turn the runner's torso onto the cut in the first few frames. The rest of
+      // the players still round off their changes of direction.
+      const turn = b === p.carrier && p.phase === 'run' ? 27 : 14;
+      const facing = old + delta * Math.min(1, Math.max(0, t - memo.faceAt) * turn);
       memo.face = { x: Math.cos(facing), y: Math.sin(facing) };
       dir = memo.face;
     }
@@ -244,31 +280,44 @@ export class FootballRenderer {
       look = lookFor(b, this.kits[b.side === 'O' ? 0 : 1]);
       this.looks.set(who, look);
     }
-    const an = animOf(b, t, p, look, memo, this.aiming);
+    const an = carryStance(animOf(b, t, p, look, memo, this.aiming), t, b.id, b === p.carrier && b.act === 'carry' && p.phase === 'run');
+    const stride = motionFor(memo, t, an);
     // far, small players step their clips more coarsely (fewer new drawings as the camera moves)
     const step = an.clip ? (px < 22 ? Math.max(3, an.step ?? 2) : (an.step ?? 2)) : 1;
-    const frame = an.clip ? frameAt(an.clip, an.ct ?? 0, step) : 0;
+    const frame = an.clip ? stride.frame(step, b === p.carrier) : 0;
     // body type on the run: a heavy man's wider base, a burner's sprint lean
     const striding = !!an.clip && (an.clip === 'jog' || an.clip === 'run' || an.clip === 'sprint');
     const heavy = striding ? Math.round(heaviness(b.p.wt, b.p.ht) * 4) / 4 : 0;
     const lean = striding ? sprintLean(b.p.a.SPD ?? 70, Math.hypot(b.vx, b.vy) / Math.max(1, speedOf(b.p))) : 0;
+    if (this.models.active) {
+      const view = { facing: L.facing(dir.x, dir.y), pitch: Math.min(0.9, L.pitch(b.y)) };
+      const size = Math.max(8, (drawnHeight('nfl', b.p.ht) / 36) * s);
+      const mirror = look.app?.hand === 'L' && b.p.pos === 'QB';
+      if (!an.clip) return this.models.add(look, { ...an.pose, lift: 0 }, view, size, mirror);
+      let j = stride.joints(look);
+      if (heavy) j = widen(j, heavy * 0.45, heavy * 0.008);
+      if (lean) j = leanForward(j, lean);
+      if (an.ball) j = ballArm(j, an.ball);
+      return this.models.add(look, j, view, size, mirror);
+    }
     const key = (an.clip ? mocapKey(an.clip, frame, an.ground) + (an.ball ?? '') : an.key) + (heavy ? 'w' + heavy : '') + (lean ? 'l' + lean : '');
     const k = who + '|' + key + '|' + fb + '/' + dirs + '|' + px + '|' + pitch + this.art.keySuffix;
     let spr = this.sprites.get(k);
+    if (spr) this.budget.cached(who);
     if (!spr) {
       // a few new drawings a frame at most (the man with the ball always gets his): past that, he
       // keeps his last one a frame longer
       const last = this.last.get(who);
-      if (this.budget <= 0 && last && b !== p.carrier) return last;
-      this.budget--;
+      if (!this.budget.take(who, !last || b === p.carrier) && last) return last;
       const view = { facing: (fb / dirs) * Math.PI * 2, pitch };
+      const mirror = look.app?.hand === 'L' && b.p.pos === 'QB';
       const make = () => {
-        if (!an.clip) return drawBody(look, { ...an.pose, lift: 0 }, view, px);
+        if (!an.clip) return drawBody(look, { ...an.pose, lift: 0 }, view, px, mirror);
         let j = mocapJoints(an.clip, frame, look, { ground: an.ground });
         if (heavy) j = widen(j, heavy * 0.45, heavy * 0.008);
         if (lean) j = leanForward(j, lean);
         if (an.ball) j = ballArm(j, an.ball);
-        return drawBody(look, j, view, px);
+        return drawBody(look, j, view, px, mirror);
       };
       try {
         spr = toView(make(), this.art);
@@ -293,36 +342,49 @@ export class FootballRenderer {
   private drawGround(ctx: CanvasRenderingContext2D) {
     if (this.side) {
       const c = this.side;
-      if (!this.field) this.field = drawField(c, this.theme);
+      if (!this.field) {
+        try {
+          this.field = makeSideline(c, this.theme);
+        } catch {
+          // A constrained browser may refuse the extra canvas for the stands.
+          this.field = drawField(c, this.theme, { crowd: false });
+        }
+      }
       const fld = this.field;
       const origin = fieldAt(fld.cam, c.fx, c.fy);
-      ctx.fillStyle = '#10160f';
+      ctx.fillStyle = '#101e35';
       ctx.fillRect(0, 0, this.W, this.H);
       ctx.drawImage(fld.canvas, Math.round(c.ax - origin.x), Math.round(c.ay - origin.y));
       return;
     }
     if (!this.tex) this.tex = fieldTexture(this.theme);
-    // the grass at half resolution, doubled: a quarter of the work, and the pixels still square
-    const q = 2;
+    // Full CSS resolution on phones. Limit very large tablet/desktop casts.
+    const q = this.W * this.H > 620000 ? 2 : 1;
     if (!this.floor) {
       const canvas = document.createElement('canvas');
       canvas.width = Math.ceil(this.W / q);
       canvas.height = Math.ceil(this.H / q);
-      const fctx = canvas.getContext('2d')!;
+      const fctx = canvas.getContext('2d', { willReadFrequently: true })!;
       const img = fctx.createImageData(canvas.width, canvas.height);
-      this.floor = { canvas, ctx: fctx, img, px: new Uint32Array(img.data.buffer), key: '' };
+      this.floor = { lined: false, canvas, ctx: fctx, img, px: new Uint32Array(img.data.buffer), key: '' };
     }
     const fl = this.floor;
     // nfl-3 (V2 §C.6): the floor is re-projected only when the camera has moved; a still camera
     // (the play call, a held drag) blits the last one
     const pc = this.persp!;
     const key = [pc.cx, pc.cy, pc.ch, pc.f, pc.hy].map((v) => Math.round(v * 1000)).join(',');
-    if (key !== fl.key) {
+    // If the display missed its budget, project markings onto the same
+    // 1:1 floor as the wood or grass. A held camera reuses the entire pass.
+    const lined = q === 1 && this.surface.useFloor;
+    if (key !== fl.key || lined !== fl.lined) {
       fl.key = key;
       drawFloor(pc, this.tex, fl.px, q);
       fl.ctx.putImageData(fl.img, 0, 0);
+      if (lined) gridLines(fl.ctx, (x,y)=>project(pc,x,y), this.H, FIELD_W);
+      fl.lined = lined;
     }
-    ctx.drawImage(fl.canvas, 0, 0, fl.canvas.width * q, fl.canvas.height * q);
+    floorGlass(ctx, fl.canvas, fl.canvas.width * q, fl.canvas.height * q);
+    if (!lined) gridLines(ctx, (x,y)=>project(pc,x,y), this.H, FIELD_W);
   }
 
   /** Goal posts at the back of an end zone: yellow, a crossbar at 10 ft, uprights to 35 ft. */
@@ -420,6 +482,7 @@ export class FootballRenderer {
   draw(ctx: CanvasRenderingContext2D, p: Play, ballOn: number, o: FbOverlay) {
     // the first frame waits for the clips and looks (players-3, pixel/ready.ts)
     if (!drawGate('nfl')) return;
+    const paintStart = performance.now();
     ctx.setTransform(this.art.backing, 0, 0, this.art.backing, 0, 0);
     ctx.imageSmoothingEnabled = false;
     this.aiming = !!o.aim;
@@ -428,13 +491,34 @@ export class FootballRenderer {
     // follow the play: sideways the classic follow, upright the broadcast camera (camera.ts)
     if (this.side) {
       const want = this.target(p, o.aim);
-      if (!this.follow) this.follow = want;
+      const linedUp = this.playSeen !== p && p.phase === 'pre';
+      if (!this.follow || linedUp) {
+        // Read at setup or a fresh formation only. The iOS notch changes
+        // where the stick sits, even when the canvas spans the whole screen.
+        const host = ctx.canvas.parentElement;
+        const inset = host ? parseFloat(getComputedStyle(host).getPropertyValue('--sal')) || 0 : 0;
+        this.pocketLead = pocketLead(this.side, !!o.defender, inset);
+      }
+      if (o.defender?.show) {
+        const d = o.defender.b;
+        want.x += Math.max(-5, Math.min(5, (d.x - want.x) * 0.35));
+      }
+      if (!this.follow || linedUp) this.follow = want;
       this.follow = { x: this.follow.x + (want.x - this.follow.x) * 0.08, y: this.follow.y + (want.y - this.follow.y) * 0.1 };
+      // Bound the eased position too. Backpedaling and a large cutback
+      // can otherwise carry the ball underneath the stick for a full beat.
+      if (!this.replay && !o.aim && !p.placeKick && p.phase !== 'dead' && !p.ball)
+        this.follow.y = Math.min(this.follow.y, (p.carrier ?? p.qb).y + this.pocketLead);
+      // The defender's controls remain visible for a fourth-down kick.
+      // Keep the approach in view, then let the lens follow the flight.
+      if (o.defender && p.placeKick && (p.phase === 'pre' || (p.ball && p.t <= p.ball.t0)))
+        this.follow.y = Math.min(this.follow.y, p.rb.y + this.pocketLead);
       this.side.fx = this.follow.x;
       this.side.fy = this.follow.y;
     } else {
       const dt = this.camAt ? real - this.camAt : 0;
-      this.persp = this.cam.update({ W: this.W, H: this.H, p, aim: o.aim, safe: o.frame?.safe ?? null, reduced, clutch: o.frame?.clutch, replay: this.replay, look: o.frame?.look ?? null }, dt);
+      const secondary = o.defender?.show && !p.ball ? o.defender.b : o.aim;
+      this.persp = this.cam.update({ W: this.W, H: this.H, p, mode: cameraMode('nfl'), aim: secondary, safe: o.frame?.safe ?? null, reduced, clutch: o.frame?.clutch, replay: this.replay, look: o.frame?.look ?? null }, dt);
     }
     this.camAt = real;
     this.lens = this.makeLens();
@@ -445,7 +529,7 @@ export class FootballRenderer {
     // sprites, shadows and rings are ART times the projected size (camera.ts); sideways stays 1:1
     const art = this.side ? 1 : ART;
     const L = this.lens;
-    this.budget = 4;
+    this.budget.begin(4);
     const jv = o.juice?.view() ?? { x: 0, y: 0, scale: 1 };
     const shx = (o.shake ? Math.round((Math.random() - 0.5) * o.shake * 2) : 0) + jv.x;
     const shy = (o.shake ? Math.round((Math.random() - 0.5) * o.shake * 2) : 0) + jv.y;
@@ -473,7 +557,7 @@ export class FootballRenderer {
     this.lineFlash.draw(ctx, L, FIELD_W, real, reduced);
     this.posts(ctx, 110);
     // the run's lane, before the snap and through the mesh
-    laneArrow(ctx, L, p);
+    if (!o.defender) laneArrow(ctx, L, p);
     // the routes before the snap, a color for each man, an arrowhead at the end
     if (o.routes) {
       ctx.lineJoin = 'round';
@@ -530,27 +614,56 @@ export class FootballRenderer {
     // the V2 ground rings (overlay.ts): gold under the man you control (the quarterback before the
     // snap, then whoever has it), teal under the receiver your throw is going to, and a red arc on
     // the side the rush comes from
-    const lead = p.phase === 'pre' ? p.qb : p.carrier;
-    if (lead && !this.replay && !p.end) groundRing(ctx, L, lead, 0.6 * art, RING.you);
-    const goingTo = !this.replay && p.phase === 'drop' && o.aim ? this.receiverFor(p, o.aim) : p.phase === 'air' && p.ball && !p.ball.away ? this.receiverFor(p, p.ball.to) : null;
-    if (goingTo) groundRing(ctx, L, goingTo.b, 0.55 * art, RING.target);
-    if (!this.replay) pressureArc(ctx, L, p);
-    // a tackler gathering to dive: a ring that tightens and reddens as he's about to go
-    if (p.phase === 'run') {
-      for (const b of p.bodies) {
-        if (b.side !== 'D' || b.windAt === Infinity) continue;
-        const k = Math.min(1, (p.t - b.windAt) / windupOf(b));
-        const f = L.at(b.x, b.y);
-        const rx = Math.max(5, Math.round(f.s * art * (0.95 - 0.3 * k)));
-        ctx.strokeStyle = 'rgba(255,' + Math.round(170 - 120 * k) + ',40,0.95)';
-        ctx.lineWidth = Math.max(2, Math.round(f.s * 0.14));
+    const guest = o.guestId && !this.replay ? p.bodies.find(b => b.p.id===o.guestId) : undefined;
+    if (guest && !p.end) groundRing(ctx,L,guest,0.88*art,'#ffffff',0.96);
+    const lead = p.phase === 'pre' ? (p.placeKick ? p.rb : p.qb) : p.carrier;
+    if (o.defender?.show) {
+      const { b, hot, guide } = o.defender;
+      if (guide && dist(b, guide) > 1.4) {
+        const a = L.at(b.x, b.y);
+        const z = L.at(guide.x, guide.y);
+        ctx.save();
+        ctx.strokeStyle = '#14392eae';
+        ctx.lineWidth = 4;
+        ctx.setLineDash([5, 5]);
         ctx.beginPath();
-        ctx.ellipse(Math.round(f.x), Math.round(f.y), rx, Math.max(2, Math.round(rx * Math.sin(L.pitch(b.y)))), 0, 0, Math.PI * 2);
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(z.x, z.y);
         ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#93ffef';
+        ctx.stroke();
+        ctx.restore();
+        groundRing(ctx, L, guide, 0.69 * art, RING.target, 0.94);
+      }
+      if (lead) groundRing(ctx, L, lead, 0.65 * art, RING.pressure);
+      groundRing(ctx, L, b, 0.75 * art, RING.you);
+      if (hot) groundRing(ctx, L, b, 1.07 * art, '#ffffff');
+    } else if (lead && !this.replay && !p.end && !o.defender) groundRing(ctx, L, lead, 0.6 * art, RING.you);
+    const goingTo = !this.replay && p.phase === 'drop' && o.aim
+      ? this.receiverFor(p, o.aim)
+      : p.phase === 'air' && p.ball && !p.ball.away
+        ? p.ball.target === undefined ? this.receiverFor(p, p.ball.to) : { b: p.bodies[p.ball.target], at: p.ball.to }
+        : null;
+    if (goingTo && !o.defender) {
+      groundRing(ctx, L, goingTo.b, 0.55 * art, RING.target);
+      const move=p.ball?.firstStep;
+      if(move && p.phase==='air' && !p.ball?.secure && !this.replay && !p.end){
+        const r=goingTo.b;
+        const pt=L.at(r.x,r.y);
+        const dir=move.kind==='juke'?move.dir:1;
+        receiveMark(ctx,pt,L.at(r.x+dir,r.y),.65*pt.s*art,move.kind==='spin');
       }
     }
+    if (!this.replay && !o.defender) pressureArc(ctx, L, p);
+    // Show only one live tackle read, including the gathering defender.
+    const interactive = !this.replay && o.contact;
+    const read = interactive ? contactRead(p, this.closing) : null;
+    this.closing = read?.defender;
+    if (read && p.carrier) contactMark(ctx, L, p.carrier, read, art);
+    else if (interactive) recoveryMark(ctx, L, p, art, reduced);
     // the runner's stamina, under him, once a move has cost him some
-    if (p.phase === 'run' && p.carrier && p.stamina < 0.99) {
+    if (!o.defender && p.phase === 'run' && p.carrier && p.stamina < 0.99) {
       const c = p.carrier;
       const f = L.at(c.x, c.y);
       const w = Math.max(16, Math.round(f.s * art * 1.2));
@@ -566,16 +679,22 @@ export class FootballRenderer {
     const order = [...p.bodies].sort((a, b) => L.near(a.x, a.y) - L.near(b.x, b.y));
     const heads: Record<number, { x: number; y: number }> = {};
     let hand: { x: number; y: number; s: number } | null = null;
+    this.models.begin(this.art.option === 'C');
+    const prepared: { b: Body; f: ReturnType<Lens['at']>; spr: ArtSprite }[] = [];
     for (const b of order) {
       const f = L.at(b.x, b.y);
       if (f.y < -40 || f.y > this.H + 80 || f.x < -60 || f.x > this.W + 60) continue;
       const spr = this.sprite(b, p.t, p, spriteScale(b.p.ht, f.s * art));
+      prepared.push({ b, f, spr });
+    }
+    this.models.flush();
+    for (const { b, f, spr } of prepared) {
       // a spectacular catch: a receiver with the hands for it (SPC 85+) goes up and gets a high ball
       const since = p.t - b.actAt;
       const leap = b.act === 'catch' && b === p.catcher && p.catchInfo?.high && (b.p.a.SPC ?? 0) >= 85 && since < 0.42 ? Math.sin((since / 0.42) * Math.PI) * 0.55 : 0;
       const g = leap ? L.at(b.x, b.y, leap) : f;
-      const x = Math.round(g.x - spr.ax);
-      const y = Math.round(g.y - spr.ay);
+      const x = spr.region ? g.x - spr.ax : Math.round(g.x - spr.ax);
+      const y = spr.region ? g.y - spr.ay : Math.round(g.y - spr.ay);
       // a burner with the ball in the open field (SPD 92+): a short afterimage
       if (b === p.carrier && p.phase === 'run' && (b.p.a.SPD ?? 0) >= 92 && Math.hypot(b.vx, b.vy) > 8.6 && !this.replay) {
         const a0 = ctx.globalAlpha;
@@ -604,6 +723,10 @@ export class FootballRenderer {
     // the ball: in the air (its shadow ring on the turf and a trail), bouncing loose after an
     // incompletion, or in his hands (overlay.ts; never under 4×3 px)
     if (p.ball) airBall(ctx, L, p, art, reduced);
+    else if (p.placeKick && p.phase === 'pre') {
+      const held = L.at(p.bx, p.los-7, .14);
+      football(ctx, held.x, held.y, held.s*art, 0);
+    }
     else if (hand) football(ctx, hand.x, hand.y, hand.s * art, 0);
     else this.bounce.draw(ctx, L, real, art, reduced);
     // the slingshot: the arc (as much of it as he can see: an accurate passer all of it, a weaker one
@@ -654,19 +777,28 @@ export class FootballRenderer {
     o.juice?.draw(ctx);
     // (ability pops live in the screen's toast line now: one a play, nfl-3 / V-4)
     // names: the receivers before the snap, the man with the ball after
+    const boxes:RouteBox[]=[];
     const tag = (b: Body, color: string, text = b.p.tag, up = 14) => {
       const h = heads[b.id];
-      if (h) label(ctx, text, h.x, h.y - up, color, this.W);
+      if (h) label(ctx, text, h.x, h.y - up, color, this.W, boxes);
     };
-    if (o.routes) for (const b of p.bodies) if (b.side === 'O' && !isLine(b) && b !== p.qb) tag(b, '#ffffff');
+    if (guest && p.phase==='pre' && guest.side==='D' && !isLine(guest)) tag(guest,'#ffffff');
+    if (o.routes) for (const b of p.bodies) if (b.side === 'O' && !isLine(b) && b !== p.qb) tag(b, ROUTE_COLOR[b.slot] ?? '#ffffff');
     if(p.phase==='drop'&&p.call==='pass'&&!o.chips)for(const b of p.bodies)if(b.side==='O'&&b!==p.qb&&!isLine(b))tag(b,ROUTE_COLOR[b.slot]??'#ffffff',b.slot,18);
-    if (p.carrier && p.phase === 'run') tag(p.carrier, '#ffe08a');
-    if (p.phase === 'run') for (const b of p.bodies) if (b.side === 'D' && b.windAt !== Infinity) tag(b, '#ff8a3a', '!', 32);
+    if (o.defender?.show) {
+      const { b, hot } = o.defender;
+      const name = b.p.id.startsWith('depth:') ? b.slot + ' ' + (b.p.num ?? '') : b.p.tag;
+      const h = heads[b.id], safe = o.frame?.safe;
+      if (h && (!safe || (h.y > safe.top + 20 && h.y < safe.bottom)))
+        tag(b, hot ? '#ffffff' : '#ffe08a', name, 11);
+    } else if (!o.defender && p.carrier && p.phase === 'run') tag(p.carrier, '#ffe08a');
+    if (read?.committed) tag(read.defender, '#ff8a3a', '!', 32);
     ctx.restore();
     if (o.flash > 0) {
       ctx.fillStyle = 'rgba(255,255,255,' + Math.min(0.8, o.flash).toFixed(2) + ')';
       ctx.fillRect(0, 0, this.W, this.H);
     }
+    this.surface.frame(paintStart, performance.now());
   }
 }
 
@@ -685,22 +817,35 @@ function spriteScale(ht: number, s: number): number {
 /** each receiver's route in its own color, the way the play art shows them */
 const ROUTE_COLOR: Record<string, string> = { X: '#ffd23a', SL: '#ff7aa8', Z: '#5cb8ff', TE: '#7cf08c', RB: '#c7a2ff' };
 
-const F35: Record<string, string> = {
-  A: '010101111101101', B: '110101110101110', C: '011100100100011', D: '110101101101110', E: '111100110100111', F: '111100110100100', G: '011100101101011', H: '101101111101101', I: '111010010010111', J: '001001001101010', K: '101101110101101', L: '100100100100111', M: '101111111101101', N: '110101101101101', O: '010101101101010', P: '110101110100100', Q: '010101101110011', R: '110101110101101', S: '011100010001110', T: '111010010010010', U: '101101101101111', V: '101101101101010', W: '101101111111101', X: '101101010101101', Y: '101101010010010', Z: '111001010100111',
-  '0': '111101101101111', '1': '010110010010111', '2': '111001111100111', '3': '111001011001111', '4': '101101111001001', '5': '111100111001111', '6': '111100111101111', '7': '111001010010010', '8': '111101111101111', '9': '111101111001111', ' ': '000000000000000', '-': '000000111000000', '.': '000000000000010', "'": '010010000000000', '!': '010010010000010',
-};
-
-/** A name tag: 3x5 letters doubled up, on a dark chip, kept on screen. */
-function label(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, W: number) {
-  const z = 2;
-  const up = s.toUpperCase();
-  const w = (up.length * 4 - 1) * z;
-  const x0 = Math.max(3, Math.min(W - w - 3, Math.round(x - w / 2)));
-  ctx.fillStyle = 'rgba(6,10,8,0.78)';
-  ctx.fillRect(x0 - 3, y - 3, w + 6, 5 * z + 6);
+// Astra. Keep the route hint and carrier name readable over turf, hash marks and
+// bodies. The small underside pointer stays on the head near either sideline.
+function label(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, W: number, boxes:RouteBox[]=[]) {
+  const up = s.toUpperCase().slice(0, 12);
+  if (!up || x < -5 || x > W + 5) return;
+  const danger = s === '!';
+  ctx.font = 'italic 900 11px Archivo, sans-serif';
+  const w = Math.min(90, Math.ceil(ctx.measureText(up).width) + 12);
+  const box=routeLabel(x,y,w,W,boxes);
+  const x0=box.x;
+  const base=box.y+16;
+  boxes.push(box);
+  ctx.fillStyle = danger ? '#fa7042' : 'rgba(3,22,32,.91)';
+  ctx.beginPath();
+  ctx.moveTo(x0 + 3, base - 16);
+  ctx.lineTo(x0 + w, base - 16);
+  ctx.lineTo(x0 + w - 3, base);
+  ctx.lineTo(x0, base);
+  ctx.closePath();
+  ctx.fill();
+  const tip = Math.max(x0 + 5, Math.min(x0 + w - 5, x));
+  ctx.fillStyle = danger ? '#281713' : color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(up, x0 + w / 2, base - 7, w - 6);
   ctx.fillStyle = color;
-  for (let i = 0; i < up.length; i++) {
-    const g = F35[up[i]] ?? F35[' '];
-    for (let r = 0; r < 5; r++) for (let col = 0; col < 3; col++) if (g[r * 3 + col] === '1') ctx.fillRect(x0 + (i * 4 + col) * z, y + r * z, z, z);
-  }
+  ctx.beginPath();
+  ctx.moveTo(tip - 4, base);
+  ctx.lineTo(tip, base + 4);
+  ctx.lineTo(tip + 4, base);
+  ctx.fill();
 }

@@ -13,8 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const require = createRequire(new URL('../../package.json', import.meta.url));
-export const PORT = 5216;
+export const require = createRequire(process.env.PS_QA_PACKAGE_JSON || new URL('../../package.json', import.meta.url));
+export const PORT = Number(process.env.NFL_QA_PORT ?? 5216);
 export const BASE = 'http://localhost:' + PORT + '/';
 /** Screenshots go to NFL_SHOTS, or to a folder under the machine's temp directory (never into the repo). */
 export const SHOTS = process.env.NFL_SHOTS || path.join(os.tmpdir(), 'ps-nfl-shots');
@@ -57,7 +57,8 @@ export async function isolate(context) {
 export async function launch() {
   process.env.PW_TEST_SCREENSHOT_NO_FONTS_READY = '1';
   const { chromium } = require('playwright');
-  return chromium.launch({ headless: true, args: ['--no-sandbox'] });
+  return chromium.launch({ headless: true,
+    ...(fs.existsSync('/usr/bin/chromium') ? { executablePath: '/usr/bin/chromium' } : {}), args: ['--no-sandbox'] });
 }
 
 /**

@@ -3,10 +3,6 @@
    bracket, clear entry rules, pack-art prize and a title moment. Archivo, teal/gold, existing pack art. */
 .cup-page {
   --cup: var(--gold);
-  gap: 12px;
-}
-.cup-page > * {
-  flex-shrink: 0;
 }
 .cup-page .sr-only {
   position: absolute;
@@ -627,6 +623,26 @@
   font: italic 900 16px var(--display);
 }
 
+/* Keep the default difficulty visible next to the entry action on short phones.
+   Longer rules still scroll and the select keeps its 44px minimum. */
+:is(.fit-tight, .fit-compact) .cup-details {
+  gap: 8px;
+}
+:is(.fit-tight, .fit-compact) .cup-pick {
+  min-height: 94px;
+  padding-block: 7px;
+}
+:is(.fit-tight, .fit-compact) .cup-feature {
+  padding-block: 10px;
+}
+:is(.fit-tight, .fit-compact) .cup-eligibility {
+  padding-block: 6px;
+  margin-top: 8px;
+}
+:is(.fit-tight, .fit-compact) .cup-difficulty {
+  padding-block: 7px;
+}
+
 /* ---------- the prize ---------- */
 .cup-prize {
   position: relative;
@@ -916,7 +932,7 @@
 .cup-history .o-champion strong {
   color: var(--gold);
 }
-.cup-page > .note {
+.cup-details > .note {
   font-size: 10.5px;
   line-height: 1.5;
 }
@@ -928,24 +944,6 @@
     display: none;
   }
 }
-/* the main action stays in reach while the bracket and prize scroll */
-.cup-page > .cup-go {
-  position: sticky;
-  bottom: 6px;
-  z-index: 4;
-}
 .cup-elig-meter i {
   background: var(--gold);
-}
-.cup-page > .cup-go.primary {
-  box-shadow:
-    0 5px 0 #0a7d6e,
-    0 10px 20px rgba(0, 0, 0, 0.35),
-    0 -6px 18px 8px rgba(4, 18, 26, 0.7);
-}
-.cup-page > .cup-go.gold {
-  box-shadow:
-    0 5px 0 #9b6a10,
-    0 10px 20px rgba(0, 0, 0, 0.35),
-    0 -6px 18px 8px rgba(4, 18, 26, 0.7);
 }

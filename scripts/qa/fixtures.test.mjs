@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { applyFixture, FIXTURE_KEYS, fixtureAge, fixtureFile, loadFixture, PROFILES, SPORTS, summarize, weekOfDay } from './fixtures.mjs';
 import { allowedUrl } from './browser.mjs';
+import { seasonFor } from '../../src/ut/objectives';
 import { RECOVERY_KEYS } from '../../src/lib/recovery';
 
 class Store {
@@ -88,7 +89,12 @@ describe('serialized fixtures', () => {
           expect(s.levelledShare).toBeGreaterThanOrEqual(0.3);
           expect(s.evolved).toBeGreaterThanOrEqual(50);
           expect(s.pullLogPacks).toBe(300);
-          expect(s.hq).toMatchObject({ seasons: 1, presets: 3, developmentActive: true, circuitActive: true, circuitHistory: 6, moments: 5 });
+          // A heavy fixture plays 160 matches over 144 days. The launch month
+          // used to collapse that entire span to Season 1. Check each actual period.
+          const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' });
+          const periods = Array.from({length:160}, (_,i) =>
+            seasonFor(day.format(new Date(Date.parse(f.made) + (i * 144 / 160 - 145) * 86400000))).id);
+          expect(s.hq).toMatchObject({ seasons: new Set(periods).size, presets: 3, developmentActive: true, circuitActive: true, circuitHistory: 6, moments: 5 });
           expect(s.hq.developmentDone).toBeGreaterThan(0);
           expect([s.coins, s.xp]).toEqual([59672, 6530]);
         }

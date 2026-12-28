@@ -26,3 +26,43 @@
 .arcade-full.hg2-nba.paused .hg2-canvas {
   filter: saturate(0.6) brightness(0.8);
 }
+
+/* Context only, no new targets. Reuse the HUD teal on the live pass
+ * or slip without covering the edge labels or reducing the hit area. */
+.hg2-nba .hg2-controls[data-read='dish'] .ps-ctl-b,
+.hg2-nba .hg2-controls[data-read='slip'] .ps-ctl-c {
+  outline: 2px solid var(--ps-teal);
+  outline-offset: 2px;
+}
+.hg2-nba .hg2-controls[data-read='slip'] .ps-ctl-c {
+  font-size: 10px;
+  font-style: normal;
+  letter-spacing: 0.8px;
+}
+.hg2-nba .hg2-controls[data-read='slip'] .ps-ctl-c .ps-ctl-icon svg {
+  width: 20px;
+  height: 18px;
+}
+
+/* Codex (OpenAI). A wide CLUTCH title and the live timer need their own
+ * column even when the team scores reach double digits on short phones. */
+.hg2-nba .ps-bug.ph-clutch {
+  grid-template-columns: 1fr 84px 1fr;
+}
+.hg2-nba .ps-bug.ph-clutch .ps-bug-per em {
+  font-size: 10px;
+  letter-spacing: .1px;
+}
+.hg2-nba .ps-bug.ph-clutch .ps-bug-team {
+  gap: 3px;
+  padding-inline: 6px;
+}
+.hg2-nba .ps-bug.ph-clutch .ps-bug-team i {
+  font-size: 9px;
+  letter-spacing: .2px;
+}
+.hg2-nba .hg2-warmup {
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 38%, #14324c, #060f1c 68%);
+  color: #d5ecef;
+}

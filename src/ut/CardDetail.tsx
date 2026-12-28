@@ -1,7 +1,15 @@
+import { cardSkills } from './card-skills';
+import { seasonHonors } from './season-honors';
+import { kitNumber } from '../game/pixel/uniforms';
+import { scoutReport } from './scout-report';
+import { UniformView, ScoutNote, ComparePlayers } from './PlayerStudio';
+import { matchGrade } from './scouting';
+import { cardLook } from '../game/pixel/looks';
 import { pickFor } from '../engine/sport';
 // A card up close: the big card (tilt it), its six key attributes and all the rest, its abilities,
 // the season it stands for, its level, and quick-sell.
 import React, { useState } from 'react';
+import { TEST_PAGE } from './registry';
 import { CardSerial } from './CardSerial';
 import { Confirm, Sheet } from '../ui/common';
 import { Coin } from '../ui/icons';
@@ -16,7 +24,9 @@ import type { UtSport } from './types';
 import type { ClubCard } from './UltimateTeam';
 
 const HONOR: Record<string, string> = {
-  MVP: 'MVP',
+  ALLDEF1: 'All-Defense 1st', ALLDEF2: 'All-Defense 2nd', OPOY: 'Offensive POY',
+  BDOR: 'Ballon d’Or', BOOT: 'Golden Boot', DROY: 'Defensive ROY', OROY: 'Offensive ROY',
+  MVP: 'MVP', CLUTCH: 'Clutch POY', ROY: 'Rookie of the Year', SIXTH: 'Sixth Man', HUSTLE: 'Hustle Award', MIP: 'Most Improved',
   ALLNBA1: 'All-NBA 1st',
   ALLNBA2: 'All-NBA 2nd',
   ALLNBA3: 'All-NBA 3rd',
@@ -37,26 +47,46 @@ function Bar({ v, max = 99 }: { v: number; max?: number }) {
   );
 }
 
-export function CardDetail({ cc, sport, onUse, onSell, onClose, clubRecord, developed, locked, onLock, onSquad, onDevelop }: { cc: ClubCard; sport: UtSport; onUse?: () => void; onSell: () => void; onClose: () => void; clubRecord?: { games:number; wins:number }; developed?: boolean; locked?: boolean; onLock?: () => void; /** Claude (UI reorganisation): the action bar's shortcuts */ onSquad?: () => void; onDevelop?: () => void }) {
-  const [selling, setSelling] = useState(false);
+export function CardDetail({ cc, ownedOvr, club, sport, onUse, onSell, onClose, onTrial, openPlayer, clubRecord, developed, locked, onLock, onSquad, onDevelop }: { cc: ClubCard; ownedOvr?: number; onTrial?: () => void; openPlayer?: boolean; club?: ClubCard[]; sport: UtSport; onUse?: () => void; onSell: (quote: ClubCard) => void; onClose: () => void; clubRecord?: { games:number; wins:number }; developed?: boolean; locked?: boolean; onLock?: () => void; /** Claude (UI reorganisation): the action bar's shortcuts */ onSquad?: () => void; onDevelop?: () => void }) {
+  const [mode, setMode] = useState<'card' | 'kit' | 'compare'>(openPlayer ? 'kit' : 'card');
+  const [breakdown, setBreakdown] = useState(false);
+  const [selling, setSelling] = useState<ClubCard | null>(null);
   const { rc, oc } = cc;
   const l = rc.line;
+  const honors = seasonHonors(l);
   const value = quickSellValue(rc);
   const cap = rc.tier === 'goat' ? 110 : rc.tier === 'spotlight' ? 105 : 99;
   const keySet = new Set(rc.key.map(([c]) => c));
-  // Claude rework: the face is what the overall is weighed on (basketball: in the card's best role)
-  const face = rc.face ?? rc.key;
+  const app = cardLook(l).app;
+  const side = sport === 'soccer' ? app.foot : app.hand;
+  const knownSide = app.src === 'curated' && (sport === 'soccer' ? side : side === 'L');
+  const grade = matchGrade(rc);
+  const face = breakdown && rc.face ? rc.face : cardSkills(rc);
+  const top = [...face].sort((a, b) => b[2] - a[2]).slice(0, 2);
   const facePos = pickFor(sport, { nba: l.pos[0], nfl: rc.pos, soccer: rc.pos });
   const weights = faceWeights(sport, facePos, rc.attrs);
-  const role = sport === 'nba' && rc.tier !== 'goat' && rc.tier !== 'spotlight' ? NBA_ROLES[nbaRole(facePos, rc.attrs)]?.label : null;
+  const role = breakdown && pickFor<() => string | null>(sport, {
+    nba: () => NBA_ROLES[nbaRole(facePos, rc.attrs)]?.label,
+    nfl: () => null,
+    soccer: () => null,
+  })();
   const all = pickFor(sport, { nba: () => NBA_ATTRS.map(([c]) => c), nfl: () => Object.keys(rc.attrs), soccer: () => Object.keys(rc.attrs) })();
   const need = xpToNext(oc.level);
   const stats = statLine(l);
   return (
     <>
-      <Sheet label={l.name} kind="bottom" onClose={onClose}>
+      <Sheet label={l.name} kind="bottom" panelClass="player-sheet" onClose={onClose}>
         {(close) => (
           <div className="ut-detail">
+            <div className="astra-scout player-tabs" role="group" aria-label="Player details">
+              <button aria-pressed={mode === 'card'} onClick={() => setMode('card')}>Card</button>
+              <button aria-pressed={mode === 'kit'} onClick={() => setMode('kit')}>Player view</button>
+              {club && <button aria-pressed={mode === 'compare'} onClick={() => setMode('compare')}>Compare</button>}
+            </div>
+            <div key={mode} className="scroll-player">
+            {mode === 'compare' && club ? <ComparePlayers cc={cc} club={club} /> :
+              mode === 'kit' ? <><UniformView rc={rc} /><ScoutNote rc={rc} /></> :
+              <>
             <div className="ut-detail-top">
               <span className="ut-detail-card">
                 <UtCard rc={rc} w={150} level={oc.level} mint={oc.mint} numbered tilt />
@@ -69,13 +99,18 @@ export function CardDetail({ cc, sport, onUse, onSell, onClose, clubRecord, deve
                 </small>
                 <small>
                   {l.pos.join(' / ')}
-                  {l.num !== null ? ' · #' + l.num : ''}
+                  {l.num !== null ? ' · #' + kitNumber(l) : ''}
                   {l.ht ? ' · ' + (l.sport === 'soccer' ? l.ht + ' cm' : height(l.ht)) : ''}
-                  {l.wt ? ' ' + l.wt + ' lb' : ''}
+                  {l.wt ? ' · ' + l.wt + ' lb' : ''}
+                  {knownSide ? ' · ' + (side === 'B' ? 'Both feet' : (side === 'L' ? 'Left' : 'Right') + (sport === 'soccer' ? ' foot' : ' hand')) : ''}
                 </small>
-                {l.honors.length > 0 && (
+                <div className="astra-grade">
+                  <b className="disp num">{grade}</b>
+                  <span><em>Match rating</em><strong>{role ?? scoutReport(rc).role}</strong></span>
+                </div>
+                {honors.length > 0 && (
                   <span className="ut-honors">
-                    {l.honors.map((h) => (
+                    {honors.map((h) => (
                       <i key={h}>{HONOR[h] ?? h}</i>
                     ))}
                   </span>
@@ -86,7 +121,8 @@ export function CardDetail({ cc, sport, onUse, onSell, onClose, clubRecord, deve
             </div>
 
             {oc.mint && <CardSerial mint={oc.mint} cardId={oc.cardId} sport={sport} />}
-            {!oc.mint && rc.line.sport !== 'soccer' && Math.round(rc.rawOvr ?? rc.ovr) >= 90 && <p className="note ut-serial-pending">Its serial number is issued the next time you’re online.</p>}
+            {!oc.mint && !TEST_PAGE && (ownedOvr ?? 0) >= 90 && <p className="note ut-serial-pending">Its serial number is issued the next time you’re online.</p>}
+            <ScoutNote rc={rc} short />
             <div className="ut-level">
               <span className="ut-level-pips" aria-hidden="true">
                 {Array.from({ length: MAX_LEVEL }, (_, i) => (
@@ -109,13 +145,19 @@ export function CardDetail({ cc, sport, onUse, onSell, onClose, clubRecord, deve
                 </span>
               )}
             </div>
-            <p className="note ut-xpnote">Cards earn XP in matches. Each level adds 1 to the key attributes; levels 3 and 5 also add 1 overall, within the edition’s cap.</p>
+            <p className="note ut-xpnote">Play to earn XP. Each level adds 1 to key skills. Levels 3 and 5 also add 1 OVR, up to the edition cap.</p>
 
             {(clubRecord || developed) && <div className="hq-card-record"><span className="eyebrow">YOUR CLUB STORY</span><b className="num">{clubRecord?.games ?? 0} squad appearances · {clubRecord?.wins ?? 0} wins</b><small>{developed ? 'CLUB HERO · Development program completed' : 'Squad appearances include the bench.'}</small></div>}
-            <span className="eyebrow">{role ? 'Card face · weighed as ' + role : 'Card face'}</span>
+            {sport !== 'soccer' ? <div className="astra-scout" role="group" aria-label="Ratings">
+              <button type="button" aria-pressed={!breakdown} onClick={() => setBreakdown(false)}>Match skills</button>
+              <button type="button" aria-pressed={breakdown} onClick={() => setBreakdown(true)}>UT breakdown</button>
+            </div> : <span className="eyebrow">Match skills</span>}
+            <p className="note astra-grade-note">{breakdown
+              ? rc.ovr + ' UT OVR sets this card’s value for squads and challenges. These scores are relative to UT OVR. Match skills show the exact attributes used on the field.'
+              : 'Featured skills before team bonuses. Find level targets under All attributes. ' + (sport === 'soccer' ? '' : 'Match rating uses the season and position on the full skill scale.')}</p>
             <div className="ut-keys">
               {face.map(([c, n, v]) => (
-                <span key={c} className={'ut-key' + ((weights[c] ?? 0) >= 0.15 ? ' main' : '')}>
+                <span key={c} className={'ut-key' + ((breakdown ? (weights[c] ?? 0) >= 0.15 : top.some(([code]) => code === c)) ? ' main' : '')}>
                   <b className="num">{v}</b>
                   <span>
                     <i>{c}</i>
@@ -178,7 +220,7 @@ export function CardDetail({ cc, sport, onUse, onSell, onClose, clubRecord, deve
               <div className="ut-allattrs">
                 {all.map((c) => (
                   <span key={c} className={keySet.has(c) ? 'key' : ''}>
-                    <i>{attrName(c)}</i>
+                    <i>{attrName(c, sport)}</i>
                     <b className="num">{rc.attrs[c] ?? '—'}</b>
                     <Bar v={rc.attrs[c] ?? 0} max={cap} />
                   </span>
@@ -195,12 +237,16 @@ export function CardDetail({ cc, sport, onUse, onSell, onClose, clubRecord, deve
                 {locked ? 'LOCKED FAVOURITE · TAP TO UNLOCK' : 'LOCK AS FAVOURITE'}
               </button>
             )}
-            {/* Claude (UI reorganisation): the actions stay at the bottom of the sheet while you read */}
+              </>}
+            </div>
+            {/* A dedicated row keeps actions clear of stats at every WebKit scale. */}
             <div className="btnrow ut-detail-btns">
               <button className="btn ut-detail-close" onClick={() => close()}>
                 CLOSE
               </button>
-              {onUse ? (
+              {mode === 'kit' && onTrial ? (
+                <button className="btn primary trial-button" onClick={() => close(onTrial)}>TRY IN CAMP</button>
+              ) : onUse ? (
                 <button className="btn primary" onClick={() => close(onUse)}>
                   USE IN CLUB
                 </button>
@@ -213,39 +259,40 @@ export function CardDetail({ cc, sport, onUse, onSell, onClose, clubRecord, deve
                   DEVELOP
                 </button>
               ) : null}
-              <button className="btn danger withicon" disabled={!!locked} onClick={() => setSelling(true)} aria-label={'QUICK SELL for ' + value.toLocaleString('en-US') + ' coins'}>
-                SELL <Coin size={14} /> <span className="num">{value.toLocaleString('en-US')}</span>
+              <button className="btn danger withicon" disabled={!!locked} onClick={() => setSelling(cc)} aria-label={'QUICK SELL for ' + value.toLocaleString('en-US') + ' coins'}>
+                <span>{locked ? 'LOCKED' : 'SELL'}</span>
+                <span className="num"><Coin size={13} />{value.toLocaleString('en-US')}</span>
               </button>
             </div>
           </div>
         )}
       </Sheet>
-      {selling && (
+      {selling && !locked && (
         <Confirm
           title="Quick sell?"
           body={
-            l.name +
+            selling.rc.line.name +
             ' (' +
-            seasonText(l) +
+            seasonText(selling.rc.line) +
             ', ' +
-            rc.ovr +
+            selling.rc.ovr +
             ' overall' +
-            (oc.level > 1 ? ', level ' + oc.level : '') +
+            (selling.oc.level > 1 ? ', level ' + selling.oc.level : '') +
             ') goes for ' +
-            value.toLocaleString('en-US') +
+            quickSellValue(selling.rc).toLocaleString('en-US') +
             ' coins.' +
-            (cc.slot ? ' He leaves your squad.' : '') +
+            (selling.slot ? ' He leaves your squad.' : '') +
             ' This can’t be undone.'
           }
-          yes={'SELL · ' + value.toLocaleString('en-US')}
+          yes={'SELL · ' + quickSellValue(selling.rc).toLocaleString('en-US')}
           no="KEEP"
           tone="gold"
           onYes={() => {
-            setSelling(false);
+            setSelling(null);
             onClose();
-            onSell();
+            onSell(selling);
           }}
-          onNo={() => setSelling(false)}
+          onNo={() => setSelling(null)}
         />
       )}
     </>

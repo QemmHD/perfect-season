@@ -1,0 +1,86 @@
+.ps-lens {
+  flex: none;
+  color: #f3f8ff;
+  text-align: left;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 4px 0;
+}
+.ps-lens .ps-lens-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 850 11px/16px var(--display);
+  text-transform: uppercase;
+  color: #c0d6eb;
+  letter-spacing: 1.15px;
+}
+.ps-lens-top svg {
+  color: #76efdb;
+}
+.ps-lens-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: #050e1cba;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px #c1e3ff2e;
+  padding: 4px;
+  gap: 3px;
+  margin: 6px 0;
+}
+.ps-lens .ps-lens-options button {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  font: italic 900 13px/1 var(--display);
+  text-transform: uppercase;
+  padding: 0;
+  height: 44px;
+  border-radius: 10px;
+  color: #bacbe1;
+  background: transparent;
+  border: 0;
+  touch-action: manipulation;
+}
+.ps-lens .ps-lens-options button[aria-pressed='true'] {
+  color: #082232;
+  background: linear-gradient(165deg, #89ffe8, #3cd5bf);
+  box-shadow:
+    inset 0 1px #e4fffc,
+    inset 0 -2px #168f8c,
+    0 3px 8px #0006;
+}
+.ps-lens .ps-lens-options button:focus-visible {
+  outline: 2px solid #fbcc6c;
+}
+.ps-lens .ps-lens-help {
+  color: #bbcee4;
+  font-size: 12px;
+  line-height: 1.25;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.ps-hud-sheet > *,
+.sc2-sheet > * {
+  flex-shrink: 0;
+}
+.ps-hud-sheet,
+.sc2-sheet,
+.fb2-pause-shade {
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+@media (max-width: 340px) {
+  .ps-lens .ps-lens-options button {
+    gap: 3px;
+    font-size: 12px;
+  }
+}
+
+/* Camp sits in a separate portal. Hide restart and exit behind modal menus. */
+.arcade-full.paused ~ .camp-drill-hud,
+body:has(.ps-hud-sheet-back, .sc2-sheet-back, .fb2-pause-menu) .camp-drill-hud {
+  visibility: hidden;
+}

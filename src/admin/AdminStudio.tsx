@@ -1,4 +1,9 @@
+import { createPortal } from "react-dom";
+import { testOpening, type TestProduct } from "./pack-preview";
+import { PackOpening } from "../ut/PackOpening";
+import type { Opening } from "../ut/UltimateTeam";
 import { PackArt } from "../ut/PackArt";
+import { MATCH_PACKS, matchPackDefs, type MatchPack } from "../ut/match-packs";
 import { IconClub, IconStore, IconSquad } from "../ut/icons";
 import { Coin } from "../ui/icons";
 // Codex (OpenAI): owner tools use the existing identity, gifts and exact owned-copy IDs.
@@ -28,15 +33,13 @@ export function AdminHome({
   return (
     <div className="adm-home">
       <div className="adm-hero">
-        <span className="eyebrow">PERFECT SEASON · OWNER ACCESS</span>
+        <span className="eyebrow">OWNER ACCESS</span>
         <h3 className="disp">
-          ADMIN
-          <br />
-          TOOLS.
+          CLUB<br/>STUDIO
         </h3>
         <div className="adm-fan" aria-hidden="true">
-          <PackArt kind="gold" label="CAPTAINS" sport={SPORT} />
-          <PackArt kind="premium" label="DYNASTY" sport={SPORT} />
+          <PackArt kind="admin-icon" label="ICON" sport={SPORT} />
+          <PackArt kind={SPORT === "soccer" ? "dynasty" : "admin-goat"} label="DYNASTY" sport={SPORT} />
         </div>
       </div>
       <div className="adm-balance">
@@ -45,8 +48,7 @@ export function AdminHome({
           <b className="num">{profile.coins.toLocaleString()}</b>
         </span>
         <small>
-          {profile.ut.owned.length} CARDS · {profile.ut.packs.length} PACKS
-          WAITING
+          {profile.ut.owned.length} {profile.ut.owned.length === 1 ? "CARD" : "CARDS"} · {profile.ut.packs.length} {profile.ut.packs.length === 1 ? "PACK" : "PACKS"}
         </small>
       </div>
       {[
@@ -97,9 +99,13 @@ export function AdminHome({
 export function PackStudio({
   sk,
   onToast,
+  active,
+  onGift,
 }: {
+  active: boolean;
   sk: Uint8Array;
   onToast: (s: string) => void;
+  onGift: (kind: MatchPack) => void;
 }) {
   useCatalog();
   const [draft, setDraft] = useState<Catalog>(() =>
@@ -110,6 +116,35 @@ export function PackStudio({
     [review, setReview] = useState(false),
     [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
+  const [preview, setPreview] = useState<Opening | null>(null);
+  const offers = matchPackDefs(SPORT);
+  const [trying, setTrying] = useState(false);
+  const request = React.useRef(0);
+  // Keep the unsaved recipe across tabs. Discard a pending rehearsal when
+  // leaving the pack editor, including a slow first pool load.
+  React.useLayoutEffect(() => {
+    if (!active) {
+      setPreview(null);
+      setTrying(false);
+    }
+    return () => { request.current++; };
+  }, [active]);
+  async function tryPack(product: TestProduct) {
+    // The preview shares no code path with publishing or sending gifts.
+    const current = ++request.current;
+    setTrying(true);
+    setMessage("");
+    try {
+      const pool = await getPool();
+      if (request.current !== current) return;
+      setPreview(testOpening(pool, product, Date.now() + "/" + current));
+    } catch (error) {
+      if (request.current === current)
+        setMessage(error instanceof Error ? error.message : "Couldn’t preview this pack.");
+    } finally {
+      if (request.current === current) setTrying(false);
+    }
+  }
   const p = draft[kind],
     valid = checkedCatalog(draft),
     total = Object.values(p.counts).reduce((a, b) => a + b, 0),
@@ -208,9 +243,40 @@ export function PackStudio({
           <p className="adm-note">
             Choose a pack to edit its contents, price and availability.
           </p>
+          <div className="adm-match-offers">
+            <span className="eyebrow">GAME CHANGERS · FIXED PACKS</span>
+            {MATCH_PACKS.map((kind) => (
+              <div className={'adm-match-offer s-' + kind} key={kind}>
+                <PackArt kind={kind} label={offers[kind].name.toUpperCase()} sport={SPORT} small />
+                <div>
+                  <b>{offers[kind].name}</b>
+                  <small>{offers[kind].blurb}</small>
+                </div>
+                <button className="btn" disabled={trying} aria-label={"Preview " + offers[kind].name} onClick={() => tryPack({ kind })}>PREVIEW</button>
+                <button className="btn" disabled={trying} aria-label={"Gift " + offers[kind].name} onClick={() => onGift(kind)}>GIFT</button>
+              </div>
+            ))}
+            <small>Preview for free or choose a recipient and review a gift.</small>
+          </div>
+          <div className="adm-test">
+            <span className="eyebrow">TEST A SPECIAL PACK</span>
+            <div>
+              {SPORT !== "soccer" && <button aria-label="SPOTLIGHT" className="btn adm-test-spotlight" disabled={trying} onClick={() => tryPack({kind:"spotlight"})}>
+                <PackArt kind="spotlight" label="SPOTLIGHT" sport={SPORT} small />
+                <span>SPOTLIGHT<small>20% Spotlight · 0.05% GOAT</small></span>
+              </button>}
+              {SPORT !== "soccer" && <button className="btn" disabled={trying} onClick={() => tryPack({kind:"admin-goat"})}>
+                <PackArt kind="admin-goat" label="GOAT" sport={SPORT} small /> GOAT
+              </button>}
+              <button className="btn" disabled={trying} onClick={() => tryPack({kind:"admin-icon"})}>
+                <PackArt kind="admin-icon" label="ICON" sport={SPORT} small /> ICON
+              </button>
+            </div>
+            <small>Preview only · No coins spent or cards issued</small>
+          </div>
           <button
             className="btn gold"
-            disabled={!valid}
+            disabled={!valid || trying}
             onClick={() => setReview(true)}
           >
             REVIEW STORE UPDATE
@@ -327,9 +393,14 @@ export function PackStudio({
             ))}
           </div>
           <p className="adm-note">
-            Already-owned packs keep their contents. GOAT and Spotlight odds
-            stay on their existing packs.
+            Packs already owned keep their contents. Existing GOAT and
+            Spotlight odds stay the same.
           </p>
+          <button className="btn adm-test-recipe" disabled={!valid || trying}
+            onClick={() => valid && tryPack({ kind, pack: valid[kind] })}>
+            {trying ? "LOADING…" : "PREVIEW THIS PACK"}
+          </button>
+          <p className="adm-note">Try this recipe without publishing or awarding cards.</p>
           <button
             className="btn gold"
             disabled={!valid}
@@ -351,8 +422,14 @@ export function PackStudio({
         </p>
       )}
       <p className="adm-note" role="status">
-        {message}
+        {trying ? "Loading sample cards…" : message}
       </p>
+      {preview && createPortal(
+        <div className="adm-sample-stage">
+          <PackOpening opening={preview} preview onDone={() => setPreview(null)} />
+        </div>,
+        document.querySelector(".stage") ?? document.body
+      )}
     </section>
   );
 }

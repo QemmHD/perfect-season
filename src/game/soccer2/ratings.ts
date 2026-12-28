@@ -83,6 +83,20 @@ export function dribblePace(p: SoccerPlayer): number {
 export function accelOf(p: SoccerPlayer): number {
   return p.keeper ? lin(9, 13, rt(p.a.SPD)) : lin(9, 15, rt(p.a.PAC) * 0.6 + rt(p.a.DRI) * 0.4);
 }
+
+/** Astra (Codex, OpenAI). How quickly he plants a foot and cuts. Fast straight-line sprinters
+ * still keep their pace advantage, but balance and close control win a tight turn. */
+export function agility(p: SoccerPlayer): number {
+  const balance = clamp((193 - p.ht) / 24, 0, 1);
+  return clamp(rt(p.a.DRI) * 0.78 + rt(p.a.PAC) * 0.12 + balance * 0.1, 0, 1.075);
+}
+
+/** Ball speed at a ground-pass target, m/s. Short passes are easier to control, longer ones
+ * travel faster. Leave the runner something to chase on a through ball. */
+export function receivingSpeed(p: SoccerPlayer, d: number, through: boolean): number {
+  const distance = clamp((d - 5) / 23, 0, 1);
+  return (through ? 8.8 : 8.2) + distance * (through ? 2.3 : 3.2) + 1.5 * rt(p.a.PAS);
+}
 /** A pass's direction error, degrees (1 sd): PAS 40 → 7°, PAS 99 → 1.5°. */
 export function passError(p: SoccerPlayer): number {
   return Math.max(0.5, lin(7, 1.5, rt(p.keeper ? p.a.KIC : p.a.PAS)));
@@ -109,13 +123,14 @@ export function jumpReach(p: SoccerPlayer, htCm = p.ht): number {
 
 /**
  * A tackle's chance to win the ball: DEF (and a little PHY) against DRI (and a little PHY), a
- * logistic around even, bounded to 10-90%. Sprinting with the ball costs the dribbler 6 points of
- * control; the defense's difficulty is worth up to 5.
+ * logistic around even, bounded to 10–90%. A 10-point gap gives a
+ * modest advantage. Sprinting with the ball costs 6 points of control.
+ * The difficulty is worth up to 5.
  */
 export function tackleWin(def: SoccerPlayer, att: SoccerPlayer, sprinting: boolean, defIQ: number): number {
   const d = 100 * rt(def.a.DEF) + 18 * (rt(def.a.PHY) - 0.5) + 5 * defIQ;
   const c = 100 * rt(att.a.DRI) + 12 * (rt(att.a.PHY) - 0.5) - (sprinting ? 6 : 0);
-  return clamp(1 / (1 + Math.exp(-(d - c) / 11)), 0.1, 0.9);
+  return clamp(1 / (1 + Math.exp(-(d - c) / 38)), 0.1, 0.9);
 }
 /** How far a defender reaches for a passing ball (m), and his chance to cut it out at a speed. */
 export function interceptReach(p: SoccerPlayer): number {

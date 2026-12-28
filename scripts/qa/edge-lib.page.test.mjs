@@ -2,6 +2,7 @@
 // Chromium (no app, no network). Guards the review finding that text inside a closed <details> under
 // the card-detail bar was reported as "showing below the bar", and could enter auditScreen's lists.
 // Runs once (the NBA pass of `npm test`) and only where Playwright resolves; it never opens a URL.
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { auditScreen, detailBarAudit } from './edge-lib.mjs';
@@ -31,7 +32,7 @@ const sheet = (withVisibleRow) => `<!doctype html><html><body style="margin:0;ba
 describe.skipIf(!run)('edge-lib page audits (real Chromium, static page)', () => {
   let browser, page;
   beforeAll(async () => {
-    browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] });
+    browser = await chromium.launch({ headless: true, args: ['--no-sandbox'], ...(existsSync('/usr/bin/chromium') ? { executablePath: '/usr/bin/chromium' } : {}) });
     const context = await browser.newContext({ viewport: { width: 393, height: 852 } });
     await context.route('**/*', (r) => r.abort());
     page = await context.newPage();

@@ -16,6 +16,7 @@
 // A 2x backing ("B") is not offered: at DPR 3 it can't give V2's 1.5 design px art pixel a whole
 // number of device px (3 canvas px = 4.5 device px), and at 1 view px it draws what 'C' draws.
 import type { Sprite } from './body';
+import { canModel } from './court3d/preference';
 
 export type ArtOption = 'A' | 'C';
 
@@ -60,6 +61,10 @@ export function artScaleFor(option: ArtOption, devPerView: number, k: number, dp
 /** Today's grain, before a canvas is measured. */
 export const ART_C: ArtScale = artScaleFor('C', 1, 1, 1);
 
+const DOUBLE: ArtScale = { ...ART_C, backing: 2 };
+const RETINA: ArtScale = { ...ART_C, backing: 1.5 };
+const LARGE: ArtScale = { ...ART_C, backing: 1.25 };
+
 let chosen: ArtOption | null = null;
 
 /** The option in force: the adopted one, or `?artpx=` for a side-by-side check (read once). */
@@ -90,8 +95,13 @@ const DESIGN_W = 390;
  * canvas's on-screen box (a sideways phone's quarter turn included) and the stage scale.
  */
 export function artScale(canvas: HTMLCanvasElement, viewW: number, viewH: number, option: ArtOption = artOption()): ArtScale {
-  // today's grain needs no measuring (and keeps the per-frame cost at nothing)
-  if (option === 'C') return ART_C;
+  // High-resolution projection keeps the field lines, contact shadows and
+  // models at the same density. Limit the backing on tablets and big stages.
+  if (option === 'C') {
+    if (!canModel()) return ART_C;
+    const area = viewW * viewH;
+    return area <= 340000 ? DOUBLE : area <= 590000 ? RETINA : area <= 900000 ? LARGE : ART_C;
+  }
   const dpr = typeof window !== 'undefined' && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
   const r = canvas.getBoundingClientRect();
   // CSS px per view px; the area keeps it right when the stage is turned a quarter
@@ -119,6 +129,8 @@ export function quantPx(artPx: number, viewPerArt = DESIGN_PER_ART): number {
 
 /** A sprite placed in view px: anchors and size scaled from art px, and the canvas px per art px to blit at. */
 export interface ArtSprite extends Sprite {
+  /** A transient region of this frame's team surface. Never stored in a sprite cache. */
+  region?: { x: number; y: number; w: number; h: number };
   /** drawn size, view px */
   w: number;
   h: number;
@@ -151,6 +163,14 @@ export function toView(s: Sprite, a: ArtScale): ArtSprite {
  * number of canvas px per art px (times any zoom punch the context carries).
  */
 export function blitSprite(ctx: CanvasRenderingContext2D, s: ArtSprite, x: number, y: number) {
+  if (s.region) {
+    const r = s.region;
+    const smoothing = ctx.imageSmoothingEnabled;
+    if (!smoothing) ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(s.canvas, r.x, r.y, r.w, r.h, x, y, s.w, s.h);
+    if (!smoothing) ctx.imageSmoothingEnabled = false;
+    return;
+  }
   if (s.cpa === 1) {
     ctx.drawImage(s.canvas, x, y);
     return;

@@ -1,3 +1,5 @@
+import { usePauseAccounting, useSideChange } from '../stops/useSideChange';
+import type { HandOff } from '../stops/series';
 import { PlayReadout } from '../PlayReadout';
 import { basketballFeedback, type PlayFeedback } from '../play-feedback';
 import type { Practice } from '../../evolution/training';
@@ -16,6 +18,7 @@ import { crowd, sfx, tapHaptic, vibrate } from '../../lib/sound';
 import { radialAt, type ClusterInput } from '../hud/Cluster';
 import { feelCount, haptic } from '../hud/feel';
 import { TAP_PX } from '../hud/gestures';
+import { incoming, Receiving } from './receiving';
 import { readGeometry } from '../hud/geometry';
 import { HeatBar } from '../hud/HeatBar';
 import { PauseButton } from '../hud/PauseButton';
@@ -26,7 +29,7 @@ import { PausableTimers } from '../hud/timers';
 import { ToastLine, ToastProvider, type Toast } from '../hud/ToastLine';
 import '../hud';
 import type { StickOut } from '../stick';
-import { HoopsControls, type HoopsCtx, liftShoot, offOf } from './HoopsControls';
+import { HoopsControls, type HoopsCtx, liftShoot, offOf, type Read, readOf, ShotTouch } from './HoopsControls';
 import './match.css';
 import { Juice } from '../juice';
 import { BADGE_LABEL, tierLabel } from './badges';
@@ -36,23 +39,27 @@ import './held.css';
 import { reducedMotion } from '../../ui/motion';
 import { type Attrs, loadAttrs } from '../attrs';
 import { freeCanvas } from '../pixel/body';
+import { drawGate } from '../pixel/ready';
 import type { CourtTheme } from '../pixel/court';
 import type { Progress, RivalLive } from '../progress';
 import { frameAt, Recorder, type Replay, REPLAY_AFTER, REPLAY_BEFORE, REPLAY_SPEED, replayTime, REPLAYS_IN_AUTOPLAY } from '../replay';
 import { WaitLine } from '../Wait';
 import { autoplay, decide, pilot } from './autopilot';
-import { aimPass, callPlay, cancelGather, cancelShoot, crossover, driving, euroStep, jumpRebound, pass, pressShoot, releaseShoot, RIM, RIM_H, spin, step, stepback } from './engine';
+import {
+  aimPass, callPlay, cancelGather, cancelShoot, canDish, crossover, dish, dishTarget, driving, euroStep, jumpRebound,
+  pressShoot, releaseShoot, RIM, RIM_H, slipScreen, spin, step, stepback, unrise
+} from './engine';
 import { afterPossession, CLUTCH, half, type HoopsGame, type Mark, newHoopsGame, POSSESSIONS, practiceStart, startPossession } from './game';
-import { hooper, lineOf, SPOTS } from './ratings';
+import { draftedHooper, SPOTS } from './ratings';
 import { type Fx, HoopsRenderer, type Kit } from './render';
 import type { Body, Hooper, Possession, Pt, Scheme, ShotKind } from './types';
 import './coach-controls.css';
 import { useInputInterrupt } from '../useInputInterrupt';
 import { artScale } from '../pixel/art-scale';
+import { touchTime, type StepClock } from '../touch-clock';
 
 const DT = 1 / 60;
-/** what a phone's screen and touch add between what you saw and the release it hears (seconds) */
-const RELEASE_LAG = 0.03;
+
 
 /** What the dev server lets the QA probes read (window.__hg2): never part of a build. */
 interface QaProbe {
@@ -91,12 +98,21 @@ const TONE = { good: 'teal', bad: 'red', big: 'gold', green: 'gold', plain: 'pla
 type Tone = keyof typeof TONE;
 /** The one-line hints, once per device (prefs hints.nba bits). */
 const HINTS: [number, string][] = [
-  [0, 'Left thumb: move · past the ring: sprint'],
-  [1, 'SHOOT: hold · tap: pump fake · swipe: moves'],
-  [2, 'PASS: hold for a lob · or tap a teammate'],
-  [3, 'CALL: slide to SCREEN, CUT or ISO']
+  [0, 'Left stick · push farther to sprint'],
+  [1, 'Hold SHOOT · tap to fake · slide to step'],
+  [2, 'Tap a player · hold PASS for a lob'],
+  [3, 'Slide CALL to SCREEN, CUT or ISO'],
+  [5, 'At the rim · slide SHOOT to PASS']
 ];
 const BOARD_HINT = 4;
+
+// Training uses the same single line as the scouting report. Teach the
+// action before the pass is in flight, then restore the usual defense read.
+const PRACTICE_TIPS: Partial<Record<Practice['drill'], string[]>> = {
+  pass: ['Pass · hold SHOOT just before the catch', 'Tap PASS before the catch to swing it', 'Call SCREEN · tap SLIP for an early cut'],
+  finish: ['Jab sideways · cut across toward the rim', 'Beat his hip · drive straight to dunk', 'Hold SHOOT · slide to PASS at the rim'],
+  shoot: ['Hold SHOOT · release at the top', 'Tap SHOOT to fake · let him fly by']
+};
 
 /** What a replay needs to redraw a moment of a possession. */
 interface Snap {
@@ -142,7 +158,7 @@ export function fiveOf(lineup: Lineup, attrs: (p: Player) => Attrs | null): Hoop
   return SPOTS.map((s) => {
     const p = lineup[s] as Player;
     const a = attrs(p);
-    return hooper(lineOf(p, a), s, (a as { num?: number | null } | null)?.num ?? null);
+    return draftedHooper(p,a,s);
   });
 }
 
@@ -176,6 +192,7 @@ export function Hoops2({
   round = 0,
   roundAt = 0,
   onQuit,
+  onDefense,
   onProgress,
   onDone
 }: {
@@ -213,14 +230,18 @@ export function Hoops2({
   round?: number;
   /** when the rematch was asked for (performance.now): the curtain's 1.5 s counts from there */
   roundAt?: number;
+  onDefense?: HandOff;
   onProgress: (p: Progress) => void;
   onDone: (p: Progress) => void;
 }) {
   const [lastReadout,setLastReadout] = useState<PlayFeedback|null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const { away, change } = useSideChange(onDefense, wrapRef);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [attrs, setAttrs] = useState<((p: Player) => Attrs | null) | null>(null);
+  // A complete club matchup already carries match skills for both sides.
+  const [attrs, setAttrs] = useState<((p: Player) => Attrs | null) | null>(() => five && rivalFive ? () => null : null);
   useEffect(() => {
+    if (attrs) return;
     let live = true;
     loadAttrs().then((f) => live && setAttrs(() => f));
     return () => {
@@ -243,12 +264,17 @@ export function Hoops2({
   // canvas against the page's cap until it's collected, which can be a while)
   useEffect(() => {
     const canvas = canvasRef.current;
+    renderer.startFloor();
     return () => {
       renderer.dispose();
       freeCanvas(canvas);
     };
   }, []);
   const possRef = useRef<Possession | null>(null);
+  // Codex (OpenAI). Show the actual opening five during the pre-tip beat.
+  // Only possRef can receive a command, run a step or book a result.
+  const opening = useRef<Possession | null>(null);
+  const [floorVisible, setFloorVisible] = useState(false);
   /** when the last possession ended (the held arena's whistle), for the flow probe */
   const whistleAt = useRef<number | null>(null);
   const tipAt = useRef<number | null>(null);
@@ -284,7 +310,7 @@ export function Hoops2({
       whistleAt: () => whistleAt.current,
       tipAt: () => tipAt.current,
       renderer: () => renderer,
-      floor: () => ({ ...renderer.floorStats }),
+      floor: () => ({ ...renderer.floorStats, path: renderer.floorPath }),
       geometry: () => geoRef.current?.box ?? null,
       skipTo: (n) => {
         if (!game) return;
@@ -306,13 +332,17 @@ export function Hoops2({
   const pausedRef = useRef(false);
   const [paused, setPaused] = useState(false);
   const [sheet, setSheet] = useState(false);
+  usePauseAccounting(paused || sheet);
   const stepsRun = useRef(0);
   const toastApi = useRef<{ show(t: Toast): void; clear(): void } | null>(null);
   const [prefs, setPrefs] = useState<TouchPrefs>(() => loadPrefs());
   const [callOpen, setCallOpen] = useState(false);
+  const calling = useRef(false);
   const ctlRef = useRef<HTMLDivElement>(null);
-  /** PASS pressed: it leaves after the 120 ms wind-up (game time), as a lob if B is still held */
-  const passPend = useRef<{ at: number; held: boolean } | null>(null);
+  const touch = useMemo(() => new Receiving(), []);
+  const shotTouch = useMemo(() => new ShotTouch(), []);
+  const [read, setRead] = useState<Read>('normal');
+  const readRef = useRef<Read>('normal');
   const pilotRef = useRef(pilot(0.75, seed));
   const fxRef = useRef<Fx>({ swish: 0, shake: 0, crowd: 0, flash: 0, juice: new Juice({ reducedMotion: reducedMotion() }) });
   const slowUntil = useRef(0);
@@ -326,6 +356,8 @@ export function Hoops2({
   const replayRef = useRef<Replay<Snap> | null>(null);
   /** where the dribble was in its beat last frame (the bounce sounds as it hits the floor) */
   const lastBeat = useRef(1);
+  const lastSqueak = useRef(-Infinity);
+  const releaseClock = useRef<StepClock | null>(null);
   const [replaying, setReplaying] = useState(false);
 
   /** Everything the game says goes in the toast line: hints 0, calls and banners 1, results 2. */
@@ -336,14 +368,22 @@ export function Hoops2({
     if (!reducedMotion()) fxRef.current.shake = Math.max(fxRef.current.shake, px);
   };
 
+  const preparePlay = (g: HoopsGame) => {
+    const p = startPossession(g);
+    if (practice) practiceStart(p, practice.drill, practice.leadId);
+    return p;
+  };
+
   const next = (g: HoopsGame) => {
-    passPend.current = null;
+    touch.clear();
+    shotTouch.clear();
+    calling.current = false;
     setCallOpen(false);
-    possRef.current = startPossession(g);
+    possRef.current = opening.current ?? preparePlay(g);
+    opening.current = null;
     tipAt.current = performance.now();
     // the Clutch possessions: the camera sits 6% tighter (V2 B.0.4; not with reduced motion)
     renderer.clutch = g.done >= g.total - CLUTCH;
-    if (practice) practiceStart(possRef.current, practice.drill);
     boxRef.current.begin(possRef.current, 'us');
     badgeShown.current = false;
     const pl = pilotRef.current;
@@ -357,10 +397,14 @@ export function Hoops2({
     setTick((n) => n + 1);
     if (g.done === g.total / 2) say('SECOND HALF', 'plain', 1300);
     // the one-line hints, once per device, through the first possession
-    if (g.done === 0 && !autoplayHook) {
+    if (g.done === 0 && !autoplayHook && !practice) {
       const seen = loadPrefs().hints?.nba ?? 0;
       let k = 0;
-      for (const [bit, text] of HINTS) if (!(seen & (1 << bit))) later(() => firstTime('nba', bit) && say(text, 'plain', 2700, 0), 300 + 2900 * k++);
+      for (const [bit, text] of HINTS) {
+        if (seen & (1 << bit)) continue;
+        const tip = bit === 1 && prefs.controls === 'buttons' ? 'Hold SHOOT to rise · tap to fake' : text;
+        later(() => firstTime('nba', bit) && say(tip, 'plain', 2700, 0), 300 + 2900 * k++);
+      }
     }
   };
 
@@ -377,7 +421,7 @@ export function Hoops2({
       highlight.current = null;
       replayRef.current = null;
       rec.current.clear();
-      passPend.current = null;
+      touch.clear();
       slowUntil.current = 0;
       whistleAt.current = null;
       pilotRef.current = pilot(0.75, seed);
@@ -389,8 +433,19 @@ export function Hoops2({
       // the opponent curtain, then the tip-off (a tap skips it)
       setCurtain(true);
       all.set(() => tipOff(game), Math.max(0, Math.min(CURTAIN_MS, CURTAIN_MS - (performance.now() - roundAt))));
-    } else all.set(() => next(game), 700);
+    } else {
+      opening.current = preparePlay(game);
+      const begin = () => {
+        // The renderer uses the same bounded gate and retains its offline
+        // fallback. Never spend the shot clock waiting for the first image.
+        if (drawGate('nba')) next(game);
+        else all.set(begin, 40);
+      };
+      if (practice) begin();
+      else all.set(begin, 700);
+    }
     return () => {
+      opening.current = null;
       all.clear();
       crowd.stop(0.6);
     };
@@ -406,20 +461,28 @@ export function Hoops2({
     tipOff(game);
   };
 
-  /** The stick as a direction on the court (the two cameras turn it differently); null when centred. */
+  /** Use the current player's feet in the actual camera perspective. */
   const stickOnCourt = (): Pt | null => {
     const s = stickRef.current;
     if (!s || !s.active || s.mag === 0) return null;
-    // up the screen is the camera's forward (it's yawed 12°: camera.ts)
-    return renderer.stickToCourt(s.x, s.y);
+    const p = possRef.current;
+    const i = p ? p.handler ?? incoming(p)?.who ?? p.rebounder : undefined;
+    return renderer.stickToCourt(s.x, s.y, i === undefined ? undefined : p?.bodies[i]);
   };
 
   /** Juice (render only): sweat at the rim, confetti, the camera's kick and hit-stop. */
   const juiceAt = (cx: number, cz: number, h: number) => renderer.screenOf(cx, cz, h);
   const handleEvents = (p: Possession) => {
+    if (!p.events.length) return;
     const fx = fxRef.current;
     const J = fx.juice!;
     const nowMs = performance.now();
+    // A crossover and stumble can share a beat. One shoe cue is enough.
+    const squeak = () => {
+      if (nowMs - lastSqueak.current < 160) return;
+      lastSqueak.current = nowMs;
+      sfx.squeak();
+    };
     for (const e of p.events) {
       if (e === 'release-green') {
         J.hitStop('green', nowMs);
@@ -469,7 +532,8 @@ export function Hoops2({
         // the defense's look and what beats it, read once at the start of the possession
         const sc = e.slice(7) as Scheme;
         // (at the hints' priority: a first-run hint replaces it rather than being lost behind it)
-        if (!autoplayHook) say(LOOK_TEXT[sc] + ' · ' + LOOK_TIP[sc], 'plain', 1500, 0);
+        const tip = practice && game ? PRACTICE_TIPS[practice.drill]?.[game.done] : undefined;
+        if (!autoplayHook) say(tip ?? LOOK_TEXT[sc] + ' · ' + LOOK_TIP[sc], 'plain', tip ? 2400 : 1500, 0);
       } else if (e.startsWith('trap:')) {
         sfx.squeak();
         vibrate(12);
@@ -477,13 +541,18 @@ export function Hoops2({
       } else if (e.startsWith('call:')) {
         sfx.squeak();
         const star = e === 'call:iso' && p.playCall ? p.bodies[p.playCall.actor] : null;
-        say(e === 'call:screen' ? 'SCREEN & ROLL' : e === 'call:cut' ? 'CUT TO THE RIM' : star ? 'ISO · CLEAR OUT FOR ' + star.p.tag : 'SPREAD THE FLOOR', 'plain', 1100);
+        say(e === 'call:screen' ? 'SCREEN · TAP SLIP FOR AN EARLY CUT' : e === 'call:cut' ? 'CUT TO THE RIM' : star ? 'ISO · CLEAR OUT FOR ' + star.p.tag : 'SPREAD THE FLOOR', 'plain', 1100);
+      } else if (e.startsWith('slip:')) {
+        squeak();
+        say(p.bodies[Number(e.slice(5))].p.tag + ' · CUTTING', 'plain', 650);
+      } else if (e.startsWith('draw-kick:')) {
+        say('OPEN · ' + p.bodies[Number(e.slice(10))].p.tag, 'good', 650);
       } else if (e.startsWith('pump:bit:')) {
         sfx.squeak();
         say('BIT ON THE FAKE · ' + p.bodies[Number(e.slice(9))].p.tag + ' IS IN THE AIR', 'good', 900);
       } else if (e === 'rim' || e === 'loose') {
         setBoarding(true);
-        if (!autoplayHook && firstTime('nba', BOARD_HINT)) say('Move to the ball · tap BOARD to jump', 'plain', 1600, 0);
+        if (!autoplayHook && firstTime('nba', BOARD_HINT)) say('Chase the ball · tap BOARD to jump', 'plain', 1600, 0);
         if (e === 'rim') sfx.rim();
         else sfx.squeak();
       } else if (e === 'board-jump') sfx.squeak();
@@ -492,12 +561,12 @@ export function Hoops2({
         sfx.whoosh();
         say('LOB!', 'plain', 600);
       } else if (e === 'catch' || e === 'oop-catch') sfx.catch();
-      else if (e === 'rise' || e.startsWith('cut:')) sfx.squeak();
+      else if (e === 'jab-go' || e === 'cross-plant' || e === 'rise' || e.startsWith('cut:')) squeak();
       else if (e === 'release-green') {
-        sfx.coin();
+        sfx.perfect();
         vibrate(15);
-        const contested = p.lastShot?.contest === 'heavy' || p.lastShot?.contest === 'smothered';
-        say(contested ? 'PERFECT TIMING · CONTESTED' : 'PERFECT!', 'green', 800);
+        const grade = p.lastShot?.contest;
+        say(grade && grade !== 'open' ? 'PERFECT TIMING · ' + grade.toUpperCase() : 'PERFECT TIMING', 'green', 800);
       } else if (e === 'release') {
         const ls = p.lastShot;
         if (ls) {
@@ -534,13 +603,13 @@ export function Hoops2({
         shake(6);
       } else if (e.startsWith('ankles:')) {
         slowUntil.current = Math.max(slowUntil.current, performance.now() + 650);
-        sfx.squeak();
+        squeak();
         sfx.ooh();
         crowd.swell(0.9);
         fx.crowd = 1;
         say('ANKLES BROKEN!', 'big', 1100);
       } else if (e.startsWith('shook:')) {
-        sfx.squeak();
+        squeak();
         say('SHOOK HIM', 'good', 700);
       } else if (e.startsWith('blocked:')) {
         slowUntil.current = Math.max(slowUntil.current, performance.now() + 500);
@@ -575,7 +644,7 @@ export function Hoops2({
         points: e.points,
         success: e.kind === 'make' && (practice.drill !== 'pass' || p.passes > 0),
         green: ls?.greened,
-        offset: ls ? Math.round(ls.off * 250) : undefined,
+        offset: ls && ['three','mid','close','layup'].includes(ls.kind) ? Math.round(ls.off * 250) : undefined,
         contest: ls?.contest,
         detail: practice.drill === 'pass' && !p.passes ? 'MOVE THE BALL FIRST' : e.text
       });
@@ -621,21 +690,22 @@ export function Hoops2({
     // comes up over the dimmed court)
     if (game.over) {
       whistleAt.current = performance.now();
-      later(() => sfx.buzzer(), hold ? 0 : 500);
+      if (!onDefense) later(() => sfx.buzzer(), hold ? 0 : 500);
       if (hold) {
         onDone(progress(game));
         setTick((n) => n + 1);
         return;
       }
     }
-    const proceed = () => {
+    const proceed = () => change(progress(game), () => {
       if (game.over) {
+        if (onDefense) sfx.buzzer();
         onDone(progress(game));
         setTick((n) => n + 1);
         return;
       }
       next(game);
-    };
+    });
     const hl = highlight.current;
     highlight.current = null;
     // (not the game's last play: it's reported done, and the results come next)
@@ -685,13 +755,13 @@ export function Hoops2({
       }
     }
     // the finish itself broke: straight on to the next play (or the result)
-    later(() => {
+    later(() => change(progress(game), () => {
       if (!game.over) next(game);
       else {
         onDone(progress(game));
         setTick((n) => n + 1);
       }
-    }, 1200);
+    }), 1200);
   };
 
   /** The bug's clock: the possession's own clock rounded up, written only when it changes. */
@@ -717,8 +787,10 @@ export function Hoops2({
     let raf = 0;
     let last = performance.now();
     let acc = 0;
+    let painted = false;
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
+      if (away.current) { last = now; acc = 0; return; }
       const canvas = canvasRef.current;
       const wrap = wrapRef.current;
       if (!canvas || !wrap) return;
@@ -733,8 +805,7 @@ export function Hoops2({
         geo = geoRef.current = { w, h, land, box: { safeTop: g0.safeTop, safeBottom: g0.safeBottom, land: g0.land, hudBottom: g0.hudBottom } };
       }
       renderer.resize(w, h, geo.box);
-      // players-2: the backing store for the art pixel (pixel/art-scale.ts; 1 canvas px per view px unless ?artpx=A)
-      renderer.art = artScale(canvas, renderer.W, renderer.H);
+      renderer.art = renderer.surface.scale(artScale(canvas, renderer.W, renderer.H));
       const bw = Math.round(renderer.W * renderer.art.backing), bh = Math.round(renderer.H * renderer.art.backing);
       let resized = false;
       if (canvas.width !== bw || canvas.height !== bh) {
@@ -749,8 +820,15 @@ export function Hoops2({
       // paused: the game is frozen (no steps, no juice, the clock held); only a turned phone redraws
       if (pausedRef.current) {
         last = now;
-        const c = resized && p ? canvas.getContext('2d') : null;
-        if (c && p) renderer.draw(c, p, now / 1000, fxRef.current);
+        releaseClock.current = null;
+        const still = p ?? opening.current;
+        if (still && (resized || !painted) && drawGate('nba')) {
+          const c = canvas.getContext('2d');
+          if (c) {
+            renderer.draw(c, still, now / 1000, fxRef.current);
+            if (!painted) { painted = true; setFloorVisible(true); }
+          }
+        }
         return;
       }
       const real = now / 1000;
@@ -761,7 +839,8 @@ export function Hoops2({
       // still run with the same inputs, just a beat later)
       const J = fx.juice!;
       J.update(elapsed);
-      acc += J.gameTime(now, now < slowUntil.current ? elapsed * 0.35 : elapsed);
+      const tick = J.gameTime(now, now < slowUntil.current ? elapsed * 0.35 : elapsed);
+      acc += tick;
       // a play can end between the steps too: a crossover, a spin or a step-back stripped as you
       // swipe it ends the possession in the swipe itself, and unbooked the game would wait on it
       // forever (the court still drawn, the clock stopped)
@@ -798,15 +877,12 @@ export function Hoops2({
           while (acc >= DT) {
             acc -= DT;
             if (p.end) break;
-            if (p.handler !== null && !p.ball && !p.meter && !p.finish) p.target = aimPass(p, stickOnCourt());
-            // PASS's wind-up is over: it goes, a lob if B is still down
-            const pp = passPend.current;
-            if (pp && p.t >= pp.at) {
-              passPend.current = null;
-              pass(p, null, pp.held);
-            }
-            const stick = autoplayHook ? decide(p, pilotRef.current) : stickOnCourt();
             const before = p.handler;
+            const direction = stickOnCourt();
+            if (p.handler !== null && !p.ball && !p.meter && !p.finish) p.target = aimPass(p, direction);
+            else if (canDish(p)) p.target = dishTarget(p, direction);
+            touch.apply(p, direction);
+            const stick = autoplayHook ? decide(p, pilotRef.current) : direction;
             step(p, DT, stick, autoplayHook ? undefined : !!stickRef.current?.sprint);
             stepsRun.current++;
             boxRef.current.onStep(p, before);
@@ -821,12 +897,13 @@ export function Hoops2({
         }
       } else acc = 0;
       if (p && !replayRef.current) {
+        releaseClock.current = { p, at: now, remainder: acc, speed: elapsed > 0 ? tick * timeScale / elapsed : timeScale };
         rec.current.push(p.t, snapOf(p));
         // the dribble on the floor: on the same beat the drawing bounces the ball
         const h = p.handler !== null ? p.bodies[p.handler] : null;
         if (h && h.act === 'dribble' && !p.ball && !p.meter && !p.finish && !p.end) {
           const sp = Math.hypot(h.vx, h.vz);
-          const beat = (((((p.t * (sp > 1.8 ? 1.5 + sp / 18 : 1.6)) % 1) * (sp > 1.8 ? 2 : 1.6)) % 1) + 1) % 1;
+          const beat = h.bounce ?? 0;
           if (lastBeat.current < 0.45 && beat >= 0.45) sfx.dribble(sp > 12);
           lastBeat.current = beat;
         } else lastBeat.current = 1;
@@ -836,6 +913,11 @@ export function Hoops2({
       if (ctl) {
         const off = offOf(p, !!replayRef.current);
         if (ctl.dataset.off !== off) ctl.dataset.off = off;
+        const cue = readOf(p, !!replayRef.current);
+        if (cue !== readRef.current) {
+          readRef.current = cue;
+          setRead(cue);
+        }
       }
       // the shot clock, from the possession itself every frame (NBA-08): a warning at 5, a tick each
       // second under 4, and a violation reads 0 before the toast says so
@@ -861,7 +943,13 @@ export function Hoops2({
               real,
               fx
             );
-        } else if (p) renderer.draw(ctx, p, real, fx);
+        } else {
+          const view = p ?? opening.current;
+          if (view && (painted || drawGate('nba'))) {
+            renderer.draw(ctx, view, real, fx);
+            if (!painted) { painted = true; setFloorVisible(true); }
+          }
+        }
       } catch (e) {
         console.error('[draw]', e);
         logError('hoops draw', e);
@@ -880,13 +968,12 @@ export function Hoops2({
   const gameAt = (ts: number) => {
     const p = possRef.current;
     if (!p) return 0;
-    const ago = performance.now() - ts;
-    return ago >= 0 && ago < 1000 ? p.t - (ago / 1000) * timeScale : p.t;
+    return touchTime(p, releaseClock.current, ts, performance.now());
   };
   /** SHOOT let go: the release, timed from the lift's own timestamp */
   const release = (p: Possession, ts: number) => {
-    const ago = Math.min(0.1, Math.max(0, (performance.now() - ts) / 1000)) * timeScale;
-    releaseShoot(p, RELEASE_LAG + ago);
+    const judged = touchTime(p, releaseClock.current, ts, performance.now(), true);
+    releaseShoot(p, p.t - judged);
     // the haptic inside the touch itself (iOS plays it only there): a firmer tick for a green
     tapHaptic(p.meter?.greened || p.lastShot?.greened ? 18 : 8);
   };
@@ -894,10 +981,11 @@ export function Hoops2({
   const moveBy = (kind: 'cross' | 'step' | 'spin', side: number) => {
     const p = possRef.current;
     if (!p || p.end || p.handler === null || replayRef.current) return;
-    if (p.meter && !p.meter.gather) return; // already in the air
+    if (p.meter && !p.meter.gather && !p.finish && !unrise(p)) return; // already in the air
     const drive = driving(p);
     cancelGather(p);
     if (p.meter || p.finish || p.ball) return;
+    shotTouch.clear();
     const h = p.bodies[p.handler];
     const before = h.lastMoveAt;
     const toRimCx = Math.sign(RIM.cx - h.cx) || 1;
@@ -909,6 +997,18 @@ export function Hoops2({
     if (before === h.lastMoveAt && !p.end) say('MOVE RECHARGING · KEEP YOUR DRIBBLE', 'plain', 650);
   };
   const stickSide = () => (stickRef.current && Math.abs(stickRef.current.x) > 0.2 ? Math.sign(stickRef.current.x) : 1);
+  // A pass out of a live gather has no lob wind-up. Route a slide, PASS
+  // with a second finger, and a tap on a teammate through the same rule.
+  const passOut = (p: Possession, target = dishTarget(p, stickOnCourt())) => {
+    const before = p.handler;
+    if (target === null || !dish(p, target)) return;
+    shotTouch.clear();
+    touch.clear();
+    boxRef.current.onStep(p, before);
+    handleEvents(p);
+    tapHaptic(8);
+  };
+  const passBounds = () => ctlRef.current?.querySelector('[data-slot="B"]')?.getBoundingClientRect();
   const onA = (e: ClusterInput, p: Possession | null) => {
     if (e.phase === 'down') {
       if (replayRef.current) return endReplay();
@@ -917,23 +1017,35 @@ export function Hoops2({
         if (jumpRebound(p)) tapHaptic(8);
         return;
       }
-      if (p.handler === null || p.bodies[p.handler].h > 0.15) return;
+      if (touch.beginShot(p)) {
+        shotTouch.begin(e);
+        setCallOpen(false);
+        tapHaptic(6);
+        return;
+      }
+      if (p.handler === null || p.bodies[p.handler].h > 0.15 || p.meter || p.finish) return;
+      shotTouch.begin(e);
       setCallOpen(false);
       // the gather starts on touch-down, timed from the touch; it leaves the floor at 125 ms
       pressShoot(p, { at: gameAt(e.t), provisional: true });
       return;
     }
-    if (!p || p.end) return;
-    if (e.phase === 'move') {
-      if (e.gesture?.kind === 'swipe') {
-        const d = e.gesture.dir;
-        moveBy(d === 'D' ? 'step' : d === 'U' ? 'spin' : 'cross', d === 'L' ? -1 : d === 'R' ? 1 : stickSide());
-      } else if ((e.dist ?? 0) >= TAP_PX && p.meter?.gather) cancelGather(p); // drifting: not a tap, not yet a swipe
-      return;
-    }
-    if (e.phase === 'cancel') {
+    if (!p || p.end || pausedRef.current || replayRef.current) return;
+    const action = shotTouch.read(e, canDish(p), passBounds);
+    if (action === 'wait') return;
+    touch.clearShot();
+    if (action === 'dish') return passOut(p);
+    if (action === 'cancel') {
       cancelShoot(p);
       return;
+    }
+    if (action === 'swipe') {
+      if (p.handler === null) return shotTouch.clear();
+      const d = e.gesture?.dir;
+      moveBy(d === 'D' ? 'step' : d === 'U' ? 'spin' : 'cross', d === 'L' ? -1 : d === 'R' ? 1 : stickSide());
+      // If it was already too late to take back a live jumper, a lift
+      // delivered in this same event still has to time the shot.
+      if (e.phase !== 'up' || (!p.meter && !p.finish)) return;
     }
     // up: the gesture decides (a tap is a pump fake, even when its lift got here a frame or three
     // after the gather rose); otherwise the shot goes, timed from the lift
@@ -946,13 +1058,13 @@ export function Hoops2({
   };
   const onB = (e: ClusterInput, p: Possession | null) => {
     if (e.phase === 'down') {
-      if (!p || p.end || p.handler === null || p.ball || pausedRef.current || replayRef.current) return;
+      if (!p || p.end || pausedRef.current || replayRef.current) return;
+      if (canDish(p)) return passOut(p);
+      if (!touch.beginPass(p, stickOnCourt())) return;
       setCallOpen(false);
-      passPend.current = { at: p.t + 0.12, held: true };
       tapHaptic(8);
-    } else if (e.phase === 'up') {
-      if (passPend.current) passPend.current.held = false;
-    } else if (e.phase === 'cancel') passPend.current = null;
+    } else if (e.phase === 'up' && p) touch.liftPass(p, stickOnCourt());
+    else if (e.phase === 'cancel') touch.clearPass();
   };
   const pickCall = (id: string) => {
     setCallOpen(false);
@@ -967,8 +1079,21 @@ export function Hoops2({
     }
   };
   const onC = (e: ClusterInput) => {
-    if (e.phase === 'down') setCallOpen((o) => !o);
-    else if (e.phase === 'up' && e.x !== undefined && e.y !== undefined && ((e.dist ?? 0) >= TAP_PX || e.gesture?.kind !== 'tap')) {
+    if (e.phase === 'down') {
+      const p = possRef.current;
+      calling.current = false;
+      if (!p || p.end || replayRef.current || pausedRef.current) return;
+      if (slipScreen(p)) {
+        setCallOpen(false);
+        haptic('tick', true);
+        handleEvents(p);
+      } else if (p.playCall?.kind !== 'screen' || p.t >= (p.callReadyAt ?? 0)) {
+        // Ignore an accidental second press while the screener is just
+        // starting out. Opening another radial would cover the SLIP cue.
+        calling.current = true;
+        setCallOpen((o) => !o);
+      }
+    } else if (e.phase === 'up' && calling.current && e.x !== undefined && e.y !== undefined && ((e.dist ?? 0) >= TAP_PX || e.gesture?.kind !== 'tap')) {
       // slid from CALL onto an item and lifted there (a plain tap on CALL only opens the menu: its items
       // still sit on CALL while they fan out, and a quick tap's lift would land on one)
       const id = radialAt(e.x, e.y);
@@ -987,10 +1112,12 @@ export function Hoops2({
     if (replayRef.current) return endReplay();
     const p = possRef.current;
     const canvas = canvasRef.current;
-    if (!p || !canvas || p.end || p.handler === null || p.ball || pausedRef.current) return;
+    if (!p || !canvas || p.end || pausedRef.current || (p.handler === null && !incoming(p))) return;
     const r = canvas.getBoundingClientRect();
     const target = renderer.teammateAt(p, ((x - r.left) * renderer.W) / r.width, ((y - r.top) * renderer.H) / r.height, 26 / renderer.zoom);
-    if (target !== null) pass(p, target);
+    if (target === null) return;
+    if (canDish(p)) passOut(p, target);
+    else touch.beginPass(p, null, target);
   };
   const courtPtr = useRef<{ id: number; x: number; y: number; t: number } | null>(null);
   const onStick = (o: StickOut) => {
@@ -998,7 +1125,9 @@ export function Hoops2({
   };
   useInputInterrupt(() => {
     stickRef.current = null;
-    passPend.current = null;
+    touch.clear();
+    shotTouch.clear();
+    calling.current = false;
     courtPtr.current = null;
     setCallOpen(false);
     const p = possRef.current;
@@ -1007,15 +1136,25 @@ export function Hoops2({
 
   // ---- pause (offline: everything stops; online: the sheet, and the game goes on) ----
   const pause = () => {
+    if (away.current) return;
     if (!game || game.over) return;
     setCallOpen(false);
     setSheet(true);
-    if (online || pausedRef.current) return;
+    touch.clear();
+    shotTouch.clear();
+    calling.current = false;
+    if (pausedRef.current) return;
+    const p = possRef.current;
+    if (p && !p.end) {
+      if (online) {
+        // The online clock keeps moving. Leave a finish committed when
+        // the sheet takes the finger away.
+        if (p.finish) p.finish.committed = true;
+      } else if (!cancelGather(p)) cancelShoot(p);
+    }
+    if (online) return;
     pausedRef.current = true;
     timers.current.pause();
-    passPend.current = null;
-    const p = possRef.current;
-    if (p && !p.end) cancelGather(p);
     crowd.stop(0.3);
     setPaused(true);
   };
@@ -1085,15 +1224,15 @@ export function Hoops2({
                 the bug with Leave and Restart buttons the opened card would cover, and they report each
                 attempt themselves */}
             <ScoreBug
-              you={g.score}
-              rival={rival?.score ?? 0}
+              you={practice?.good ?? g.score}
+              rival={practice?.target ?? rival?.score ?? 0}
               youName="YOU"
-              rivalName={(rival?.name ?? rivalName).slice(0, 10)}
-              period={g.over ? 'FINAL' : half(g) === 1 ? '1ST' : '2ND'}
+              rivalName={practice?.target ? 'GOAL' : (rival?.name ?? rivalName).slice(0, 10)}
+              period={g.over ? onDefense && !rival?.done ? 'LAST' : 'FINAL' : practice?.target ? 'REP' : half(g) === 1 ? '1ST' : '2ND'}
               sub={g.over ? undefined : Math.min(g.done + 1, g.total) + '/' + g.total}
               clockRef={clockRef}
               progress={g.done / g.total}
-              phase={qaPhase ?? (!g.over && g.done >= g.total - CLUTCH ? 'clutch' : 'normal')}
+              phase={qaPhase ?? (!practice?.target && !g.over && g.done >= g.total - CLUTCH ? 'clutch' : 'normal')}
               youColor={teamColor(ourKit)}
               rivalColor={teamColor(theirKit)}
               aside={!autoplayHook && !practice && <PlayReadout readout={lastReadout} live={!between && !g.over} resetKey={g.done} icon />}
@@ -1109,10 +1248,11 @@ export function Hoops2({
             <small>TAP TO SKIP</small>
           </button>
         )}
-        {!attrs && <div className="fg-loading">Taking the floor…</div>}
+        {!floorVisible && <div className="fg-loading hg2-warmup" role="status">Taking the floor…</div>}
         {playing && (
           <HoopsControls
             ctx={ctx}
+            read={read}
             buttonsOnly={prefs.controls === 'buttons'}
             callOpen={callOpen}
             rootRef={ctlRef}
@@ -1139,16 +1279,25 @@ export function Hoops2({
           />
           <ul className="ps-hud-help">
             <li>
-              <b>LEFT THUMB</b> anywhere low: move · past the ring: sprint
+              <b>LEFT THUMB</b> push past the ring to sprint · jab then cut back · steer a crossover toward the rim to drive
             </li>
             <li>
-              <b>SHOOT</b> hold, let go at the top · tap: pump fake · swipe: cross, step-back, spin (euro-step on a drive)
+              <b>SHOOT</b> hold and release at the top · tap to fake ·{' '}
+              {prefs.controls === 'buttons'
+                ? 'STEP hops back · CROSS becomes a euro-step on a drive · SPIN turns toward the stick'
+                : 'swipe sideways to cross or euro-step, up to spin, down to step back'}
             </li>
             <li>
-              <b>PASS</b> to the man you aim at · hold: lob · or tap a teammate
+              <b>PASS</b> aim and tap · hold to lob · tap a teammate or his number at the edge
             </li>
             <li>
-              <b>CALL</b> SCREEN · CUT · ISO (clears out for your star)
+              <b>AT THE RIM</b> hold SHOOT then slide to PASS or tap a teammate before release
+            </li>
+            <li>
+              <b>ON THE CATCH</b> hold SHOOT just before it arrives or tap PASS to swing it on
+            </li>
+            <li>
+              <b>CALL</b> SCREEN then tap SLIP for an early cut · CUT · ISO clears out for your star
             </li>
           </ul>
         </PauseSheet>
@@ -1168,7 +1317,7 @@ export function Hoops2({
             <small>TAP TO TIP OFF</small>
           </button>
         )}
-        {g?.over && !hold && (
+        {g?.over && !hold && (!onDefense || rival?.done) && (
           <div className="fg-final hg2-final" role="status">
             <span className="eyebrow">Your possessions</span>
             <b className="num">{g.score}</b>

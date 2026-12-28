@@ -41,9 +41,9 @@ export function run(phase: number, speed = 1): Pose {
 }
 
 /** Dribbling: his right hand pumps the ball; the left guards. Running or standing (speed 0). */
-export function dribble(phase: number, speed: number): Pose {
+export function dribble(phase: number, speed: number, beat?: number): Pose {
   const base = speed > 0.05 ? run(phase, speed) : { ...idle(phase), crouch: 0.07, lean: 0.2, hipL: 0.25, kneeL: 0.5, hipR: -0.1, kneeR: 0.45 };
-  const bounce = Math.sin(phase * TAU * (speed > 0.05 ? 2 : 1.6));
+  const bounce = beat === undefined ? Math.sin(phase * TAU * (speed > 0.05 ? 2 : 1.6)) : bounceHeight(beat) * 2 - 1;
   return {
     ...base,
     shR: 0.55 + 0.12 * bounce,
@@ -57,7 +57,10 @@ export function dribble(phase: number, speed: number): Pose {
 
 /** The ball's height in a dribble (0 at the floor, 1 at the hand), for the same phase. */
 export function dribbleBall(phase: number, speed: number): number {
-  const p = (phase * (speed > 0.05 ? 2 : 1.6)) % 1;
+  return bounceHeight((phase * (speed > 0.05 ? 2 : 1.6)) % 1);
+}
+
+export function bounceHeight(p: number): number {
   // fast down, slower back up
   return p < 0.45 ? 1 - ease(p / 0.45) : ease((p - 0.45) / 0.55);
 }
@@ -152,16 +155,18 @@ export function defend(phase: number, active: number): Pose {
   const s = Math.sin(phase * TAU);
   return {
     lean: 0.22,
-    crouch: 0.1,
+    crouch: 0.087 + 0.011 * s,
+    side: 0.082 * s,
+    twist: 0.11 * s,
     lift: 0,
-    spread: 0.22,
+    spread: 0.27,
     hipL: 0.35 + 0.12 * s * active,
     kneeL: 0.75,
     hipR: 0.3 - 0.12 * s * active,
     kneeR: 0.7,
-    shL: 1.0 + 0.8 * active,
+    shL: 1.15 + 0.64 * active + 0.25 * s,
     elL: 0.35,
-    shR: 0.9 + 0.3 * active,
+    shR: 0.98 + 0.37 * active - 0.25 * s,
     elR: 0.5,
     abL: 0.9,
     abR: 0.85,
@@ -236,6 +241,30 @@ export function stance(three: boolean): Pose {
   return { lean: 0.35, crouch: 0.08, lift: 0, spread: 0.12, hipL: 0.5, kneeL: 0.8, hipR: 0.2, kneeR: 0.6, shL: 0.5, elL: 0.9, shR: 0.4, elR: 1.0, abL: 0.25, abR: 0.25, nod: 0.3 };
 }
 
+// Astra. A slot receiver rocks onto a forward foot, the back leans into his
+// first step and the QB shows both hands. Staggered feet help read the exchange.
+export function readyAtSnap(role: 'back' | 'receiver' | 'pocket' | 'coverage', phase: number): Pose {
+  const s = Math.sin(phase * TAU);
+  const base = { ...stance(false), crouch: 0.064 + s * 0.006, spread: 0.2 };
+  if (role === 'pocket') return { ...base, lean: 0.14, twist: -0.08, hipL: 0.38, hipR: 0.23, shL: 0.58, shR: 0.62, elL: 1.14, elR: 1.12, abL: -0.17, abR: -0.18 };
+  if (role === 'coverage') return { ...base, lean: 0.43, spread: 0.31, hipL: 0.48, hipR: 0.51, elL: 0.35, elR: 0.39, shL: -0.18, shR: -0.11, abL: 0.45, abR: 0.4 };
+  const wide = role === 'receiver';
+  return { ...base, lean: wide ? 0.66 : 0.51, crouch: base.crouch + 0.024, spread: wide ? 0.14 : 0.21, nod: 0.63,
+    hipL: wide ? 1.02 : 0.84, kneeL: 1.11, hipR: -0.15, kneeR: 0.68, twist: -0.22, shL: -0.88, elL: 0.82, shR: 0.14, elR: 0.92, abL: 0.16, abR: 0.12 };
+}
+
+/** A stutter, the outside foot planted wide, then a spring back into the run. */
+export function cutWithBall(phase: number, sign: number): Pose {
+  const t = clamp(phase);
+  const end = carry(t * 0.64, 0.92);
+  const load = Math.sin(Math.PI * t);
+  const left = sign < 0;
+  return { ...end, side: 0.31 * sign * load, lean: 0.28 + 0.18 * load, twist: -0.48 * sign * load,
+    crouch: 0.035 + 0.09 * load, spread: 0.15 + 0.35 * load, lift: end.lift * (1 - load),
+    kneeL: end.kneeL + (left ? 0.35 : 0.05) * load, kneeR: end.kneeR + (left ? 0.05 : 0.35) * load,
+    shR: 0.15 - load * 0.51, elR: 1.13 - 0.4 * load, abR: 0.21 + 0.83 * load };
+}
+
 /** Blocking: low, hands out into the man in front. */
 export function block(phase: number): Pose {
   const s = Math.sin(phase * TAU) * 0.08;
@@ -299,4 +328,36 @@ export function kickLeg(phase: number): Pose {
   const swing: Pose = { lean: -0.2, crouch: 0.02, lift: 0, hipL: 0.05, kneeL: 0.2, hipR: 1.6, kneeR: 0.1, shL: 1.0, elL: 0.3, shR: -0.6, elR: 0.3, abL: 0.9, abR: 0.6 };
   if (t < 0.5) return blend(STAND, plant, ease(t / 0.5));
   return blend(plant, swing, ease((t - 0.5) / 0.5));
+}
+
+/** Two planted steps. The ball moves across the torso, never drops into a third bounce. */
+export function euroGather(phase: number): Pose {
+  const t = clamp(phase);
+  const first: Pose = { ...STAND, lean: 0.34, crouch: 0.085, hipR: 0.88, kneeR: 1.14, hipL: -0.3, kneeL: 0.66,
+    spread: 0.32, side: 0.29, twist: -0.3, shL: 0.94, elL: 1.46, abL: -0.51, shR: 0.45, elR: 1.52, abR: 0.1 };
+  const step: Pose = { ...first, hipL: 0.75, kneeL: 1.05, hipR: -0.26, kneeR: 0.52, side: -0.22, twist: 0.15,
+    crouch: 0.07, shR: 0.89, elR: 1.52, abR: -0.57, shL: 0.85, elL: 1.5, abL: 0.09 };
+  const finish = { ...layup(0.43), hipR: 0.86, kneeR: 1.24, side: -0.13, twist: 0.19 };
+  if (t < 0.23) return blend(dribble(0.12, 0.34), first, ease(t / 0.23));
+  if (t < 0.7) return blend(first, step, ease((t - 0.23) / 0.47));
+  return blend(step, finish, ease((t - 0.7) / 0.3));
+}
+
+/** Show the ball above the brow and sink back to the loaded leg, keeping both feet down. */
+export function pumpFake(phase: number): Pose {
+  const t = clamp(phase);
+  const load = jumpShot(0.25);
+  const show = { ...jumpShot(0.67), crouch: 0.022, lift: 0, lean: 0.09, hipR: 0.16, kneeR: 0.31, hipL: 0.2, kneeL: 0.38 };
+  return blend(load, show, ease(t < 0.43 ? t / 0.43 : t < 0.57 ? 1 : (1 - t) / 0.43));
+}
+
+/** Snatch, chin, absorb. Keep elbows out while bringing a board back into traffic. */
+export function secureBoard(phase: number): Pose {
+  const t = clamp(phase);
+  const rise = { ...contest(0.88), abL: 0.05, abR: 0.06, shL: 2.77, shR: 2.76, elL: 0.27, elR: 0.28 };
+  const pull = { ...jumpShot(0.24), twist: 0.2, side: 0.11, lean: 0.23, elL: 1.83, elR: 1.75, abL: -0.2, abR: -0.19 };
+  const brace = { ...pull, spread: 0.35, crouch: 0.095, kneeR: 0.96, twist: -0.15, side: -0.05 };
+  if (t < 0.39) return blend(rise, pull, ease(t / 0.39));
+  if (t < 0.71) return blend(pull, brace, ease((t - 0.39) / 0.32));
+  return blend(brace, { ...pull, crouch: 0.048 }, ease((t - 0.71) / 0.29));
 }

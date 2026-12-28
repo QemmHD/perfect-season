@@ -1,5 +1,7 @@
+import { DefenseSwitch } from '../game/stops/DefenseSwitch';
 // Codex: clubhouse progression and competition surfaces in the existing Ultimate Team materials.
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { DrillMark } from '../evolution/Marks';
 import { Sheet, Confirm } from '../ui/common';
 import { Coin } from '../ui/icons';
 import {
@@ -158,6 +160,7 @@ export function SeasonRibbon({
 }
 // Codex (OpenAI), 2026-11-07: discovery by session, accurate squad/reward guidance and a useful next action.
 export function PlayHQ({
+  onTraining,
   ut,
   pool,
   week,
@@ -171,6 +174,7 @@ export function PlayHQ({
   week: string;
   onGo: (v: UtView) => void;
   onOnline: () => void;
+  onTraining?: () => void;
   /** Root owns routing; an absent handler leaves the existing mode list unchanged. */
   onCup?: () => void;
   cupStatus?: Pick<ModeStatus, 'line' | 'live' | 'ready' | 'lastPlayedAt'>;
@@ -232,30 +236,32 @@ export function PlayHQ({
           },
         ]
       : []),
+    {
+      id: 'league',
+      tag: pickFor(pool.sport, {
+        nba: '82 games · playoffs',
+        nfl: '17 games · playoffs',
+        soccer: '38 matches · playoffs',
+      }),
+      title: 'Club Season',
+      purpose: pool.sport === 'soccer'
+        ? 'Play 19 clubs home and away. Scout each rival and reach the top eight.'
+        : 'Build a record, scout opponents and chase the playoffs.',
+      session: pickFor(pool.sport, {
+        nba: '82-game season',
+        nfl: '17-game season',
+        soccer: '38-match season',
+      }),
+      team: 'Your squad',
+      difficulty: 'Adaptive AI',
+      group: 'runs' as const,
+      icon: <IconLeague size={23} />,
+      status: st.league,
+      go: () => onGo('league'),
+      tone: 'gold',
+    },
     ...(pool.sport !== 'soccer'
       ? [
-          {
-            id: 'league',
-            tag: pickFor(pool.sport, {
-              nba: '82 games · playoffs',
-              nfl: '17 games · playoffs',
-              soccer: 'Full season',
-            }),
-            title: 'Club Season',
-            purpose: 'Build a record, scout opponents and chase the playoffs.',
-            session: pickFor(pool.sport, {
-              nba: '82-game season',
-              nfl: '17-game season',
-              soccer: 'Full season',
-            }),
-            team: 'Your squad',
-            difficulty: 'Adaptive AI',
-            group: 'runs' as const,
-            icon: <IconLeague size={23} />,
-            status: st.league,
-            go: () => onGo('league'),
-            tone: 'gold',
-          },
           {
             id: 'events',
             tag: 'Beat all-time teams',
@@ -365,7 +371,7 @@ export function PlayHQ({
             : {
                 art: 'battles',
                 title: 'Find your rhythm',
-                line: 'Squad Battles is a single match with a difficulty you choose. Start here, then try a run.',
+                line: 'Play one match at your difficulty and climb the weekly ladder.',
                 action: 'PLAY SQUAD BATTLES',
                 go: () => onGo('battles'),
               };
@@ -401,6 +407,7 @@ export function PlayHQ({
           </button>
         ))}
       </div>
+      {filter !== 'online' && <DefenseSwitch />}
       {filter === 'all' && (
         <div className={'play-next rise-in art-' + recommendation.art}>
           <span className="play-next-art" aria-hidden="true">
@@ -424,6 +431,13 @@ export function PlayHQ({
             {recommendation.action}
           </button>
         </div>
+      )}
+      {onTraining && (filter === 'all' || filter === 'quick') && (
+        <button className="play-camp" onClick={onTraining}>
+          <DrillMark drill={pickFor(pool.sport, { nba: 'shoot', nfl: 'run', soccer: 'penalties' } as const)} />
+          <span><b className="disp">Training Camp</b><small>Attack or defend · 10 reps</small></span>
+          <HQArrow />
+        </button>
       )}
       {filter !== 'online' && (
         <>

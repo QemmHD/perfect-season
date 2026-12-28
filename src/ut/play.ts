@@ -1,4 +1,5 @@
 import { settleCup, validCupRequest, type CupRequest } from './cup';
+import { SOCCER_GOAL_LIMIT } from './league-state';
 import { settleLeague, validLeagueRequest, type LeagueRequest } from './league';
 import { settleEvent } from './events';
 import { settleCircuit } from './circuit';
@@ -12,6 +13,7 @@ import { rivalsMatch } from './rivals';
 // arcade game, then settles the result here: coins, card XP, the record and the ladder.
 import { battlesThisWeek, RUNGS } from './battles';
 import { awardXp, type UtState } from './state';
+import type { Pool } from './pool';
 
 export interface UtMatchRequest {
   /** unique per match started */
@@ -37,6 +39,18 @@ export interface UtMatchResult {
 }
 
 export type PlaySquad = (req: UtMatchRequest) => void;
+
+/** Solo quits arrive through onQuit. Online soccer sends the forfeiting side through onFinish. */
+export function quitByUs(ff?: 'us' | 'them' | null, soloQuit = false): boolean {
+  return soloQuit || ff === 'us';
+}
+
+/** An explicit loss while the opponent's final is unavailable. No score is posted to the match. */
+export function abandonOnline(ut: UtState, ref: { matchId: string; week: string; day: string; at: number }): UtState {
+  return settle(ut, {
+    ...ref, online: true, won: false, quit: true, us: 0, them: 0, played: [], packId: '', rung: null,
+  }).ut;
+}
 
 /** What a played card earns: per game, and on top for a win. 700 XP takes a card to level 5. */
 export const XP_PER_GAME = 40;
@@ -120,6 +134,10 @@ export function settle(
     event?: { id: string; node: number };
     circuit?: { runId: string; round: number };
     league?: LeagueRequest;
+    /** Local season context. Never serialized into a save or sent online. */
+    seasonPool?: Pool;
+    pens?: { us: number; them: number };
+    clubEnds?: string[];
     cup?: CupRequest;
     clubOvr?: number;
     opponent?: string;
@@ -131,6 +149,9 @@ export function settle(
     forfeit?: boolean;
   },
 ): Settled {
+  // Validate the same regulation score accepted by the season engine before
+  // issuing any rewards. Shootout kicks settle won and never add to goals.
+  const soccerSeason = !!r.league && ut.league?.active.sport === 'soccer';
   const activeCircuit = r.circuit ? hqOf(ut).circuit.active : undefined;
   if (
     ((r.forfeit || r.quit) && r.won) ||
@@ -160,8 +181,11 @@ export function settle(
         (r.us !== r.them && r.won !== r.us > r.them) ||
         r.how !== 'played' ||
         !validLeagueRequest(ut, r.league) ||
+        typeof r.won !== 'boolean' ||
+        (r.clubOvr !== undefined && !Number.isFinite(r.clubOvr)) ||
+        (soccerSeason && (r.quit || r.forfeit) && r.them - r.us < 3) ||
         ![r.us, r.them].every(
-          (x) => Number.isInteger(x) && x >= 0 && x <= 1000,
+          (x) => Number.isInteger(x) && x >= 0 && x <= (soccerSeason ? SOCCER_GOAL_LIMIT : 1000),
         ))) ||
     (r.matchId && ut.settled?.includes(r.matchId)) ||
     (r.circuit &&
@@ -242,7 +266,7 @@ export function settle(
     ? settleCircuit(settledUt, r.circuit.runId, r.circuit.round, r.won, r.at)
     : { ut: settledUt, coins: 0, prizes: [] };
   const seasonUt = r.league
-    ? settleLeague(circuit.ut, r.league, r)
+    ? settleLeague(circuit.ut, r.league, r, r.seasonPool)
     : circuit.ut;
   const cupUt = r.cup
     ? settleCup(seasonUt, r.cup, {

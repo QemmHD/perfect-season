@@ -136,10 +136,10 @@ describe('auto-build', () => {
 });
 
 describe('the cards that play', () => {
-  it('are the five and the first three off the bench in basketball, everyone in football', () => {
-    for (const x of ['PG', 'C', 'B1', 'B2', 'B3']) expect(playsIn('nba', x)).toBe(true);
-    expect(playsIn('nba', 'B4')).toBe(false);
-    expect(playsIn('nba', 'B5')).toBe(false);
+  it('include every reserve who can sub in, and every spot in football and soccer', () => {
+    for (const x of ['PG', 'C', 'B1', 'B2', 'B3', 'B4', 'B5']) expect(playsIn('nba', x)).toBe(true);
+    expect(playsIn('soccer', 'GK')).toBe(true);
+    expect(playsIn('soccer', null)).toBe(false);
     expect(playsIn('nba', null)).toBe(false);
     for (const x of NFL_SLOTS) expect(playsIn('nfl', x.id)).toBe(true);
     expect(playsIn('nfl', null)).toBe(false);

@@ -1,27 +1,27 @@
-// players-2: the selection code moved out of hoops2/football2 render.ts into select-nba/select-nfl
-// verbatim. These digests were taken from the code as it stood inside the renderers at the base
-// commit (79682ba), with the same runner (select-golden.helpers.ts), so any behavioural drift in the
-// move fails here. The soccer twin is select-golden-soccer.test.ts (run with PS_SPORT=soccer).
+// Astra · Codex (OpenAI). The pre-Astra selection fingerprints still live on the
+// restore branch. A look now includes the season record and equipment. The new
+// moves and the changed length of plays also change the number of samples. Keep
+// exact counts and hashes for the same seeded games. See docs/ASTRA.md.
 import { SPORT } from '../../engine/sport';
 import { goldenNba, goldenNfl } from './select-golden.helpers';
 import * as nba from './select-nba';
 import * as nfl from './select-nfl';
 
-describe.skipIf(SPORT !== 'nba')('select-nba: identical to the renderer before the move', () => {
-  it('hashes every body, every other frame of 3 seeded games to the base digest', async () => {
+describe.skipIf(SPORT !== 'nba')('select-nba: Astra player selection', () => {
+  it('hashes every body, every other frame of 3 seeded games to the Astra digest', async () => {
     const r = await goldenNba(nba);
-    expect(r.samples).toBe(88750);
-    expect(r.digest).toBe('556ad50a');
+    // Codex (OpenAI), 1507d38. Seven of these 30 starters were playing
+    // with position-dependent attributes. The same IDs now keep their real
+    // profiles. Those three games run 89 more sampled frames of ten bodies.
+    expect(r.samples).toBe(96390);
+    expect(r.digest).toBe('2db4140c');
   }, 120000);
 });
 
-describe.skipIf(SPORT !== 'nfl')('select-nfl: identical to the renderer before the move', () => {
-  it('hashes every body, every other frame of 2 seeded games to the base digest', async () => {
+describe.skipIf(SPORT !== 'nfl')('select-nfl: Astra player selection', () => {
+  it('hashes every body, every other frame of 2 seeded games to the Astra digest', async () => {
     const r = await goldenNfl(nfl);
-    // Wave 1 re-base: the move was proved on claude/studio-players (ed52d518). nfl-1/nfl-2's engine (the
-    // carrier's momentum, the quarterback's backpedal and pocket) changes the bodies themselves, so the
-    // stream is re-pinned on the merged engine; select-nfl.ts is byte-identical to players' tip.
-    expect(r.samples).toBe(104852);
-    expect(r.digest).toBe('4bf2407c');
+    expect(r.samples).toBe(81620);
+    expect(r.digest).toBe('28de0d8c');
   }, 120000);
 });

@@ -12,6 +12,9 @@ export interface Progress {
    * `ends` are padded with 'FF' up to the match's total). The wire never carries it: the 'FF' ends do.
    */
   forfeit?: boolean;
+  /** Solo only. Number of completed interactive defensive turns before a coach takeover.
+   * wireOf deliberately omits this field. */
+  defended?: number;
 }
 
 /**
@@ -31,6 +34,9 @@ export interface RivalLive {
   done: boolean;
   /** online, once you're done: when the AI finishes for them if they don't run another play */
   deadline?: number | null;
+  /** Local waiting screen only. These fields are separate from wire Progress. */
+  reconnecting?: boolean;
+  onAbandon?: () => void;
   /** soccer, online: they forfeited (an explicit 'FF' on their record): no penalties, the match is yours */
   forfeit?: boolean;
 }

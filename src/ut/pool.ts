@@ -130,7 +130,9 @@ let cache: Promise<Pool> | null = null;
 /** This page's sport's pool (cached). */
 export function getPool(): Promise<Pool> {
   // Claude wave 3: the Live Calendar schedule loads with the cards (program cards resolve from it)
-  cache ??= Promise.all([loadCards(SPORT), loadSchedule()])
+  cache ??= Promise.all([loadCards(SPORT), loadSchedule(),
+    // Optional art never blocks account recovery when the sport chunk isn't available.
+    import('../game/pixel/appearance').then(m => m.loadAppearance(SPORT)).catch(() => false),])
     .then(([s]) => buildPoolInSlices(SPORT, s.lines, s.byId))
     .then((p) => (rareInfo(p), p));
   // a failed load can be tried again

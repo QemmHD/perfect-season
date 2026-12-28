@@ -4,7 +4,8 @@
 import type { Player } from '../../engine/types';
 import type { Attrs } from '../attrs';
 import { rankOf } from '../football/model';
-import { groupOf, type NflRating, rateNfl } from './ratings';
+import { blendGrade } from '../draft-form';
+import { groupOf, nflAbilities, type NflRating, rateNfl } from './ratings';
 
 /**
  * A defender's numbers a game, at the 10th and 90th percentile of the drafted defenders at his
@@ -57,5 +58,28 @@ export function rateDraftLine(p: Player, a: Attrs | null, pos = p.pos[0] === 'FL
     cr: a?.cr,
   };
   const rank = rankOf(p);
-  return rateNfl({ pos, ht: a?.ht ?? null, wt: a?.wt ?? null, rank, stats, rk: defenseRanks(a, groupOf(pos), rank), honors: [] });
+  const r = rateNfl({ pos, ht: a?.ht ?? null, wt: a?.wt ?? null, rank, stats, rk: defenseRanks(a, groupOf(pos), rank), honors: [] });
+  // Codex (OpenAI) · Astra. Use the same ball-security, power and elusiveness
+  // evidence as the UT seasons. An old quarterback without a reference keeps
+  // the rushing split, never an implicit grade of zero when he scrambles.
+  if (pos==='QB') {
+    const mobile=Math.max(0,Math.min(1,((a?.ry ?? p.s.rushYds ?? 0)-3)/37));
+    const power=Math.max(0,Math.min(1,((a?.wt ?? 220)-198)/45));
+    const carry = {BTK:40+26*mobile+11*power,CAR:53+21*mobile,JKM:41+42*mobile,SPM:38+33*mobile,
+      SFA:35+25*mobile+15*power,TRK:30+18*mobile+22*power,BCV:52+30*mobile};
+    for(const [key,value] of Object.entries(carry)) r.attrs[key]=Math.round(value);
+    r.attrs.ACC=Math.min(99,r.attrs.SPD+3);
+    r.attrs.AGI=Math.min(99,r.attrs.SPD+1);
+  }
+  const form=a?.form;
+  if (form?.confidence) {
+    for(const [k,value] of Object.entries(form.skills)) {
+      if (r.attrs[k]!=null) r.attrs[k]=blendGrade(r.attrs[k],value,.78*form.confidence);
+      else if (pos==='RB' && (k==='RBK' || k==='IBL')) r.attrs[k]=blendGrade(56,value,form.confidence);
+    }
+    r.ovr=blendGrade(r.ovr,form.overall,.56*form.confidence);
+  }
+  r.key=r.key.map(([code,name])=>[code,name,r.attrs[code] ?? 50]);
+  r.abil=nflAbilities(groupOf(pos),r.attrs);
+  return r;
 }

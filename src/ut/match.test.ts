@@ -6,7 +6,8 @@ import { squadsFit, squadWindow } from '../net/match';
 import { aiOpponent, battlesThisWeek, LEVEL, LEVELS, ladderFor, RUNG_PACKS, RUNGS, shortName, weekLadder } from './battles';
 import { COINS_LOSS, COINS_WIN, decide, PAID_GAMES_A_DAY, settle, XP_FOR_WIN, XP_PER_GAME } from './play';
 import { getPool, type Pool } from './pool';
-import { onScale, rateCard } from './rate';
+import { onScale, rateCard, NBA_ATTRS } from './rate';
+import { matchGrade, supported } from './scouting';
 import { startersComplete } from './squad';
 import { freshUt, type UtState } from './state';
 import { cardToFb, cardToHooper, defenseOfSquad, fiveOfSquad, lineupOf, offenseOfSquad, ratingOf, type SquadCards, squadFromWire, squadToWire, type SquadWire, teamsOf } from './teams';
@@ -60,16 +61,31 @@ describe('cards as the game’s players', () => {
     const [slot, id] = ladder[5].squad[0];
     const line = pool.byId.get(id)!;
     const pos = SPORT === 'nba' ? (line.pos[0] ?? slot) : line.pos[0];
+    // Codex · Astra. The match uses the supported season grade. Pack and SBC
+    // value remains on its historic UT scale. Check both the ceiling and the
+    // conversion of every attribute into its on-field counterpart.
+    const rc = rateCard(line, 1, pos);
+    const grade = matchGrade(rc);
+    // The 2013 Carolina QB has an 88 roster baseline and a verified 89
+    // season reference. His 16 games earn the full seasonal correction.
+    // For the Sixers' center both scales already agree.
+    const sample = SPORT === 'nba'
+      ? ['nba:season:2020:embiijo01:PHI', 91, 91, 91]
+      : ['nfl:season:2013:00-0027939:CAR', 88, 89, 89];
+    expect([line.id, rc.rawOvr, line.ratingReference?.ovr, grade]).toEqual(sample);
+    expect(grade).toBeLessThanOrEqual(Math.round(supported(line, rc.pos, rc.attrs) + 8));
     if (SPORT === 'nba') {
       const h = cardToHooper(line, 1, pos);
+      for (const [code, field] of NBA_ATTRS) expect(h[field], code).toBe(rc.attrs[code]);
       expect(h.pos).toBe(pos);
-      expect(h.ovr).toBe(rateCard(line, 1, pos).ovr);
+      expect(h.ovr).toBe(grade);
       expect(cardToHooper(line, 5, pos).ovr).toBeGreaterThanOrEqual(h.ovr);
     } else {
       const p = cardToFb(line, 1, pos);
       expect(p.pos).toBe(pos);
       expect(p.id).toBe(line.id);
-      expect(p.ovr).toBe(rateCard(line, 1, pos).ovr);
+      expect(p.ovr).toBe(grade);
+      expect(p.a).toEqual(rc.attrs);
       expect(cardToFb(line, 5, pos).ovr).toBeGreaterThanOrEqual(p.ovr);
     }
   });

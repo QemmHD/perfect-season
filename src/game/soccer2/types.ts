@@ -2,6 +2,8 @@
 // 2026-11-01. Pitch metres: x across (0 to 68, the touchlines), y up the pitch from your own goal
 // line (0) to the goal you attack (105). h is height off the grass. Your side always attacks up.
 
+import type { Formation } from '../../ut/squad';
+
 /** A player rated from his card's face: PAC SHO PAS DRI DEF PHY, or a keeper's DIV HAN KIC REF SPD POS. */
 export interface SoccerPlayer {
   id: string;
@@ -11,7 +13,7 @@ export interface SoccerPlayer {
   num: number | null;
   /** centimetres */
   ht: number;
-  /** GK CB FB DM CM AM W ST (the first listed on his card) */
+  /** GK CB FB DM CM AM W ST. Selected role if available, else first listed. */
   pos: SoccerPos;
   /** every position on his card */
   pos2: SoccerPos[];
@@ -23,13 +25,14 @@ export interface SoccerPlayer {
 
 export type SoccerPos = 'GK' | 'CB' | 'FB' | 'DM' | 'CM' | 'AM' | 'W' | 'ST';
 
-/** A starting eleven in a 4-3-3: the keeper, the back four (LB LCB RCB RB), three in midfield
- * (LCM, the holder, RCM) and three up front (LW ST RW). */
+/** All modes expose the same eleven for overalls, shootouts and set pieces.
+ * A complete Ultimate Team XI additionally carries the chosen tactical slots. */
 export interface Squad {
   name: string;
   abbr: string;
   c1: string;
   c2: string;
+  shape?: { formation: Formation; slots: Record<string, SoccerPlayer> };
   gk: SoccerPlayer;
   def: [SoccerPlayer, SoccerPlayer, SoccerPlayer, SoccerPlayer];
   mid: [SoccerPlayer, SoccerPlayer, SoccerPlayer];
@@ -68,7 +71,7 @@ export interface Body {
   side: 'A' | 'D';
   role: Role;
   p: SoccerPlayer;
-  /** formation slot (LW ST RW LCM CM RCM LB LCB RCB RB GK) */
+  /** Tactical slot in open play, duty at a set piece. */
   slot: string;
   x: number;
   y: number;
@@ -87,8 +90,11 @@ export interface Body {
   stunUntil: number;
   /** next tackle he may try */
   tackleReady: number;
-  /** an attacker's run in behind: where to, and when it was started */
+  /** an attacker's run into space and when to check back if the pass never comes */
   run: Pt | null;
+  runUntil?: number;
+  /** distance carried under control, for the stride of the dribble */
+  carried?: number;
   /** a tackle he's gathering for (Infinity: none) */
   commit: number;
   /** his one try at the ball in flight: -1 not yet, 0 missed it, 1 used on a shot */
@@ -121,17 +127,32 @@ export interface Ball {
   last: number | null;
   /** what it is doing in flight; `bounces`: how often it has bounced since (a shot or parry that has
    * bounced twice is a loose ball again: engine.ts deadShot) */
-  flight: null | { kind: PassKind | 'shot' | 'cross' | 'parry' | 'clear' | 'throw'; from: number; to: number | null; at: number; bounces?: number };
+  flight: null | {
+    kind: PassKind | 'shot' | 'cross' | 'parry' | 'clear' | 'throw';
+    from: number;
+    to: number | null;
+    at: number;
+    bounces?: number;
+    /** A long dribble touch. Still a free ball the back line can win. */
+    push?: { meetAt: number };
+    /** Where to meet this pass on the run. Still a real flight that defenders can cut out. */
+    lead?: Pt & { at: number; h: number; v: number };
+  };
 }
 
 /** SHOOT held: the power meter. top is where the green slice sits (seconds after the press). */
 export interface Meter {
+  /** A receiver can be beaten to the pass. Never transfer the charge to another player. */
+  by: number;
+  flightAt?: number;
   t0: number;
   top: number;
   /** half-width of the green, seconds */
   green: number;
   /** a first-time shot or header on an arriving ball */
   first: boolean;
+  /** A long strike started by a deliberate upward pitch gesture. */
+  driven?: boolean;
   /** aim assist's target while SHOOT is held (aim space: x -1..1 across, y -1 low..1 high) */
   assist?: Pt;
   /** the person's aim while SHOOT is held (the drag on SHOOT; null: assist) */
@@ -146,6 +167,7 @@ export interface ShotInfo {
   off: number;
   power: number;
   speed: number;
+  driven?: boolean;
   /** the aimed point in the goal mouth (x across, h up) */
   aim: { x: number; h: number };
   /** where it actually crosses the goal line (x, h), when it gets there */
@@ -195,7 +217,21 @@ export interface Attack {
   /** a shot waiting to be struck: the leg swings, the ball goes at `at` */
   strike: null | { at: number; by: number; vx: number; vy: number; vh: number; curl: number; dip: number; info: ShotInfo };
   /** a pass waiting to be struck */
-  kick: null | { at: number; by: number; to: number | null; kind: PassKind | 'cross' | 'throw'; vx: number; vy: number; vh: number; curl: number; /** a person's lofted through ball (THRU held; render only) */ loftedThrough?: true };
+  kick: null | {
+    at: number;
+    by: number;
+    to: number | null;
+    kind: PassKind | 'cross' | 'throw';
+    vx: number;
+    vy: number;
+    vh: number;
+    curl: number;
+    lead?: Pt;
+    /** Lock a person's sprint-pass intent at release, before the kicking animation. */
+    exchange?: boolean;
+    /** A person's lofted through ball (THRU held, render only). */
+    loftedThrough?: true;
+  };
   /** the free ball's predicted path (a point every 1/30 s), for runs onto it and the keeper */
   path: { t: number; x: number; y: number; h: number; v: number }[] | null;
   /** when that path starts (attack time) */
@@ -207,16 +243,46 @@ export interface Attack {
   /** the keeper's read of a shot: when he goes, from where, to where */
   gkPlan: null | { react: number; x0: number; tx: number; th: number; at: number; y0?: number; ty?: number };
   /** a first-time hit let go before the ball arrived */
-  first: null | { off: number; greened: boolean; power: number; aim: Pt | null; green: number };
+  first: null | { by: number; flightAt: number; off: number; greened: boolean; power: number; aim: Pt | null; green: number };
   /** the set-piece taker */
   taker: number | null;
   /** who struck the last shot */
   shotBy: number | null;
   /** the last release of SHOOT, for the meter's read-out after the strike */
   release?: { at: number; off: number; green: number; top: number };
-  /** a pass the person played: the stick's way when it went (the receiver runs onto the ball until
-   * the stick moves off it) */
+  /** The last manual pass direction. A new thumb direction prepares the receiver's first touch. */
   passStick?: Pt | null;
+  /** A pass queued for this receiver on this flight only, in attack seconds. */
+  oneTouch?: {
+    by: number;
+    flightAt: number;
+    expires: number;
+    kind: PassKind | 'loftedThrough';
+    dir: Pt | null;
+    target?: number;
+  };
+  /** The last defensive read. The marker and cover hold their jobs between decisions. */
+  press?: { by: number; until: number; close: number; cover: number; x: number; y: number; vx: number; vy: number; at: number };
+  /** Next look for an off-ball runner. */
+  scanAt?: number;
+  /** Short planted change of direction, with a stamina cost and a recovery beat. */
+  cut?: { at: number; by: number; side: 1 | -1 };
+  /** Sideways flick just before a low pass arrives. Only the named player on this flight can use it. */
+  touchCut?: { by: number; flightAt: number; expires: number; side: 1 | -1 };
+  cutReady?: number;
+  /** A manual race onto a single loose ball or rebound. */
+  chase?: { flightAt: number; until: number; stick: Pt };
+  callReady?: number;
+  /** Man requested by a swipe or give-and-go. A directionless THRU looks for him first. */
+  called?: number;
+  /** Solo defense only, written for one 60 Hz tick. The opponent still owns ctrl. */
+  defense?: {
+    id: number;
+    /** Field direction and strength up to 1. A standing block has zero velocity. */
+    run?: Pt;
+    action?: 'tackle' | 'block' | 'clear';
+    wallJump?: boolean;
+  };
   /** a penalty's keeper told which way to go (a person keeping in a shootout): -1 left, 0 stay, 1 right */
   guess?: number;
   /** restarts earned in this attack (R-2: a corner off a defender or a parry, a quick throw-in), at

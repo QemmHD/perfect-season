@@ -88,6 +88,8 @@ export interface Match {
   defIQ: number;
   /** the scenarios, stoppage time's last */
   deal: Scenario[];
+  /** Local practice has ten equal reps, no extra stoppage-time deal. */
+  practice?: boolean;
   /** attacks played */
   i: number;
   ends: MatchEnd[];
@@ -114,8 +116,8 @@ export function newMatch(us: Squad, them: Squad, seed: string, attacks = ATTACKS
 }
 
 /** Attacks in all, stoppage time included. */
-export const totalOf = (m: Match) => m.attacks + STOPPAGE;
-export const isStoppage = (m: Match, i = m.i) => i >= m.attacks;
+export const totalOf = (m: Match) => m.attacks + (m.practice ? 0 : STOPPAGE);
+export const isStoppage = (m: Match, i = m.i) => !m.practice && i >= m.attacks;
 /** which half attack i is in (1, 2; stoppage time is the second half's) */
 export const halfOf = (m: Match, i = m.i) => (i < Math.ceil(m.attacks / 2) ? 1 : 2);
 /** the match minute an attack starts at, for the scoreboard */

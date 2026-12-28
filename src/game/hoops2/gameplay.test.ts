@@ -1,7 +1,7 @@
 // Implemented by Codex: regression cases for the execution problems reported by the owner.
 import { describe, expect, it } from 'vitest';
 import { rng } from '../../engine/rng';
-import { callPlay, cancelShoot, jumpRebound, pressShoot, releaseShoot, crossover, dist, greenWindow, newPossession, releaseProbability, RIM, spin, step, stepback } from './engine';
+import { contestOf, isThree, releaseTempo, callPlay, cancelShoot, jumpRebound, pressShoot, releaseShoot, crossover, dist, greenWindow, newPossession, releaseProbability, RIM, spin, step, stepback } from './engine';
 import type { Hooper } from './types';
 const player = (id: number): Hooper => ({
   id: 'test-' + id,
@@ -283,5 +283,138 @@ describe('physical NBA possessions', () => {
     expect(p.rotation?.rotator).not.toBe(p.rotation?.helper);
     expect(p.rotation?.rotator).not.toBe(5);
     expect(p.bodies[p.rotation!.helper!].mark).toBe(p.rotation?.cover);
+  });
+});
+
+describe('Astra defender footwork', () => {
+  const setup = (gap: number) => {
+    const p = possession(), h = p.bodies[0], d = p.bodies[5];
+    p.scheme = 'man';
+    Object.assign(h, { cx: RIM.cx - 24, cz: 0 });
+    Object.assign(d, { cx: h.cx + gap, cz: 0, mark: h.idx });
+    for (const b of p.bodies) if (b !== h && b !== d) b.cz = b.idx % 2 ? -23 : 23;
+    return { p, d, h };
+  };
+  it('lets a set defender rise, and keeps his momentum after the ball leaves the hand', () => {
+    const { p, d } = setup(3);
+    d.vz = 4;
+    pressShoot(p);
+    expect(d.h).toBeGreaterThan(0);
+    const release = d.vz;
+    releaseShoot(p);
+    for (let i = 0; i < 8; i++) step(p, 1 / 60, null);
+    expect(d.vz).toBeGreaterThan(0.9 * release);
+    expect(d.vz).toBeLessThan(release);
+  });
+  it('leaves the help defender, a trailing defender and a defender running away on their feet', () => {
+    for (const gap of [6, -1.2, 2.8]) {
+      const { p, d } = setup(gap);
+      if (gap === 2.8) d.vx = 9;
+      pressShoot(p);
+      expect(d.h).toBe(0);
+    }
+  });
+  it('crowds a dangerous perimeter shooter more than a non-shooter against the same scheme', () => {
+    const cushion = (thr: number) => {
+      const { p, d, h } = setup(4);
+      h.p.thr = thr;
+      p.scheme = 'sag';
+      for (let i = 0; i < 33; i++) step(p, 1 / 60, null);
+      return dist(h, d);
+    };
+    expect(cushion(50) - cushion(97)).toBeGreaterThan(0.6);
+  });
+  it('keeps dribble phase continuous as stick speed changes', () => {
+    const {p, h} = setup(7);
+    for (let i = 0; i < 60; i++) {
+      const beat = h.bounce ?? 0;
+      step(p, 1 / 60, { cx: 0, cz: i < 25 ? 1 : -0.75 });
+      if (p.end || h.act !== 'dribble') break;
+      const delta = ((h.bounce ?? 0) + 1 - beat) % 1;
+      expect(delta).toBeGreaterThan(0.025);
+      expect(delta).toBeLessThan(0.062);
+    }
+    expect(p.t).toBeGreaterThan(0.65);
+  });
+});
+
+
+describe('Astra player tendencies', () => {
+  it('uses the same individual timing for the meter and pose, with distinct catch and pull-up loads', () => {
+    const quick = { ...player(0), ht: 74, wt: 183, thr: 98, hnd: 98 };
+    const big = { ...player(4), ht: 86, wt: 273, thr: 65, hnd: 55 };
+    for (const style of ['catch', 'set', 'pullup'] as const) {
+      expect(releaseTempo(quick, style)).toBeLessThan(releaseTempo(big, style));
+    }
+    expect(releaseTempo(big, 'catch')).toBeLessThan(releaseTempo(big, 'set'));
+    for (const rating of [quick, big]) {
+      const q = possession();
+      const b = q.bodies[0];
+      b.p = rating;
+      pressShoot(q);
+      expect(q.meter!.top).toBe(releaseTempo(rating, 'set'));
+      expect(q.meter!.top * b.shotTempo!).toBeCloseTo(0.52, 9);
+      q.t = q.meter!.top;
+      releaseShoot(q);
+      expect(q.lastShot!.greened).toBe(true);
+    }
+  });
+
+  it('respects contact in the paint and the actual jump on a closeout', () => {
+    const p = possession(), s = p.bodies[0], d = p.bodies[5];
+    for (const o of p.bodies.slice(6)) Object.assign(o, { cx: 0, cz: 22 });
+    Object.assign(s.p, { str: 75, vrt: 75 });
+    Object.assign(d.p, { prd: 75, ind: 75 });
+    const grade = (feet: number, gap: number, strength: number, vertical: number, height: number) => {
+      Object.assign(s, { cx: RIM.cx - feet, cz: 0 });
+      Object.assign(d, { cx: s.cx + gap, cz: 0, h: height });
+      Object.assign(d.p, { str: strength, vrt: vertical });
+      return contestOf(p, s);
+    };
+    expect(grade(5, 1.7, 75, 75, 0)).toBe('heavy');
+    expect(grade(5, 1.7, 95, 75, 0)).toBe('smothered');
+    expect(grade(24, 1.7, 95, 75, 0)).toBe('heavy');
+    expect(grade(24, 3.4, 75, 95, 0)).toBe('light');
+    expect(grade(24, 3.4, 75, 75, 1.6)).toBe('light');
+    expect(grade(24, 3.4, 75, 95, 1.6)).toBe('heavy');
+    d.baitedAt = p.t;
+    expect(grade(24, 3.4, 75, 95, 1.6)).toBe('open');
+  });
+
+  it('uses interior defense around the rim and perimeter defense in space', () => {
+    const p = possession();
+    const s = p.bodies[0], d = p.bodies[5];
+    for (const other of p.bodies.slice(6)) Object.assign(other, { cx: 0, cz: 22 });
+    function grade(range: number, ind: number, prd: number) {
+      Object.assign(s, { cx: RIM.cx - range, cz: 0 });
+      Object.assign(d, { cx: s.cx + 2.5, cz: 0 });
+      Object.assign(d.p, { ind, prd });
+      return contestOf(p, s);
+    }
+    expect(grade(5, 99, 50)).toBe('heavy');
+    expect(grade(5, 50, 99)).toBe('light');
+    expect(grade(24, 99, 50)).toBe('light');
+    expect(grade(24, 50, 99)).toBe('heavy');
+  });
+
+  it('uses the screener’s real scoring tools to pop outside the arc or roll to the cup', () => {
+    for (const pop of [true, false]) {
+      const offense = [0,1,2,3,4].map(player);
+      for (const big of offense.slice(3)) Object.assign(big, pop ? { thr: 91, sdk: 76 } : { thr: 62, sdk: 95 });
+      const p = newPossession(offense, [5,6,7,8,9].map(player), [], rng(72));
+      p.scheme = 'man';
+      for (const b of p.bodies.slice(3,5)) expect(isThree(b.home)).toBe(pop);
+      expect(callPlay(p, 'screen')).toBe(true);
+      for (const d of p.bodies.slice(5)) Object.assign(d, { cx: 40, cz: 22, stunUntil: 10 });
+      const c = p.playCall!;
+      for (let i=0; i<370 && !p.end && !c.rolling; i++) step(p, 1/60, null);
+      expect(c.rolling).toBe(true);
+      expect(!!c.pop).toBe(pop);
+      if (c.pop) {
+        expect(isThree(c.pop)).toBe(true);
+        expect(dist(p.bodies[0], c.pop)).toBeGreaterThan(7);
+      }
+      expect(p.events).toContain((pop ? 'pop:' : 'cut:') + c.actor);
+    }
   });
 });

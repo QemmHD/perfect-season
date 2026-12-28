@@ -6,6 +6,7 @@ import { CarryGate } from './controls';
 import { afterPlay, newGame, startPlay } from './drive';
 import { lineUp, snap, step } from './engine';
 import { depth } from './squad';
+import { gapRead } from './overlay';
 import type { Defense, Offense, RunPlay } from './types';
 const player = (pos: string, slot: string) => depth(pos, 0.5, 'rushing-regression', slot);
 function teams() {
@@ -304,5 +305,35 @@ describe('the momentum carry after a catch', () => {
       }
     }
     expect(carrierSteps).toBeGreaterThan(500);
+  });
+});
+
+describe('Astra lane reads and planted cuts', () => {
+  it('turns a lateral run upfield without a dead step or skating sideways', () => {
+    const p = play('outside');
+    p.phase = 'run';
+    p.carrier = p.rb;
+    Object.assign(p.rb, { x: 22, y: 39, vx: 7, vy: 0 });
+    for (const d of p.bodies.filter((b) => b.side === 'D')) d.stunUntil = Infinity;
+    step(p, 1 / 60, {x: 0, y: 1});
+    expect(p.rb.vy).toBeGreaterThan(0.25);
+    for (let i = 0; i < 21; i++) step(p, 1 / 60, {x: 0, y: 1});
+    expect(Math.abs(p.rb.vx)).toBeLessThan(0.05);
+    expect(p.rb.vy).toBeGreaterThan(5);
+    expect(p.rb.x).toBeLessThan(23.25);
+  });
+  it('lets a back with vision read a closing gap first, without reading future rolls', () => {
+    const p = play('power');
+    p.rb.p.a.BCV = 99;
+    p.t = 0.33;
+    const d = p.bodies.find(b => b.side === 'D')!;
+    Object.assign(d, { x: p.hole, y: p.los + 0.6, stunUntil: 0, heldUntil: 0 });
+    expect(gapRead(p)).toBe('closing');
+    p.rb.p.a.BCV = 45;
+    expect(gapRead(p)).toBe('unread');
+    p.t = 0.8;
+    expect(gapRead(p)).toBe('closing');
+    for (const b of p.bodies) if (b.side === 'D') b.heldUntil = 2;
+    expect(gapRead(p)).toBe('clear');
   });
 });

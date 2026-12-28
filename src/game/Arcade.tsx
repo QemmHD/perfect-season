@@ -1,10 +1,16 @@
 // A head to head played out: after the draft each side plays its own offense against the other's
 // defense, on its own phone, at the same time. Your progress goes to the other phone over the
-// match channel; theirs comes back the same way (against the AI, its drives are played by the
-// autopilot and shown as you finish yours). The higher score wins; a tie goes to the better team.
-import { defenseDifficulty } from './difficulty';
-import React, { type ForwardedRef, forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { pick } from '../engine/sport';
+// match channel. In solo Ultimate Team you can also defend every opposing attack in sequence.
+// A coach can finish defense. Soccer breaks ties on penalties.
+import { defenseDifficulty, hoopsDefense, rivalHoopsDefense } from './difficulty';
+import { MatchSurface } from './pixel/surface';
+import React, { type ForwardedRef, forwardRef, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { pick, SPORT } from '../engine/sport';
+import { loadPrefs } from './hud/prefs';
+import { footballStop } from './football2/stop';
+import { hoopsStop } from './hoops2/stop';
+import { DefenseTurn } from './stops/DefenseTurn';
+import { advanceStop, canDefend, coachFrom, emptyStops, stopPoints, type HandOff, type Turn } from './stops/series';
 import { loadSoccerGame, type SoccerGame } from '../soccer-lazy';
 import type { Squad } from './soccer2/types';
 import type { CardForPitch } from './soccer2/arcade';
@@ -14,6 +20,7 @@ import { type Attrs, loadAttrs } from './attrs';
 import { aiDrives2, aiDrivesOf, Football2 } from './football2/Football2';
 import { awarded, canForfeit, forfeitedBy, type RivalLive, settleInputs, wireOf } from './progress';
 import { WaitLine } from './Wait';
+import { useMatchWait } from './useMatchWait';
 import { DRIVES } from './football2/drive';
 import { offenseOf } from './football2/squad';
 import { POSSESSIONS } from './hoops2/game';
@@ -64,11 +71,6 @@ function finishedFrom(played: Progress, k: number, sim: Progress): Progress {
 
 /** How sharp the AI plays its drives, by its level. */
 export const AI_SKILL: Record<BotLevel, number> = { rookie: 0.45, pro: 0.68, legend: 0.88 };
-
-/** the other phone silent this long (after the match channel calls it gone): the AI finishes for it */
-const GONE_MS = 25000;
-/** you're done and the other phone is connected but hasn't run a play in this long: the AI finishes for it */
-const STALL_MS = 60000;
 
 export function arcadeAvailable(): boolean {
   return true;
@@ -121,6 +123,7 @@ export const Arcade = forwardRef(function Arcade({
   rivalGone,
   tookMe,
   autoplay,
+  twoWay = false,
   manualOnly = false,
   kits,
   soccerFavs,
@@ -128,6 +131,8 @@ export const Arcade = forwardRef(function Arcade({
   hold = false,
   onProgress,
   onTakeover,
+  connection,
+  onAbandon,
   onFinish,
   onQuit,
   quitText,
@@ -155,6 +160,8 @@ export const Arcade = forwardRef(function Arcade({
   autoplay?: boolean;
   /** Solo challenges can require an actual played match instead of the instant sim. */
   manualOnly?: boolean;
+  /** Offer playable defense for solo Ultimate Team. Other hosts and online keep their own rules. */
+  twoWay?: boolean;
   /** what each side wears, and the court or the end zones */
   kits?: Kits;
   /** soccer: each side's favorite club (their colors are the kits) */
@@ -166,6 +173,9 @@ export const Arcade = forwardRef(function Arcade({
   onProgress: (p: Progress) => void;
   /** this phone let the AI finish the rival's drives from drive `k` on: tell the other phone */
   onTakeover: (k: number) => void;
+  /** Local connection health, and confirmed loss after a missing online final. Neither goes on the wire. */
+  connection?: () => boolean;
+  onAbandon?: () => void;
   /** `pens`: soccer, a level match settled on penalties; `forfeit`: who forfeited ('us': this phone quit or forfeited, a loss whatever the score) */
   onFinish: (us: Progress, them: Progress, how: 'played' | 'sim', took: { them: boolean; us: boolean }, pens?: Pens, forfeit?: 'us' | 'them') => void;
   /** a solo match quit from the pause sheet (ut contract B / nfl C4), with what was played and the AI's: the host decides what leaving means */
@@ -176,6 +186,8 @@ export const Arcade = forwardRef(function Arcade({
   onFeedback?: (key: 'sound' | 'haptics', on: boolean) => void;
 }, ref: ForwardedRef<ArcadeHandle>) {
   const defenseIQ = defenseDifficulty(online, botLevel, aiDefense);
+  const rivalIQ = rivalHoopsDefense(online, defenseIQ);
+  const hoopsIQ = hoopsDefense(online, defenseIQ);
   // the match being played: the first, or a rematch in the held arena (its seed and rival)
   const [round, setRound] = useState({ n: 0, at: 0, seed: firstSeed, rivalName: firstRivalName, rivalLineup: firstRivalLineup, teams: firstTeams });
   // the first match follows the host's props as before; a rematch plays what rematch() was given
@@ -198,7 +210,9 @@ export const Arcade = forwardRef(function Arcade({
         // soccer plays from the lines themselves: no attribute file to wait for
         setAttrs(() => () => null);
       }).catch((e) => live && setLoadErr({ e }));
-    // NFL in Ultimate Team: the teams arrive rated, so the attribute file isn't fetched (nfl-3)
+    // Both teams arrive rated in Ultimate Team. Draft data is only needed
+    // when at least one side is built here, e.g. an offline Draft opponent.
+    else if (!FOOTBALL && teams?.five && teams.rivalFive) setAttrs(() => () => null);
     else if (FOOTBALL && teams?.offense && teams.rivalDefense && teams.rivalOffense && teams.defense) setAttrs(() => () => null);
     else loadAttrs(true).then((f) => live && setAttrs(() => f)).catch((e) => live && setLoadErr({ e }));
     return () => {
@@ -227,10 +241,10 @@ export const Arcade = forwardRef(function Arcade({
     if (teams) {
       const t = teams;
       if (FOOTBALL) return rival ? aiDrivesOf(t.rivalOffense!, t.defense!, s, skill, DRIVES, defenseIQ) : aiDrivesOf(t.offense!, t.rivalDefense!, s, skill, DRIVES, defenseIQ);
-      return rival ? aiPossessionsOf(t.rivalFive!, t.five!, s, skill, POSSESSIONS, t.rivalBench, defenseIQ) : aiPossessionsOf(t.five!, t.rivalFive!, s, skill, POSSESSIONS, t.bench, defenseIQ);
+      return rival ? aiPossessionsOf(t.rivalFive!, t.five!, s, skill, POSSESSIONS, t.rivalBench, rivalIQ) : aiPossessionsOf(t.five!, t.rivalFive!, s, skill, POSSESSIONS, t.bench, hoopsIQ);
     }
     const [off, def] = rival ? [rivalLineup!, lineup!] : [lineup!, rivalLineup!];
-    return FOOTBALL ? aiDrives2(off, def, s, skill, a, DRIVES, defenseIQ) : aiPossessions2(off, def, s, skill, a, POSSESSIONS, defenseIQ);
+    return FOOTBALL ? aiDrives2(off, def, s, skill, a, DRIVES, defenseIQ) : aiPossessions2(off, def, s, skill, a, POSSESSIONS, rival ? rivalIQ : hoopsIQ);
   };
   const firstAi = useMemo(() => (!online && attrs ? aiPlay(true, firstSeed, aiSkill ?? AI_SKILL[botLevel], attrs) : null), [attrs]);
   // a rematch's AI side is worked out just after its curtain is up, so the curtain shows at once
@@ -242,50 +256,45 @@ export const Arcade = forwardRef(function Arcade({
     // basketball: a possession per task, so the curtain and the tip-off never wait on it
     if (!FOOTBALL && !SOCCER) {
       const [off, def, sub] = teams ? [teams.rivalFive!, teams.five!, teams.rivalBench ?? []] : [fiveOf(rivalLineup!, attrs), fiveOf(lineup!, attrs), []];
-      return aiPossessionsLater(off, def, seed, skill, POSSESSIONS, sub, defenseIQ, (p) => setLaterAi({ n, p }));
+      return aiPossessionsLater(off, def, seed, skill, POSSESSIONS, sub, rivalIQ, (p) => setLaterAi({ n, p }));
     }
     const t = window.setTimeout(() => setLaterAi({ n, p: aiPlay(true, seed, skill, attrs) }), 30);
     return () => clearTimeout(t);
   }, [round.n, attrs]);
-  const ai = round.n === 0 ? firstAi : laterAi?.n === round.n ? laterAi.p : null;
+  // Codex (OpenAI) · the coach remains on the original seeded schedule. Only
+  // outcomes actually defended in a solo game supersede that schedule.
+  const baseAi = round.n === 0 ? firstAi : laterAi?.n === round.n ? laterAi.p : null;
+  const [interactive, setInteractive] = useState(() =>
+    twoWay && !!firstTeams && !hold && !online && !autoplay && !loadPrefs().autoDefend?.[SPORT]);
+  const [defended, setDefended] = useState(emptyStops);
+  const [coached, setCoached] = useState<Progress | null>(null);
+  const [turn, setTurn] = useState<Turn | null>(null);
+  const defensiveSurface = useMemo(() => new MatchSurface(), [round.n]);
+  const series = useRef({});
+  const busy = useRef(false);
+  const continuation = useRef<(() => void) | null>(null);
+  const ai = interactive ? defended : coached ?? baseAi;
+  // The attack can finish while its last replay and the final defense are pending.
+  // Never allow that partial result to settle a league fixture or start a shootout.
+  const settledAi = interactive && (!defended.done || turn) ? null : ai;
 
   // Online, the AI can finish the other side's drives: when that phone goes quiet, or when you're
   // done and it stops playing. Both phones work it out the same way (same seed, same drives played
   // up to there), so they agree on the score: the phone that gives up says from which drive on.
   const [takeover, setTakeover] = useState<Progress | null>(null);
-  const goneSince = useRef<number | null>(null);
-  const [doneAt, setDoneAt] = useState<number | null>(null);
-  const [lastMove, setLastMove] = useState(() => Date.now());
-  useEffect(() => setLastMove(Date.now()), [rivalLive?.plays, rivalLive?.drive]);
-  useEffect(() => {
-    if (mine?.done && doneAt === null) setDoneAt(Date.now());
-  }, [mine?.done]);
+  const sent = useRef(false);
   const takeOver = () => {
-    if (!attrs) return;
+    if (!attrs || sent.current || tookMe !== null || rivalLive?.done || takeover) return;
     const known = rivalLive ?? { score: 0, drive: 0, done: false, ends: [] };
     const k = known.ends.length;
     setTakeover(finishedFrom(known, k, aiPlay(true, seed + ':takeover', (online ? AI_SKILL.legend : AI_SKILL[botLevel]), attrs)));
     onTakeover(k);
   };
-  // the deadline for a rival who's connected but not playing, once you're done (one who hasn't
-  // kicked off yet gets longer: they may be reading the rules)
-  const stallAt = online && doneAt !== null ? Math.max(doneAt, lastMove) + (rivalLive ? STALL_MS : 2 * STALL_MS) : null;
-  const cantTake = !online || !attrs || !!takeover || !!rivalLive?.done || tookMe !== null;
-  useEffect(() => {
-    if (cantTake) return;
-    if (!rivalGone) {
-      goneSince.current = null;
-      return;
-    }
-    goneSince.current ??= Date.now();
-    const t = window.setTimeout(takeOver, Math.max(0, GONE_MS - (Date.now() - goneSince.current)));
-    return () => clearTimeout(t);
-  }, [rivalGone, cantTake]);
-  useEffect(() => {
-    if (cantTake || stallAt === null) return;
-    const t = window.setTimeout(takeOver, Math.max(0, stallAt - Date.now()));
-    return () => clearTimeout(t);
-  }, [stallAt, cantTake]);
+  const wait = useMatchWait(
+    online && !!attrs && !takeover && !rivalLive?.done && !mine?.forfeit,
+    { done: !!mine?.done, taken: tookMe !== null, gone: rivalGone, rival: rivalLive },
+    connection ?? (() => true), takeOver,
+  );
 
   // the other phone gave up on this one: the AI finished your drives from where it last heard you
   const taken: Progress | null = useMemo(() => {
@@ -299,13 +308,19 @@ export const Arcade = forwardRef(function Arcade({
     if (online) {
       const r = takeover ?? rivalLive;
       const base = r ? { name: rivalName, score: r.score, drive: r.drive, done: r.done } : { name: rivalName, score: 0, drive: 0, done: false };
-      return { ...base, deadline: base.done ? null : stallAt };
+      if (base.done) return base;
+      return { ...base, deadline: wait.deadline, reconnecting: wait.reconnecting,
+        onAbandon: wait.canLeave && onAbandon ? () => {
+          if (sent.current) return;
+          sent.current = true;
+          onAbandon();
+        } : undefined };
     }
     if (!ai) return null;
     // the AI's come in as you finish yours, all of them once you're done
-    const n = mine?.done ? TOTAL : (mine?.drive ?? 0);
+    const n = interactive ? ai.drive : mine?.done ? TOTAL : (mine?.drive ?? 0);
     return { name: rivalName, score: pointsThrough(ai, n), drive: n, done: n >= TOTAL };
-  }, [online, rivalLive, takeover, ai, mine, stallAt]);
+  }, [online, rivalLive, takeover, ai, mine, wait, onAbandon, interactive, rivalName]);
 
   // soccer's online forfeit (soccer-2; merge: nba-7's forfeit block does the same for every sport):
   // a side that forfeits sends its attacks padded with 'FF' and done, and the match ends on both phones
@@ -314,7 +329,6 @@ export const Arcade = forwardRef(function Arcade({
   useEffect(() => {
     if (rivalFF && !forfeit) setForfeit('them');
   }, [rivalFF]);
-  const sent = useRef(false);
   const how = useRef<'played' | 'sim'>('played');
   // soccer: a level match goes to penalties. Online, sims and taken-over games use the shootout both
   // phones work out the same way (the host's eleven kicks first); a match played against the AI has
@@ -322,7 +336,7 @@ export const Arcade = forwardRef(function Arcade({
   const [pens, setPens] = useState<Pens | null>(null);
   // the forfeit is read in this render (not from the state the effect above sets a commit later), so
   // the phone that finished first and is waiting settles a rival forfeit as one (soccer-2 re-review)
-  const { ff, us, them, level, final } = settleInputs({ mine, rivalLive, forfeit, watchFF: SOCCER && online, online, taken, takeover, ai, soccer: SOCCER, pens });
+  const { ff, us, them, level, final } = settleInputs({ mine, rivalLive, forfeit, watchFF: SOCCER && online, online, taken, takeover, ai: settledAi, soccer: SOCCER, pens });
   const agreed = useMemo(() => (SOCCER && sg && squads ? sg.agreedShootout(squads.us, squads.them, seed, online ? host : true) : null), [sg, squads]);
   const onPitch = !taken && how.current === 'played';
   useEffect(() => {
@@ -335,8 +349,10 @@ export const Arcade = forwardRef(function Arcade({
     sent.current = true;
     // a forfeit decides the match, whatever the score (soccer-2 fix): football's rule, 3-0 to the side left standing
     const [u, t] = final;
+    // Local-only debrief metadata is added after settlement, never sent on the wire.
+    const result = defended.drive ? { ...u, defended: defended.drive } : u;
     // the held arena reports at the whistle (its sheet comes up over the dimmed court)
-    window.setTimeout(() => onFinish(u, t, how.current, { them: !!takeover, us: !!taken }, level && pens ? pens : undefined, ff ?? undefined), hold ? 0 : level ? 2600 : 1600);
+    window.setTimeout(() => onFinish(result, t, how.current, { them: !!takeover, us: !!taken }, level && pens ? pens : undefined, ff ?? undefined), hold ? 0 : level ? 2600 : 1600);
   }, [us, them, pens, ff]);
 
   useImperativeHandle(
@@ -417,10 +433,79 @@ export const Arcade = forwardRef(function Arcade({
     if (!attrs || manualOnly) return;
     sfx.click();
     how.current = 'sim';
+    setInteractive(false);
     progress(aiPlay(false, seed + ':sim', 0.6, attrs));
     setStage('play');
   };
 
+  const defend: HandOff | undefined = interactive ? (played, resume) => {
+    if (sent.current || busy.current || !baseAi || !canDefend(defended, played, TOTAL)) return false;
+    busy.current = true;
+    setTurn({ played, resume });
+    return true;
+  } : undefined;
+  function endTurn(mark: string | null) {
+    if (!turn || !baseAi || sent.current || continuation.current) return;
+    if (mark === null || stopPoints(POINTS, mark) === null) {
+      setCoached(coachFrom(defended, baseAi, TOTAL, POINTS));
+      setInteractive(false);
+    } else setDefended(advanceStop(defended, mark, TOTAL, POINTS));
+    continuation.current = turn.resume;
+    setTurn(null);
+  }
+  useLayoutEffect(() => {
+    // Soccer reads the updated score from its rival ref when deciding on penalties.
+    if (turn || !continuation.current) return;
+    const resume = continuation.current;
+    continuation.current = null;
+    busy.current = false;
+    resume();
+  }, [turn]);
+  const defenseScreen = turn && teams ? (
+    <DefenseTurn surface={defensiveSurface}
+      key={'defense-' + defended.drive}
+      index={defended.drive}
+      total={TOTAL}
+      mine={turn.played.score}
+      rival={defended.score}
+      rivalName={rivalName}
+      create={() => {
+        const shared = { seed, index: defended.drive, skill: aiSkill ?? AI_SKILL[botLevel], defIQ: defenseIQ };
+        if (SOCCER) return sg!.soccerStop({
+          ...shared, us: squads!.us, them: squads!.them,
+          kits: sg!.soccerKitsFor(soccerFavs?.mine ?? null, soccerFavs?.theirs ?? null),
+        });
+        const k = kits ?? kitsFor(null, null, SPORT);
+        if (FOOTBALL) return footballStop({
+          ...shared, offense: teams.rivalOffense!, defense: teams.defense!, series: series.current,
+          ourKit: k.mine as FootballKit, theirKit: k.theirs as FootballKit, field: k.field,
+        });
+        return hoopsStop({
+          ...shared, defIQ: rivalIQ, five: teams.rivalFive!, bench: teams.rivalBench,
+          defense: teams.five!, series: series.current, ourKit: k.mine as BasketballKit,
+          theirKit: k.theirs as BasketballKit, court: k.court,
+        });
+      }}
+      points={mark => stopPoints(POINTS, mark)}
+      finish={endTurn}
+      quit={() => { if (SOCCER) quitNow(turn.played); else quit(); }}
+    />
+  ) : null;
+
+  // A player returning to kickoff may already have a score. Don't invite them to play again.
+  if (taken) {
+    return (
+      <div className="arc-kick">
+        <span className="eyebrow">Connection interrupted</span>
+        <h1 className="disp num">{taken.score}</h1>
+        <p>
+          The AI finished your {UNIT}s from {UNIT} {Math.min(tookMe ?? 0, TOTAL - 1) + 1}. {taken.ends.join(' · ')}
+        </p>
+        <p className="arc-wait">{shown && !shown.done ? <WaitLine rival={shown} unit={UNIT} total={TOTAL} className="" /> : 'Final whistle…'}</p>
+        {pens && <p className="arc-wait">{'Level: ' + (pens.won ? 'won ' : 'lost ') + pens.us + '–' + pens.them + ' on penalties'}</p>}
+      </div>
+    );
+  }
   if (stage === 'kickoff' && SOCCER) {
     const xi = squads ? [...squads.us.fwd, ...squads.us.mid, ...squads.us.def, squads.us.gk].filter((p) => !p.id.startsWith('squad-')) : null;
     return (
@@ -431,7 +516,7 @@ export const Arcade = forwardRef(function Arcade({
           {/s$/i.test(rivalName) ? '’' : '’S'}
         </h1>
         <p>
-          {TOTAL - 1} attacks each and one in stoppage time, against {rivalName}’s {teams ? 'eleven' : 'drafted eleven'}, while they attack yours. Most goals wins; level goes to penalties.
+          {TOTAL - 1} attacks each and one in stoppage time. {interactive ? 'Take turns attacking and defending.' : 'Play against ' + rivalName + '’s eleven.'} A draw goes to penalties.
         </p>
         {xi && (
           <div className="arc-roster">
@@ -445,6 +530,7 @@ export const Arcade = forwardRef(function Arcade({
           </div>
         )}
         <div className="arc-how">
+          {interactive && <span>Two-way · After each {UNIT}, defend with the stick or let your coach take over.</span>}
           <span>Stick: run · SPRINT · PASS goes where you point (hold to cross) · THRU into a runner</span>
           <span>Hold SHOOT, drag it to aim (or let it pick the open side) · let go in the green</span>
         </div>
@@ -476,7 +562,7 @@ export const Arcade = forwardRef(function Arcade({
           {/s$/i.test(rivalName) ? '’' : '’S'} FIVE
         </h1>
         <p>
-          {TOTAL} possessions each on offense, {rivalName} guarding you with {teams ? 'their five' : 'the five they drafted'}, while they play theirs against yours. Most points wins; a tie goes to the better team.
+          {TOTAL} possessions each. {interactive ? 'Take turns attacking and defending.' : rivalName + ' guards you with ' + (teams ? 'their five.' : 'their drafted five.')} Most points wins. The stronger squad wins a tie.
         </p>
         {five && (
           <div className="arc-roster">
@@ -492,6 +578,7 @@ export const Arcade = forwardRef(function Arcade({
           </div>
         )}
         <div className="arc-how">
+          {interactive && <span>Two-way · After each {UNIT}, defend with the stick or let your coach take over.</span>}
           <span>Left thumb anywhere low: move · push past the ring to sprint</span>
           <span>Hold SHOOT, let go at the top · tap it: pump fake · swipe it: cross, step-back, spin</span>
           <span>PASS to the man you aim at, hold for a lob · CALL: screen, cut or ISO · pause top-left</span>
@@ -519,7 +606,7 @@ export const Arcade = forwardRef(function Arcade({
         <span className="eyebrow">{online ? 'Online · Legend defense' : 'Head to head · kickoff'}</span>
         <h1 className="disp">YOUR OFFENSE VS {rivalName.toUpperCase()}</h1>
         <p>
-          {TOTAL} drives each, starting wherever the kickoff leaves you. {rivalName} plays theirs against your defense at the same time. Most points wins; a tie goes to the better team.
+          {TOTAL} drives each. {interactive ? 'Take turns running the offense and defending.' : rivalName + ' plays against your defense.'} Most points wins. The stronger squad wins a tie.
         </p>
         {off && (
           <div className="arc-roster">
@@ -535,6 +622,7 @@ export const Arcade = forwardRef(function Arcade({
           </div>
         )}
         <div className="arc-how">
+          {interactive && <span>Two-way · After each {UNIT}, defend with the stick or let your coach take over.</span>}
           <span>Pass: tap a receiver’s name, or drag back on the right and let go</span>
           <span>Run: the left stick steers, past its ring to burst · JUKE, SPIN, POWER on the right</span>
         </div>
@@ -554,19 +642,6 @@ export const Arcade = forwardRef(function Arcade({
       </div>
     );
   }
-  if (taken) {
-    return (
-      <div className="arc-kick">
-        <span className="eyebrow">You were away too long</span>
-        <h1 className="disp num">{taken.score}</h1>
-        <p>
-          {rivalName}’s phone lost you, so the AI finished your {UNIT}s from {UNIT} {Math.min(tookMe ?? 0, TOTAL - 1) + 1}: {taken.ends.join(' · ')}
-        </p>
-        <p className="arc-wait">{shown && !shown.done ? <WaitLine rival={shown} unit={UNIT} total={TOTAL} className="" /> : 'Final whistle…'}</p>
-        {pens && <p className="arc-wait">{'Level: ' + (pens.won ? 'won ' : 'lost ') + pens.us + '–' + pens.them + ' on penalties'}</p>}
-      </div>
-    );
-  }
   if (how.current === 'sim' && mine) {
     return (
       <div className="arc-kick">
@@ -582,7 +657,8 @@ export const Arcade = forwardRef(function Arcade({
     if (!sg || !squads) return <div className="arc-kick"><p className="arc-wait">Walking out…</p></div>;
     const k = sg.soccerKitsFor(soccerFavs?.mine ?? null, soccerFavs?.theirs ?? null);
     return (
-      <sg.Soccer2
+      <><sg.Soccer2
+        onDefense={defend}
         key={round.n}
         us={squads.us}
         them={squads.them}
@@ -599,14 +675,14 @@ export const Arcade = forwardRef(function Arcade({
         onShootout={(r) => setPens({ us: r.us, them: r.them, won: r.winner === 'us' })}
         onQuit={!online && onQuit ? quitNow : undefined}
         onForfeit={online ? forfeitNow : undefined}
-      />
+      />{defenseScreen}</>
     );
   }
   if (!FOOTBALL) {
     const k = kits ?? kitsFor(null, null, 'nba');
-    return <Hoops2 lineup={lineup} rivalLineup={rivalLineup} five={teams?.five} rivalFive={teams?.rivalFive} bench={teams?.bench} rivalName={rivalName} seed={seed} defIQ={defenseIQ} rival={shown} ourKit={k.mine as BasketballKit} theirKit={k.theirs as BasketballKit} court={k.court} autoplayHook={autoplay} online={online} hold={hold && !online} round={round.n} roundAt={round.at} onQuit={online ? undefined : quit} onProgress={progress} onDone={progress} />;
+    return <><Hoops2 onDefense={defend} lineup={lineup} rivalLineup={rivalLineup} five={teams?.five} rivalFive={teams?.rivalFive} bench={teams?.bench} rivalName={rivalName} seed={seed} defIQ={hoopsIQ} rival={shown} ourKit={k.mine as BasketballKit} theirKit={k.theirs as BasketballKit} court={k.court} autoplayHook={autoplay} online={online} hold={hold && !online} round={round.n} roundAt={round.at} onQuit={online ? undefined : quit} onProgress={progress} onDone={progress} />{defenseScreen}</>;
   }
   const k = kits ?? kitsFor(null, null, 'nfl');
-  return <Football2 key={round.n} lineup={lineup} rivalLineup={rivalLineup} offense={teams?.offense} rivalDefense={teams?.rivalDefense} rivalName={rivalName} seed={seed} defIQ={defenseIQ} rival={shown} ourKit={k.mine as FootballKit} theirKit={k.theirs as FootballKit} field={k.field} autoplayHook={autoplay} onProgress={progress} onDone={progress}
-    online={online} quitText={quitText} onQuit={onQuit && !online ? (p) => { if (sent.current || !ai) return; sent.current = true; onQuit(...quitPair(p, ai)); } : undefined} feedback={feedback} onFeedback={onFeedback} />;
+  return <><Football2 onDefense={defend} key={round.n} lineup={lineup} rivalLineup={rivalLineup} offense={teams?.offense} rivalDefense={teams?.rivalDefense} rivalName={rivalName} seed={seed} defIQ={defenseIQ} rival={shown} ourKit={k.mine as FootballKit} theirKit={k.theirs as FootballKit} field={k.field} autoplayHook={autoplay} onProgress={progress} onDone={progress}
+    online={online} quitText={quitText} onQuit={onQuit && !online ? (p) => { if (sent.current || !ai) return; sent.current = true; onQuit(...quitPair(p, ai)); } : undefined} feedback={feedback} onFeedback={onFeedback} />{defenseScreen}</>;
 });

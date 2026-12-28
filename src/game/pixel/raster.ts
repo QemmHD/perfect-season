@@ -79,16 +79,19 @@ export function capsule(b: Buf, ox: number, oy: number, a: P2, c: P2, ra: number
     }
 }
 
-export function ball(b: Buf, ox: number, oy: number, c: P2, r: number, slotFor: (nx: number, ny: number, nz: number) => number, part: number, sx = 1, over = -1) {
+export function ball(b: Buf, ox: number, oy: number, c: P2, r: number, slotFor: (nx: number, ny: number, nz: number) => number, part: number, sx = 1, over = -1, jaw = 0) {
   // `sx` narrows it across (a head is taller than it is wide); `over`: a body part this ball always
   // covers, whatever its depth (the head sits on the torso and neck: a chin never sinks into the chest)
   const cx = c.x + ox;
   const cy = c.y + oy;
-  const rx = r * sx;
+  // A signed change to the lower contour, in the same perspective and depth
+  // buffer as the cranium. Keep the spherical case identical at every pixel.
+  const rx = r * sx * (1 + Math.max(0, jaw));
   for (let y = Math.floor(cy - r - 1); y <= Math.ceil(cy + r + 1); y++)
     for (let x = Math.floor(cx - rx - 1); x <= Math.ceil(cx + rx + 1); x++) {
-      const ex = (x + 0.5 - cx) / sx;
       const ey = y + 0.5 - cy;
+      const width = jaw && ey > 0 ? sx * (1 + jaw * Math.min(1, ey / r * 1.2)) : sx;
+      const ex = (x + 0.5 - cx) / width;
       if (ex * ex + ey * ey > r * r) continue;
       const nx = ex / r;
       const ny = -ey / r;

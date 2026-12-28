@@ -1,6 +1,6 @@
 import { PACK_NAME, giftText, withGift } from "../net/gift-apply";
 export { giftText, withGift } from "../net/gift-apply";
-import { AdminPlayerPicker } from "../admin/AdminPlayerPicker";
+import { AdminPlayerPicker, editionLabel, useAwardPool } from "../admin/AdminPlayerPicker";
 import {
   BUILTIN_REWARDS,
   rewardPresets,
@@ -31,13 +31,15 @@ import {
   type GiftPack,
   MAX_GIFT_COINS,
   MAX_GIFT_PACKS,
-  sendGift,
+  prepareGift,
   giftEvent,
   giftOf,
 } from "../net/gifts";
 import { onRoster, type OnlinePlayer } from "../net/match";
 import { NET_ON } from "../net/nostr";
 import { packDefs } from "../ut/packs";
+import { MATCH_PACKS, type MatchPack } from "../ut/match-packs";
+import { PackArt } from "../ut/PackArt";
 import { Sheet } from "./common";
 
 /** the admin's key, kept for the rest of the visit */
@@ -74,6 +76,15 @@ let fails = 0;
 let waitUntil = 0;
 
 type To = "me" | "pick" | "random" | "all";
+// Match the leaderboard's short tag for people with the same display name.
+const playerTag = (o: OnlinePlayer) => o.name + " #" + o.pubkey.slice(0, 4);
+const packWrapper: Partial<Record<GiftPack, string>> = { squad: "admin-squad", iconteam: "admin-icon-team" };
+type Delivery = {
+  draft: string;
+  who: string;
+  count: number;
+  publish: ReturnType<typeof prepareGift>;
+};
 
 export function AdminSheet({
   profile,
@@ -87,6 +98,7 @@ export function AdminSheet({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState("overview");
+  const [shortcut, setShortcut] = useState<{ kind: MatchPack }>();
   const panel = React.useRef<HTMLDivElement>(null);
   const goTab = (next: string) => {
     setTab(next);
@@ -223,7 +235,12 @@ export function AdminSheet({
             </div>
             {tab === "overview" && <AdminHome profile={profile} onGo={goTab} />}
             <div hidden={tab !== "packs"}>
-              <PackStudio sk={sk} onToast={onToast} />
+              <PackStudio sk={sk} onToast={onToast} active={tab === "packs"}
+                onGift={(kind) => {
+                  setShortcut({ kind });
+                  goTab("players");
+                }}
+              />
             </div>
             <div hidden={tab !== "local"} className="adm-account">
               <h3 className="disp adm-page-title">My account</h3>
@@ -514,6 +531,7 @@ export function AdminSheet({
             <div hidden={tab !== "players"}>
               <GiftComposer
                 sk={sk}
+                shortcut={shortcut}
                 onSelf={(g) =>
                   act("Gift added: " + giftText(g), (p) => withGift(p, g))
                 }
@@ -525,6 +543,7 @@ export function AdminSheet({
                 className="btn"
                 onClick={() => {
                   remember(null);
+                  setShortcut(undefined);
                   setSk(null);
                   setPw("");
                 }}
@@ -547,18 +566,24 @@ function GiftComposer({
   sk,
   onSelf,
   onToast,
+  shortcut,
 }: {
   sk: Uint8Array;
   onSelf: (g: GiftContent) => void;
+  shortcut?: { kind: MatchPack };
   onToast: (t: string) => void;
 }) {
   const [flow, setFlow] = useState(0),
     [category, setCategory] = useState("packs"),
     [sent, setSent] = useState(false);
+  const [delivery, setDelivery] = useState<Delivery>();
   const giftPanel = React.useRef<HTMLElement>(null);
   const changeFlow = (next: number) => {
     setFlow(next);
-    if (next < 2) setSent(false);
+    if (next < 2) {
+      if (sent) setDelivery(undefined);
+      setSent(false);
+    }
     giftPanel.current?.closest(".sheet")?.scrollTo({ top: 0 });
   };
   const [search, setSearch] = useState(""),
@@ -581,10 +606,26 @@ function GiftComposer({
     [presetName, setPresetName] = useState(""),
     [presets, setPresets] = useState(rewardPresets),
     [history, setHistory] = useState(actionHistory);
+  // Resolve the same edition for review, including when a saved preset is loaded.
+  const pool = useAwardPool(category === "cards" || !!player || !!goatCardId);
+  const goat = goatCardId ? pool?.base.get(goatCardId) : undefined;
+  const edition = player ? pool?.base.get(player.cardId) : undefined;
+  const previousGoats = React.useRef(0);
+  const clearGoat = () => {
+    // Selecting a GOAT adds a pack automatically. Restore only packs the
+    // owner had actually added before choosing this specific edition.
+    if (goatCardId) {
+      const restore = Math.min(previousGoats.current, packs.goat);
+      setPacks(p => ({ ...p, goat: restore }));
+    }
+    setGoatCardId(undefined);
+  };
   const [note, setNote] = useState("");
   const [to, setTo] = useState<To>("me");
   const [online, setOnline] = useState<OnlinePlayer[]>([]);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
+  // A roster heartbeat can disappear while composing. Explicit selections
+  // are stable by key, even if the player goes to the background.
+  const [picked, setPicked] = useState(new Map<string, OnlinePlayer>());
   const [howMany, setHowMany] = useState(3);
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<string[]>([]);
@@ -594,7 +635,39 @@ function GiftComposer({
     [],
   );
 
-  const gift = contentOf({
+  // Game Changers are direct, standalone gifts. Keep an ordinary in-progress
+  // reward basket intact, including its note and audience, until the owner returns.
+  const [direct, setDirect] = useState<{ kind: MatchPack; count: number; note: string }>();
+  const regular = React.useRef<{ to: To; picked: Map<string, OnlinePlayer>; recipient: string; search: string }>();
+  function startDirect(kind: MatchPack) {
+    regular.current ??= { to, picked, recipient, search };
+    setDirect({ kind, count: 1, note: "" });
+  }
+  function returnToRegular(step: number) {
+    const draft = regular.current;
+    if (draft) {
+      setTo(draft.to);
+      setPicked(draft.picked);
+      setRecipient(draft.recipient);
+      setSearch(draft.search);
+    }
+    regular.current = undefined;
+    setDirect(undefined);
+    changeFlow(step);
+  }
+  React.useLayoutEffect(() => {
+    if (!shortcut) return;
+    if (busy) return onToast("Finish the current gift first.");
+    startDirect(shortcut.kind);
+    setTo("me");
+    setPicked(new Map());
+    setRecipient("");
+    setSearch("");
+    changeFlow(0);
+  }, [shortcut]);
+  const gift = contentOf(direct ? {
+    coins: 0, packs: { [direct.kind]: direct.count }, note: direct.note,
+  } : {
     coins: Number(coins) || 0,
     packs,
     note,
@@ -604,31 +677,38 @@ function GiftComposer({
     player,
     goatCardId,
   });
-  const pickedNow = online.filter((o) => picked.has(o.pubkey));
   const n = Math.min(howMany, online.length);
   const manual = /^[a-f0-9]{64}$/i.test(recipient.trim())
     ? recipient.trim().toLowerCase()
     : null;
-  const count =
-    to === "me"
-      ? 1
-      : to === "pick"
-        ? new Set([
-            ...pickedNow.map((p) => p.pubkey),
-            ...(manual ? [manual] : []),
-          ]).size
-        : to === "random"
-          ? n
-          : 0;
-  const ready =
-    !!gift && !busy && !sent && (to === "all" || to === "me" || count > 0);
+  const matches = online.filter(o =>
+    (o.name + " " + o.pubkey).toLowerCase().includes(search.toLowerCase().trim()),
+  );
+  const extra = manual && !picked.has(manual) ? manual : null;
+  const chosen = Array.from(picked.values());
+  const targets = [...picked.keys(), ...(extra ? [extra] : [])];
+  const names = [...chosen.map(playerTag), ...(extra ? [extra.slice(0, 8) + "…"] : [])];
+  const count = to === "pick" ? targets.length : to === "random" ? n : to === "me" ? 1 : 0;
+  const validPick = to === "pick" && count > 0 && (!recipient.trim() || !!manual);
+  const singleRecipient = to === "me" || (validPick && count === 1);
+  const recipientReady = direct ? singleRecipient
+    : to === "pick" ? validPick : to !== "random" || count > 0;
+  // Do not include roster presence, the live random sample or current catalog
+  // in the draft. An unchanged retry uses the original signed event verbatim.
+  const draft = JSON.stringify([gift, to, to === "pick" ? targets.slice().sort() : to === "random" ? howMany : null]);
+  const attempt = delivery?.draft === draft ? delivery : undefined;
+  const retry = !!attempt && !sent;
+  const unresolved = !!((gift?.goatCardId && !goat) || (gift?.player && !edition));
+  const ready = !!gift && !busy && !sent && (retry || (recipientReady && !unresolved));
   const label = busy
     ? "SENDING…"
-    : to === "me"
-      ? "GIVE TO ME"
-      : to === "all"
-        ? "SEND TO EVERYONE"
-        : "SEND TO " + count + (count === 1 ? " PLAYER" : " PLAYERS");
+    : retry
+      ? "RETRY SAME GIFT"
+      : to === "me"
+        ? "GIVE TO ME"
+        : to === "all"
+          ? "SEND TO EVERYONE"
+          : "SEND TO " + count + (count === 1 ? " PLAYER" : " PLAYERS");
 
   const send = async () => {
     if (!gift || !ready) return;
@@ -645,74 +725,60 @@ function GiftComposer({
       setSent(true);
       return onSelf(gift);
     }
-    const chosen =
-      to === "pick"
-        ? pickedNow
-        : to === "random"
-          ? shuffle(online, trueRand()).slice(0, n)
-          : [];
+    let pending = attempt;
+    if (!pending) {
+      const sample = to === "random" ? shuffle(online, trueRand()).slice(0, n) : [];
+      const recipients = to === "all" ? "all"
+        : to === "pick" ? targets : sample.map(o => o.pubkey);
+      const who = to === "all" ? "Everyone"
+        : (to === "pick" ? names : sample.map(playerTag)).join(", ");
+      try {
+        pending = { draft, who, count, publish: prepareGift(sk, recipients, gift) };
+      } catch {
+        return onToast("Couldn’t prepare this gift. Check the recipient and rewards.");
+      }
+      setDelivery(pending);
+    }
     setBusy(true);
-    const ok = await sendGift(
-      sk,
-      to === "all"
-        ? "all"
-        : [
-            ...new Set([
-              ...chosen.map((o) => o.pubkey),
-              ...(to === "pick" && manual ? [manual] : []),
-            ]),
-          ],
-      gift,
-    ).catch(() => 0);
+    let ok = 0;
+    try { ok = await pending.publish(); } catch { /* no confirmation */ }
     setBusy(false);
     if (!ok) {
       sfx.nope();
-      onToast("Couldn’t reach the network. Try again.");
       return;
     }
     sfx.coin();
-    const who =
-      to === "all"
-        ? "everyone"
-        : [
-            ...chosen.map((o) => o.name),
-            ...(to === "pick" && manual ? [manual.slice(0, 12) + "…"] : []),
-          ].join(", ");
+    const { who, count: sentCount } = pending;
     onToast(
       "Gift sent to " +
         (to === "all"
           ? "everyone"
-          : count + (count === 1 ? " player" : " players")),
+          : sentCount + (sentCount === 1 ? " player" : " players")),
     );
     setLog((l) => [giftText(gift) + " → " + who, ...l].slice(0, 6));
     setHistory(rememberAction(giftText(gift), who));
     setSent(true);
   };
 
-  const step = (k: GiftPack, d: number) =>
+  const step = (k: GiftPack, d: number) => {
+    if (k === "goat" && d < 0 && packs.goat === 1) setGoatCardId(undefined);
     setPacks((p) => ({
       ...p,
       [k]: Math.max(0, Math.min(MAX_GIFT_PACKS, p[k] + d)),
     }));
-  const recipientReady = to === "all" || to === "me" || count > 0;
-  const recipientLabel =
-    to === "me"
-      ? "Myself"
-      : to === "all"
-        ? "Everyone"
-        : to === "random"
-          ? count + " random online players"
-          : [
-              ...pickedNow.map((p) => p.name),
-              ...(manual ? [manual.slice(0, 12) + "…"] : []),
-            ].join(", ") || "Choose players";
+  };
+  const recipientLabel = to === "me" ? "Myself"
+    : to === "all" ? "Everyone"
+    : to === "random" ? count + (count === 1 ? " random online player" : " random online players")
+    : names.join(", ") || "Choose players";
   const lines = gift
     ? [
         ...(gift.coins ? [gift.coins.toLocaleString() + " coins"] : []),
         ...GIFT_PACKS.filter((k) => gift.packs[k]).map(
-          (k) => gift.packs[k] + " × " + PACK_NAME[k] + " pack",
+          (k) => gift.packs[k] + " × " + PACK_NAME[k] + " pack" +
+            (k === "goat" && goat ? " · " + editionLabel(goat) : ""),
         ),
-        ...(gift.player ? [gift.player.count + " × " + gift.player.name] : []),
+        ...(gift.player ? [gift.player.count + " × " + (edition ? editionLabel(edition) : gift.player.name)] : []),
         ...(gift.xp ? [gift.xp.toLocaleString() + " account XP"] : []),
         ...(gift.cardXp ? [gift.cardXp + " XP per equipped card"] : []),
         ...BOOSTERS.filter((b) => gift.boosters?.[b]).map(
@@ -721,14 +787,19 @@ function GiftComposer({
       ]
     : [];
   return (
-    <section className="admin-sec admin-gift" ref={giftPanel}>
-      <h3 className="disp adm-page-title">Send a gift</h3>
+    <section className={"admin-sec admin-gift" + (direct ? " adm-direct-flow" : "")} ref={giftPanel}>
+      {direct ? (
+        <div className="adm-context adm-direct-heading">
+          <h3 className="disp adm-page-title">Gift {PACK_NAME[direct.kind]}</h3>
+          <button disabled={busy} onClick={() => returnToRegular(0)}>REGULAR GIFTS</button>
+        </div>
+      ) : <h3 className="disp adm-page-title">Send a gift</h3>}
       <nav className="adm-steps" aria-label="Gift steps">
         {["Recipients", "Rewards", "Review"].map((name, i) => (
           <button
             key={name}
             aria-current={flow === i ? "step" : undefined}
-            disabled={busy || (i > 0 && !recipientReady) || (i === 2 && !gift)}
+            disabled={busy || (i > 0 && !recipientReady && !retry) || (i === 2 && !gift)}
             onClick={() => changeFlow(i)}
           >
             <b>{i + 1}</b>
@@ -740,7 +811,7 @@ function GiftComposer({
         <h4 className="adm-step-title">Who is this for?</h4>
         <span className="seg admin-to" role="group" aria-label="Send to">
           {(NET_ON
-            ? (["me", "pick", "random", "all"] as To[])
+            ? (direct ? ["me", "pick"] as To[] : ["me", "pick", "random", "all"] as To[])
             : (["me"] as To[])
           ).map((k) => (
             <button
@@ -752,7 +823,7 @@ function GiftComposer({
               {k === "me"
                 ? "MYSELF"
                 : k === "pick"
-                  ? "CHOOSE PLAYERS"
+                  ? direct ? "ONE PLAYER" : "CHOOSE PLAYERS"
                   : k === "random"
                     ? "RANDOM ONLINE"
                     : "EVERYONE"}
@@ -777,43 +848,49 @@ function GiftComposer({
                 Offline player public key
                 <input
                   value={recipient}
-                  onChange={(e) => setRecipient(e.target.value)}
+                  onChange={(e) => {
+                    setRecipient(e.target.value);
+                    if (direct) setPicked(new Map());
+                  }}
                   placeholder="64-character public key"
-                  maxLength={64}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                 />
               </label>
-              {recipient && !manual && (
+              {recipient.trim() && !manual && (
                 <p>Enter the full 64-character hexadecimal public key.</p>
               )}
             </details>
           </div>
         )}
+        {to === "pick" && online.length > 0 && !matches.length &&
+          <p className="adm-note">No online matches. Try another name or public key.</p>}
         {to === "pick" &&
           (online.length ? (
             <div className="admin-online">
-              {online
-                .filter((o) =>
-                  (o.name + " " + o.pubkey)
-                    .toLowerCase()
-                    .includes(search.toLowerCase()),
-                )
-                .map((o) => (
+              {matches.map((o) => (
                   <button
                     key={o.pubkey}
                     className={
                       "admin-player" + (picked.has(o.pubkey) ? " on" : "")
                     }
                     aria-pressed={picked.has(o.pubkey)}
-                    onClick={() =>
+                    onClick={() => {
+                      if (direct) {
+                        setRecipient("");
+                        setPicked(picked.has(o.pubkey) ? new Map() : new Map([[o.pubkey, o]]));
+                        return;
+                      }
                       setPicked((s) => {
-                        const next = new Set(s);
+                        const next = new Map(s);
                         if (next.has(o.pubkey)) next.delete(o.pubkey);
-                        else next.add(o.pubkey);
+                        else next.set(o.pubkey, o);
                         return next;
-                      })
-                    }
+                      });
+                    }}
                   >
-                    <b>{o.name}</b>
+                    <b>{o.name} <span>#{o.pubkey.slice(0, 4)}</span></b>
                     <small>
                       {pickFor(o.sport, {
                         nba: "Basketball",
@@ -830,12 +907,9 @@ function GiftComposer({
                   </button>
                 ))}
             </div>
-          ) : (
-            <p className="note">
-              Nobody else is online right now. EVERYONE reaches players the next
-              time they open the game.
-            </p>
-          ))}
+          ) : !count ? (
+            <p className="adm-note">Nobody else is online. You can enter a player’s public key above.</p>
+          ) : null)}
         {to === "random" && (
           <div className="admin-row admin-random">
             <button
@@ -865,14 +939,20 @@ function GiftComposer({
             Every player who opens the game in the next two weeks gets it, once.
           </p>
         )}
-        {to === "pick" && (pickedNow.length > 0 || manual) && (
-          <p className="admin-sends">
-            Recipients:{" "}
-            {[
-              ...pickedNow.map((p) => p.name),
-              ...(manual ? [manual.slice(0, 12) + "…"] : []),
-            ].join(", ")}
-          </p>
+        {to === "pick" && count > 0 && (
+          <div className="adm-picked">
+            <span className="eyebrow">Selected · {count}</span>
+            {targets.map((key, i) => (
+              <button key={key} aria-label={"Remove " + names[i]} onClick={() => {
+                if (manual === key) setRecipient("");
+                setPicked(p => { const next = new Map(p); next.delete(key); return next; });
+              }}>
+                {names[i]}
+                {picked.has(key) && !online.some(o => o.pubkey === key) && " · Offline"}
+                <b aria-hidden="true">×</b>
+              </button>
+            ))}
+          </div>
         )}
 
         <button
@@ -880,7 +960,7 @@ function GiftComposer({
           disabled={!recipientReady || busy}
           onClick={() => changeFlow(1)}
         >
-          CHOOSE REWARDS
+          {direct ? "CHOOSE QUANTITY" : "CHOOSE REWARDS"}
         </button>
       </div>
       <div hidden={flow !== 1}>
@@ -890,6 +970,23 @@ function GiftComposer({
           </span>
           <button onClick={() => changeFlow(0)}>CHANGE</button>
         </div>
+        {direct ? (
+          <div className="adm-direct">
+            <div className="admin-pack">
+              <PackArt kind={direct.kind} label={PACK_NAME[direct.kind].toUpperCase()} sport={SPORT} small />
+              <b>{PACK_NAME[direct.kind]}</b>
+              <button className="chip" disabled={direct.count <= 1}
+                aria-label={"One less " + PACK_NAME[direct.kind] + " pack"}
+                onClick={() => setDirect({ ...direct, count: direct.count - 1 })}>−</button>
+              <i className="num">{direct.count}</i>
+              <button className="chip" disabled={direct.count >= MAX_GIFT_PACKS}
+                aria-label={"One more " + PACK_NAME[direct.kind] + " pack"}
+                onClick={() => setDirect({ ...direct, count: direct.count + 1 })}>+</button>
+            </div>
+            <p className="adm-note">{packDefs(SPORT)[direct.kind].blurb}.</p>
+          </div>
+        ) : (
+        <>
         <h4 className="adm-step-title">What would you like to give?</h4>
         <div
           className="adm-categories"
@@ -954,7 +1051,9 @@ function GiftComposer({
                   .filter((k) => k !== "goat" || SPORT !== "soccer")
                   .map((k) => (
                     <span key={k} className="admin-pack">
-                      <b>{PACK_NAME[k]}</b>
+                      <PackArt kind={packWrapper[k] ?? k}
+                        label={PACK_NAME[k].toUpperCase()} sport={SPORT} small />
+                      <b>{PACK_NAME[k]}{k === "goat" && goat && <small>{goat.line.name}</small>}</b>
                       <button
                         className="chip"
                         onClick={() => step(k, -1)}
@@ -966,6 +1065,7 @@ function GiftComposer({
                       <i className="num">{packs[k]}</i>
                       <button
                         className="chip"
+                        disabled={packs[k] >= MAX_GIFT_PACKS}
                         onClick={() => step(k, 1)}
                         aria-label={"One more " + PACK_NAME[k] + " pack"}
                       >
@@ -976,6 +1076,17 @@ function GiftComposer({
               </div>
             </details>
           ))}
+          <div className="adm-direct-choice">
+            <span className="eyebrow">GAME CHANGERS</span>
+            <p className="adm-note">Send separately to yourself or one player. Your regular rewards stay here.</p>
+            {MATCH_PACKS.map((kind) => (
+              <button key={kind} className="btn"
+                disabled={!singleRecipient}
+                onClick={() => startDirect(kind)}>
+                {PACK_NAME[kind]}
+              </button>
+            ))}
+          </div>
         </div>
         <div hidden={category !== "cards"}>
           {" "}
@@ -984,21 +1095,24 @@ function GiftComposer({
               Choose a specific player <span>SEARCH</span>
             </summary>
             <AdminPlayerPicker
+              pool={category === "cards" ? pool : undefined}
+              selected={goatCardId ?? player?.cardId}
               onSelect={(c) => {
                 if (c.tier === "goat") {
+                  if (!goatCardId) previousGoats.current = packs.goat;
                   setGoatCardId(c.line.id);
                   setPacks((p) => ({ ...p, goat: Math.max(1, p.goat) }));
                   setPlayer(undefined);
                 } else {
                   setPlayer({ cardId: c.line.id, name: c.line.name, count: 1 });
-                  setGoatCardId(undefined);
+                  clearGoat();
                 }
                 onToast(c.line.name + " selected.");
               }}
             />
             {player && (
               <div className="admin-studio">
-                <p>Selected: {player.name}</p>
+                <p>Selected · {edition ? editionLabel(edition) : player.name}</p>
                 <label>
                   Copies to give
                   <input
@@ -1021,11 +1135,11 @@ function GiftComposer({
             )}
             {goatCardId && (
               <p className="adm-note">
-                A specific GOAT edition is selected. The GOAT packs will award
+                {goat ? editionLabel(goat) : "GOAT"} selected. The GOAT packs will award
                 that edition, each with its own registry serial.
                 <button
                   className="adm-quiet"
-                  onClick={() => setGoatCardId(undefined)}
+                  onClick={clearGoat}
                 >
                   CLEAR GOAT SELECTION
                 </button>
@@ -1144,7 +1258,8 @@ function GiftComposer({
                   setBoosterRewards(g.boosters ?? {});
                   setNote(g.note);
                   setPlayer(g.player);
-                  setGoatCardId(g.goatCardId);
+                  previousGoats.current = 0;
+                  setGoatCardId(g.packs.goat ? g.goatCardId : undefined);
                 }}
               >
                 {r.name}
@@ -1180,6 +1295,8 @@ function GiftComposer({
             </div>
           </details>
         </div>
+        </>
+        )}
         <details className="adm-details adm-selection">
           <summary>
             Selected rewards <span>{lines.length}</span>
@@ -1196,7 +1313,7 @@ function GiftComposer({
         </details>
         <button
           className="btn gold"
-          disabled={!gift || !recipientReady || busy}
+          disabled={!gift || (!recipientReady && !retry) || busy}
           onClick={() => changeFlow(2)}
         >
           REVIEW GIFT
@@ -1204,6 +1321,10 @@ function GiftComposer({
         <button
           className="adm-quiet"
           onClick={() => {
+            if (direct) {
+              returnToRegular(1);
+              return;
+            }
             setCoins("");
             setPacks(
               Object.fromEntries(GIFT_PACKS.map((k) => [k, 0])) as Record<
@@ -1219,7 +1340,7 @@ function GiftComposer({
             setNote("");
           }}
         >
-          CLEAR REWARDS
+          {direct ? "BACK TO REGULAR REWARDS" : "CLEAR REWARDS"}
         </button>
       </div>
       <div hidden={flow !== 2}>
@@ -1228,7 +1349,7 @@ function GiftComposer({
         </h4>
         <div className="adm-gift-review">
           <span className="eyebrow">RECIPIENTS</span>
-          <b>{recipientLabel}</b>
+          <b>{attempt?.who ?? recipientLabel}</b>
           <span className="eyebrow">REWARDS</span>
           <ul>
             {lines.map((line, i) => (
@@ -1239,11 +1360,29 @@ function GiftComposer({
         <input
           className="admin-num"
           placeholder="A note with it (optional)"
+          disabled={busy || sent}
           maxLength={140}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
+          value={direct?.note ?? note}
+          onChange={(e) => direct ? setDirect({ ...direct, note: e.target.value }) : setNote(e.target.value)}
           aria-label="Note"
         />
+        {!sent && !busy && delivery && (
+          <p className="adm-delivery" role="status">
+            {retry
+              ? "Delivery unconfirmed. The original may still arrive. Retrying keeps the same gift ID."
+              : "The previous gift may still arrive. Sending these changes creates a new gift."}
+          </p>
+        )}
+        {!sent && !delivery && to !== "me" && (direct || gift?.goatCardId || gift?.packs.goat || gift?.player) && (
+          <p className="adm-note">
+            {direct ? "The player must open " : "Recipients must open "}{SPORT_NAME[SPORT]}{direct ? " on the updated app" : ""} within 14 days.
+          </p>
+        )}
+        {unresolved && !retry && !sent && (
+          <p className="adm-delivery" role="status">
+            {pool === undefined ? "Loading the selected edition…" : "Edition unavailable. Check Player cards before sending."}
+          </p>
+        )}
 
         {sent ? (
           <>

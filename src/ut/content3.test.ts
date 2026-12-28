@@ -79,6 +79,11 @@ describe('Streamlined SBCs (' + SPORT + ')', () => {
     expect(submitStream(locked, pool, 'gold', ['u1'], score, 2)).toBeNull();
     const squadded = { ...ut, squad: { [pool.sport === 'nba' ? 'PG' : 'QB']: 'u2' } };
     expect(submitStream(squadded, pool, 'gold', ['u2'], score, 2)).toBeNull();
+    if (pool.sport === 'nba') {
+      const reserves = { ...ut, squad: { B4: 'u1', B5: 'u2' } };
+      expect(submitStream(reserves, pool, 'gold', ['u1'], score, 2)).toBeNull();
+      expect(submitStream(reserves, pool, 'gold', ['u2'], score, 2)).toBeNull();
+    }
     // enough cards to pass the target: the reward lands once per full target, overflow kept
     const all = ut.owned.map((o) => o.uid);
     const big = submitStream(ut, pool, 'gold', all, score, 3)!;

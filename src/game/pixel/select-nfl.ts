@@ -2,7 +2,9 @@
 // a body is drawn with (helmet, pads), the motion-capture clip or hand-keyed pose it shows each frame,
 // its stride and the ball arm. Render only: it reads the engine's bodies and never writes them. The
 // select-golden test proves every choice here is the one the renderer made before the move.
-import { DEFAULT_HAIR, DEFAULT_SKIN, type Look } from './body';
+import type { Look } from './body';
+import { refOf } from './appearance';
+import { matchLook } from './looks';
 import { clipMeta, getClip, type Ground, legScale, warp } from './mocap';
 import * as P from './poses';
 import { preloadPixels } from './ready';
@@ -18,29 +20,15 @@ import type { FbKit } from '../football2/render';
 preloadPixels('nfl');
 
 export function lookFor(b: Body, kit: FbKit): Look {
-  const big = isLine(b) || b.p.pos === 'DT' || b.p.pos === 'DE';
-  return {
-    sport: 'nfl',
-    ht: b.p.ht,
-    wt: b.p.wt,
-    num: b.p.num,
-    hair: 0,
-    skin: DEFAULT_SKIN,
-    hairColor: DEFAULT_HAIR,
-    jersey: kit.jersey,
-    trim: kit.trim,
-    shorts: kit.pants,
-    socks: kit.socks,
-    shoes: kit.shoes,
-    helmet: kit.helmet,
-    stripe: kit.stripe,
-    mask: kit.mask,
-    pants: kit.pants,
-    pads: big ? 1.25 : 1,
-  };
+  const { id, pos, ht, num } = b.p;
+  const big = isLine(b) || pos === 'DT' || pos === 'DE';
+  return matchLook('nfl', refOf('nfl', id, b.p), { ...kit, shorts: kit.pants }, { id, pos, ht, wt: b.p.wt, num, pads: big ? 1.25 : 1 });
 }
 
 export function poseOf(b: Body, t: number, p: Play): { key: string; pose: Pose } {
+  if (p.placeKick && b===p.qb) {
+    return {key:'placekick:hold',pose:{ ...P.stance(true), crouch:.26, lean:.87, hipL:1.73, kneeL:1.6, hipR:.06, kneeR:1.95, shL:.95, shR:1.07, elR:.31, abL:.13, abR:.16, nod:.08 }};
+  }
   const since = t - b.actAt;
   const speed = Math.hypot(b.vx, b.vy);
   const timed = (dur: number, frames = 8) => Math.min(frames, Math.floor((since / dur) * frames)) / frames;
@@ -48,7 +36,10 @@ export function poseOf(b: Body, t: number, p: Play): { key: string; pose: Pose }
   const sp = Math.min(1, speed / Math.max(1, speedOf(b.p)));
   if (p.phase === 'pre' || (b.act === 'stance' && speed < 0.6)) {
     const three = isLine(b) || (b.side === 'D' && (b.p.pos === 'DE' || b.p.pos === 'DT'));
-    return { key: 'st' + (three ? 3 : 2), pose: P.stance(three) };
+    if (three) return { key: 'st3', pose: P.stance(true) };
+    const role = b === p.qb ? 'pocket' : b === p.rb ? 'back' : b.side === 'D' ? 'coverage' : 'receiver';
+    const phase = Math.round(((t * 0.6 + b.id * 0.27) % 1) * 5) / 5;
+    return { key: 'st:' + role + phase, pose: P.readyAtSnap(role, phase) };
   }
   switch (b.act) {
     case 'run':
@@ -77,8 +68,9 @@ export function poseOf(b: Body, t: number, p: Play): { key: string; pose: Pose }
       return { key: 'ct' + ph, pose: P.catchBall(1 - ph) };
     }
     case 'juke': {
-      const ph = timed(0.32, 4);
-      return { key: 'jk' + ph, pose: P.crossover(ph) };
+      const ph = timed(0.32, 9);
+      const side = p.move?.dir || Math.sign(b.vx) || 1;
+      return { key: 'jk' + side + ':' + ph, pose: P.cutWithBall(ph, side) };
     }
     case 'spin': {
       const ph = timed(0.42, 6);

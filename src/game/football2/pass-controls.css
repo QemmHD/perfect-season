@@ -80,6 +80,16 @@
 .fb2 .v2-stick.sprint .v2-stick-ring i {
   background: radial-gradient(circle at 38% 30%, #fff3c4 0%, #ffd97a 30%, #e9a21f 72%, #9b6a10 100%);
 }
+/* Keep the play visible through the lower third of the side camera.
+   The centre can float over a blocker. Leave the aim and sprint rims intact. */
+.fb2.wide .v2-stick .v2-stick-ring {
+  background: radial-gradient(circle, transparent 48%, #05182418 62%, #061e3044 72%);
+  box-shadow: inset 0 0 0 1px #03102160, 0 2px 3px #03132238;
+}
+.fb2.wide .v2-stick.held .v2-stick-ring i {
+  opacity: 0.72;
+  box-shadow: inset 0 2px 4px #ffffff7d, inset 0 -3px 5px #02132e40, 0 0 0 1px #0314288f;
+}
 /* HOLD TO RUN, over the ghost while the ball is in the air */
 .fb2 .v2-stick-label {
   position: absolute;
@@ -233,6 +243,13 @@
   color: #032027;
   background: radial-gradient(circle at 36% 26%, #c8fff7 0%, #4ff0da 32%, #10bfa8 70%, #07685c 100%);
 }
+.fb2 .fb2-ctl.a.secure {
+  font-size: 13px;
+}
+.fb2 .fb2-ctl.a.secure[aria-pressed='true'] {
+  color: #032027;
+  background: radial-gradient(circle at 36% 26%, #c8fff7 0%, #4ff0da 32%, #10bfa8 70%, #07685c 100%);
+}
 .fb2 .fb2-ctl.burst.held,
 .fb2 .fb2-ctl:active {
   transform: translateY(3px);
@@ -261,6 +278,15 @@
      A-D (4, later in the page) */
   z-index: 4;
 }
+.fb2 .fb2-chip-guides {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
 .fb2 .fb2-icon {
   position: absolute;
   left: 0;
@@ -276,21 +302,42 @@
   -webkit-tap-highlight-color: transparent;
 }
 .fb2 .fb2-icon span {
+  box-sizing: border-box;
+  max-width: var(--chip-limit, 100vw);
+  width: calc(var(--name-width, 44px) + 12px);
   position: absolute;
   left: 50%;
   bottom: 6px;
   transform: translateX(-50%);
-  padding: 4px 7px 3px;
+  padding: 4px 6px 3px;
   border-radius: 5px;
   white-space: nowrap;
   font: 900 italic 11px/1 var(--display);
-  letter-spacing: 0.5px;
+  letter-spacing: 0;
   color: #10121a;
   background: linear-gradient(180deg, color-mix(in srgb, var(--chip) 70%, #fff), var(--chip) 55%, color-mix(in srgb, var(--chip) 75%, #000));
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.6),
     0 2px 0 rgba(0, 0, 0, 0.45),
     0 4px 10px rgba(0, 0, 0, 0.4);
+}
+.fb2 .fb2-icon span b,
+.fb2 .fb2-icon span small {
+  display: block;
+  font: inherit;
+  width: max-content;
+  transform-origin: left center;
+  transform: scaleX(var(--name-fit, 1));
+  pointer-events: none;
+}
+.fb2 .fb2-icon:not(.compact-id) span small,
+.fb2 .fb2-icon.compact-id span b {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 .fb2 .fb2-icon span::after {
   content: '';
@@ -309,8 +356,12 @@
     0 0 12px var(--chip),
     0 4px 10px rgba(0, 0, 0, 0.4);
 }
-.fb2 .fb2-icon.fanned span {
+/* Automatically spaced labels already have a route-coloured leader line. */
+.fb2 .fb2-icon.fanned:not(.spread) span {
   outline: 2px dashed rgba(255, 255, 255, 0.85);
+}
+.fb2 .fb2-icon.pick.tight span {
+  outline: 2px dashed #ff985d;
 }
 .fb2 .fb2-reticle {
   position: absolute;
@@ -323,6 +374,10 @@
     inset 0 0 8px rgba(62, 240, 160, 0.3);
   pointer-events: none;
 }
+.fb2 .fb2-reticle.tight {
+  border-color: #ff985d;
+  box-shadow: 0 0 10px rgba(248, 120, 72, 0.55);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .fb2 .fb2-ctl,
@@ -332,4 +387,41 @@
   .fb2 .v2-stick.ghost:not(.held) .v2-stick-ring {
     animation: none;
   }
+}
+
+/* Astra / Codex. These transforms are the actual frame, not a UI transition.
+   Even a 0.01ms transition in reduced-motion mode pushed the label one frame
+   behind the receiver and moved the hit box away from the user's thumb. */
+.fb2 .fb2-icon, .fb2 .fb2-reticle, .fb2 .v2-stick-ring, .fb2 .v2-stick-ring i {
+  transition-property: none !important;
+}
+.fb2 .fb2-ctl > * { pointer-events: none; }
+.fb2 .fb2-ctl { font-stretch: 82%; }
+.fb2 .fb2-ctl.b { font-size: clamp(10px, 2.78vw, 11px); letter-spacing: 0; }
+.fb2 .fb2-ctl.b.evade.hot,
+.fb2 .fb2-ctl.a.option.keep {
+  outline: 3px solid #fff3b3;
+  outline-offset: 2px;
+}
+.fb2 .fb2-ctl.a.option.give {
+  color: white;
+  border-color: #cad9dc;
+  background: radial-gradient(circle at 36% 26%, #5c7782, #354955 55%, #192633 100%);
+  box-shadow: inset 0 3px 4px #bed3dc52, 0 4px 0 #152831, 0 10px 20px #0007;
+}
+.fb2 .fb2-ctl.a.option small {
+  letter-spacing: 0;
+  opacity: 1;
+}
+.fb2 .v2-stick.ghost .v2-stick-label[data-preset="move"] {
+  top: 50%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  padding: 0;
+  background: none;
+  border: none;
+  color: #043d37;
+  font-size: 10px;
+  font-stretch: 80%;
+  letter-spacing: .45px;
 }

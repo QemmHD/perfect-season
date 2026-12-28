@@ -39,10 +39,14 @@ const gauss = (r: () => number) => (r() + r() + r() + r() - 2) * 1.732;
 /** Its release timing's spread (seconds): a Legend's about as tight as a good person's thumb, a
  * Rookie's loose. */
 function releaseSd(pl: Pilot): number {
-  // Rookie 84 ms, Pro 66 ms, Legend 50 ms (a good thumb is about 45). It was 120/95/73 ms, which
-  // the rating-scaled shot curve punished far harder than any person's release.
-  return 0.12 - 0.08 * pl.skill;
+  // UT at standard strength: Rookie ~129 ms, Pro ~104, All-Star ~90, Legend ~79.
+  // Decision quality already produces many more open shots than a novice creates.
+  return Math.max(0.05, Math.min(0.15, 0.218 - 0.168 * pl.skill));
 }
+
+// A novice still recognizes a good look even when their actual release is
+// imprecise. Avoid abandoning the whole perimeter to spam drives on Rookie.
+const decisionSd = (pl: Pilot) => Math.min(0.091, releaseSd(pl));
 
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * clamp(t, 0, 1);
@@ -78,12 +82,14 @@ export function attackValue(p: Possession, h: Body): number {
     if (ahead < -0.5) by = 0.92;
     else if (d < 12) {
       // on the block: a post-up, backing him down by strength and size
-      by = clamp(0.45 + (a.str - man.p.str) / 80 + (a.ht - man.p.ht) / 24, 0.15, 0.88);
+      by = clamp(0.45 + (a.str - man.p.str) * 0.6 / 80 + (a.ht - man.p.ht) / 24, 0.15, 0.88);
       contested = true;
     } else if (ahead > 0.8 && lateral < 2.6) {
       // square in front of him: a straight drive is a bump, through it only by strength (or a quick
       // first step on a man playing off him); beating him takes a move first
-      by = clamp((1 - stonewallChance(man.p, a)) * 0.75 + (quick(a) - quick(man.p)) / 120 + (room - 3) * 0.05, 0.05, 0.75);
+      // Read the chance of a clean shoulder as well as a square collision.
+      // The engine still uses the full strength gap when contact happens.
+      by = clamp((1 - stonewallChance(man.p, a, 0.6)) * 0.75 + (quick(a) - quick(man.p)) / 120 + (room - 3) * 0.05, 0.05, 0.75);
       contested = true;
     } else {
       // a shoulder on him: a lane to turn the corner, by quickness and handle against his feet
@@ -118,6 +124,9 @@ export function attackValue(p: Possession, h: Body): number {
 const CONTEST_F: Record<string, number> = { open: 1, light: 0.95, heavy: 0.86, smothered: 0.6 };
 const CONTESTS = ['open', 'light', 'heavy', 'smothered'];
 const THREE_REAL = 0.95;
+// An elite shooter should prefer a clean catch at the arc over a long
+// two or another pass. This adjusts the decision, never the roll to score.
+const perimeterRead = (b: Body) => THREE_REAL * (1 + 0.085 * rate(b.p.thr, 81, 95));
 
 /**
  * A catch-and-shoot look for a teammate as it will be when the ball gets there (Claude
@@ -131,7 +140,7 @@ export function catchValue(p: Possession, from: Body, m: Body, sd: number): numb
   const then = closeoutAt(p, from, m, CONTESTS.indexOf(v.contest));
   if (then === null) return v.value;
   // (caught in rhythm, a set shooter's window is a little wider)
-  return v.value * (CONTEST_F[CONTESTS[then]] / CONTEST_F[v.contest]) * (v.kind === 'three' ? 1.08 * THREE_REAL : 1);
+  return v.value * (CONTEST_F[CONTESTS[then]] / CONTEST_F[v.contest]) * (v.kind === 'three' ? 1.08 * perimeterRead(m) : 1);
 }
 
 /**
@@ -174,7 +183,11 @@ function ownValue(p: Possession, h: Body, sd: number): { kind: string; contest: 
     for (const o of p.bodies) if (o.side === 'D' && p.t >= o.stunUntil) r3 = Math.min(r3, dist(o, h));
     const i3 = CONTESTS.indexOf(s.contest);
     const j3 = r3 < 4 ? Math.min(3, i3 + 1) : i3;
-    return { ...s, value: s.value * THREE_REAL * (CONTEST_F[CONTESTS[j3]] / CONTEST_F[s.contest]) };
+    // Check the depth of the shot. A guard just over half court can
+    // take a couple of dribbles into range instead of opening with a heave.
+    const distance = dist(h, RIM);
+    const approach = lerp(1, 0.46, (distance - 26.5) / 3);
+    return { ...s, value: s.value * approach * perimeterRead(h) * (CONTEST_F[CONTESTS[j3]] / CONTEST_F[s.contest]) };
   }
   // (a floater in traffic is the last resort, not the plan, and a contested long two is the worst
   // shot in the game: about 0.8 points a shot in the NBA)
@@ -232,7 +245,7 @@ export function decide(p: Possession, pl: Pilot): Pt | null {
       pl.goal = null;
       pl.nextThink = p.t + 0.12;
       if (d < 12) {
-        const sd = releaseSd(pl);
+        const sd = decisionSd(pl);
         let best: Body | null = null,
           bestVal = shotValue(p, h, sd).value + 0.05;
         if (p.passes < MAX_PASSES)
@@ -255,7 +268,7 @@ export function decide(p: Possession, pl: Pilot): Pt | null {
       const man = p.bodies.find((o) => o.side === 'D' && o.mark === h.idx);
       const helpIn = p.bodies.some((o) => o.side === 'D' && o !== man && p.t >= o.stunUntil && dist(o, h) < 5 && (o.cx - h.cx) * dir.cx + (o.cz - h.cz) * dir.cz > 0);
       if (helpIn && pl.rand() < 0.35 + 0.5 * pl.skill) {
-        const sd = releaseSd(pl);
+        const sd = decisionSd(pl);
         let best: Body | null = null,
           bestVal = attackValue(p, h) + 0.15;
         for (const m of p.bodies) {
@@ -290,7 +303,7 @@ export function decide(p: Possession, pl: Pilot): Pt | null {
   if (p.t < pl.nextThink) return pl.goal ? towards(h, pl.goal) : null;
   pl.nextThink = p.t + 0.22 + (1 - pl.skill) * 0.25;
   const a = h.p;
-  const sd = releaseSd(pl);
+  const sd = decisionSd(pl);
   // the shot clock's running out: put it up
   if (p.clock < 2.2) {
     if (d < 10) {

@@ -159,6 +159,16 @@
   bottom: calc(var(--sab) + var(--ctl-d-b));
   font-size: 12px;
 }
+/* Astra (Codex, OpenAI). The fourth action uses the free-kick dome's
+ * original dimensions. The short label names the live move on all phones. */
+.sc2-ctl-d[data-skill] .sc2-ctl-label {
+  font-size: 11px;
+  font-stretch: 68%;
+  letter-spacing: 0;
+}
+.sc2-ctl-d[data-skill=wait] .sc2-ctl-label { opacity: .55; }
+.sc2-ctl-d[data-skill=push] .sc2-ctl-label { color: #94fff0; }
+.sc2-ctl-d[data-skill=chase] .sc2-ctl-label { color: #ffe19c; }
 .sc2-ctl-label {
   display: flex;
   align-items: center;
@@ -273,14 +283,16 @@
     opacity: 0;
   }
 }
-/* before the whistle A is KICK OFF: it breathes */
+/* Pulse the light only so KICK OFF never moves away from a tap. */
 .sc2-ctl.go {
-  font-size: 15px;
+  /* Keep the kickoff label inside its circle on 320px phones. */
+  font-stretch: 82%;
+  font-size: clamp(12px,3.75vw,15px);
   animation: sc2-breathe 1.4s ease-in-out infinite;
 }
 @keyframes sc2-breathe {
   50% {
-    transform: scale(1.06);
+    filter: brightness(1.115) saturate(1.08);
   }
 }
 .sc2-ctl:focus-visible,
@@ -722,3 +734,12 @@
     transform: none;
   }
 }
+
+/* Codex (OpenAI) · Astra. Match controls use the actual phone inset as in football.
+   Counting the shell's decorative blurred edge a second time put the scoreboard
+   over the crossbar during penalties. The camera measures this same inset. */
+.arcade-full.sc2 { --sat:var(--ps-inset-top, env(safe-area-inset-top, 0px)); }
+/* Keep daylight between the crossbar and the scoreboard, even at the spot. */
+.arcade-full.sc2:not(.land) .sc2-bug { height:34px; }
+.arcade-full.sc2:not(.land) .sc2-bug-side b { font-size:20px; }
+.arcade-full.sc2:not(.land) .sc2-bug-mid b { font-size:14px; }

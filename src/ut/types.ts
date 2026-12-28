@@ -96,6 +96,8 @@ export interface CardMint {
   namespace: string;
 }
 export interface CardRetirement {
+  /** Absent on older queues, before soccer and foil circulation. */
+  registry?: 2;
   uid: string;
   cardId: string;
   level: number;
@@ -118,6 +120,8 @@ export interface RatedCard {
   ovr: number;
   /** Claude rework: the overall on the rating scale (before the displayed UT curve, ut-scale.ts) */
   rawOvr?: number;
+  /** Temporary AI season offset. No owned copy or saved season stats are changed. */
+  formDelta?: number;
   /** the same before rounding, unlevelled (fits the displayed curve: scripts/fit_ut_scale.ts) */
   rawExact?: number;
   tier: Tier;
@@ -127,7 +131,7 @@ export interface RatedCard {
   attrs: Record<string, number>;
   /** the six shown on the card, in order */
   key: [string, string, number][];
-  /** Claude rework: what the card face prints — basketball's six categories, football's key attributes */
+  /** UT breakdown on the collectible scale. Astra prints the actual match skills (key) on the front. */
   face?: [string, string, number][];
   abil: string[];
   /** Public peak-reference source; season ratings remain estimates. */

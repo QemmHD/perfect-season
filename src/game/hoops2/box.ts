@@ -104,7 +104,8 @@ export class BoxTracker {
       const [k, a, , pts] = e.split(':');
       const i = Number(a);
       if (e === 'pass' || e === 'lob') {
-        this.passFrom = before;
+        // Touchscreen passes may be in flight before this step samples the handler.
+        this.passFrom = p.ball?.passer ?? before;
         this.passTo = p.ball && (p.ball.kind === 'pass' || p.ball.kind === 'lob') ? p.ball.who : null;
         this.caught = null;
       } else if (e === 'catch' || e === 'oop-catch') {

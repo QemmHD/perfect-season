@@ -65,7 +65,7 @@ export function removeCards(ut: UtState, uids: Iterable<string>, reason?: 'sold'
   const gone = new Set(uids);
   return organizeStorage({
     ...rememberCollection(ut),
-    ...(reason ? { retirements: [...(ut.retirements ?? []), ...ut.owned.filter(c => gone.has(c.uid)).map(c => ({ uid: c.uid, cardId: c.cardId, level: c.level, reason, ...(c.mint ? { mint: c.mint } : {}) }))] } : {}),
+    ...(reason ? { retirements: [...(ut.retirements ?? []), ...ut.owned.filter(c => gone.has(c.uid)).map(c => ({ uid: c.uid, cardId: c.cardId, level: c.level, reason, registry: 2 as const, ...(c.mint ? { mint: c.mint } : {}) }))] } : {}),
     owned: ut.owned.filter((c) => !gone.has(c.uid)),
     ...(ut.hq ? { hq: normalizeHQ(ut.hq, ut.owned.filter(c => !gone.has(c.uid))) } : {}),
     squad: Object.fromEntries(Object.entries(ut.squad).filter(([, uid]) => !gone.has(uid))),

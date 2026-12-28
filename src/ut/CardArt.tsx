@@ -1,13 +1,14 @@
-import { pickFor } from '../engine/sport';
-// An Ultimate Team card: a tier frame (bronze, silver, gold, Hot Season, Legend), the overall and
-// position, the team and season, and the player himself in pixel art: the same rigged body the
-// played games draw, in that season's team colors and his own number, drawn small and scaled up
-// with crisp pixels.
+import { useCover } from '../game/pixel/useCover';
+import { cardSkills } from './card-skills';
+import { hashString } from '../engine/rng';
+import { cardLook } from '../game/pixel/looks';
+import { appearanceLoaded } from '../game/pixel/appearance';
+// Large cards can upgrade the immediate classic portrait to a single
+// studio render. The grid remains cheap even with hundreds of cards.
 import './card-editions.css';
 import { CardStamp } from './CardSerial';
 import React, { useEffect, useState } from 'react';
-import { DEFAULT_HAIR, DEFAULT_SKIN, beardFor, drawBody, freeCanvas, hairFor, type Look } from '../game/pixel/body';
-import { celebrate, idle } from '../game/pixel/poses';
+import { drawPortrait } from '../game/pixel/portrait';
 import { useTilt } from '../ui/Card';
 import { shortSeason } from './pool';
 import { TIER_NAMES } from './rate';
@@ -15,78 +16,28 @@ import { isRare } from './rare';
 import { weekLabel } from './editions';
 import type { CardLine, RatedCard, CardMint } from './types';
 
-const lum = (hex: string): number => {
-  const h = hex.replace('#', '');
-  if (h.length < 6) return 0.5;
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-};
+export const lookOf = cardLook;
 
-/** The player in his season's uniform. */
-export function lookOf(line: CardLine): Look {
-  const ht = line.ht ?? pickFor(line.sport, { nba: 79, nfl: 74, soccer: 71 });
-  const wt = line.wt ?? pickFor(line.sport, { nba: 215, nfl: 230, soccer: 165 });
-  const base = {
-    ht,
-    wt,
-    num: line.num,
-    hair: hairFor(line.pid),
-    beard: beardFor(line.pid),
-    skin: DEFAULT_SKIN,
-    hairColor: DEFAULT_HAIR,
-    jersey: line.c1,
-    trim: line.c2,
-    shoes: '#1b1b1f',
-  };
-  if (line.sport === 'nba') return { ...base, sport: 'nba', shorts: line.c1, socks: '#f2f2f2' };
-  if (line.sport === 'soccer') {
-    // Claude 2026-11-01: soccer heights are in centimetres; club colors only (no real kits), a keeper
-    // in a keeper's colors with gloves
-    const keeper = line.pos[0] === 'GK';
-    const shirt = keeper ? '#b6f23a' : line.c1;
-    const hIn = line.ht ? line.ht / 2.54 : 71;
-    return { ...base, ht: hIn, wt: Math.round(hIn * 2.35), sport: 'soccer', jersey: shirt, trim: keeper ? '#16161c' : line.c2, shorts: keeper ? shirt : lum(line.c2) > 0.75 ? line.c2 : line.c1, socks: shirt, sleeves: keeper ? 'long' : 'short', ...(keeper ? { gloves: '#f2f2ee' } : {}) };
-  }
-  const big = ['OT', 'OG', 'C', 'DE', 'DT'].includes(line.pos[0]);
-  // pants: white against a dark jersey, the trim color against a light one
-  const pants = lum(line.c1) < 0.5 ? '#e8e8e4' : line.c2;
-  return {
-    ...base,
-    sport: 'nfl',
-    shorts: pants,
-    socks: line.c1,
-    helmet: line.c1,
-    stripe: line.c2,
-    mask: lum(line.c1) < 0.35 ? '#c9ccd0' : '#2a2d33',
-    pants,
-    pads: big ? 1.25 : 1,
-    sleeves: 'short',
-  };
+function portraitKey(line: CardLine, pose: string): string {
+  return line.id + ':' + pose + (appearanceLoaded(line.sport) ? '' : ':fallback');
+}
+
+export function useCardCover(line:CardLine | undefined, pose:'stand'|'cheer'='stand') {
+  return useCover(line ? 'ut:'+portraitKey(line,pose) : null, ()=>line && ({
+    look:lookOf(line), pos:line.pos[0], variant:hashString(line.pid)>>>0,
+    stats:line.stats, cheer:pose==='cheer',
+  }));
 }
 
 const portraits = new Map<string, string>();
 
 /** The portrait as an image URL: drawn once per card and pose, then cached. */
 export function portraitUrl(line: CardLine, pose: 'stand' | 'cheer' = 'stand'): string {
-  const k = line.id + ':' + pose;
+  const k = portraitKey(line, pose);
   let url = portraits.get(k);
   if (url) return url;
   try {
-    const look = lookOf(line);
-    const px = Math.round((54 * Math.max(68, Math.min(88, look.ht))) / 80);
-    const sp = drawBody(look, pose === 'cheer' ? celebrate(0.25) : idle(0.15), { facing: 1.2, pitch: 0.1 }, px);
-    // trim to a fixed frame so every card's player stands on the same line
-    const W = 72;
-    const H = 78;
-    const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
-    const g = c.getContext('2d')!;
-    g.imageSmoothingEnabled = false;
-    g.drawImage(sp.canvas, Math.round(W / 2 - sp.ax), Math.round(H - 2 - sp.ay));
-    url = c.toDataURL();
-    freeCanvas(c);
-    freeCanvas(sp.canvas);
+    url = drawPortrait(lookOf(line), line.pos[0], pose === 'cheer', hashString(line.pid) >>> 0, line.stats);
   } catch {
     url = '';
   }
@@ -111,7 +62,7 @@ function pump() {
 
 /** The portrait now when it's drawn already (or `now`), otherwise as soon as its turn comes. */
 function usePortrait(line: CardLine, pose: 'stand' | 'cheer', now: boolean): string | null {
-  const k = line.id + ':' + pose;
+  const k = portraitKey(line, pose);
   const [, redraw] = useState(0);
   const have = portraits.get(k);
   const url = have ?? (now ? portraitUrl(line, pose) : null);
@@ -202,7 +153,9 @@ export function UtCard({ rc, w, level = 1, attrs, pose = 'stand', tilt, slot, cl
   // a big card (the details, a pack's reveal) is drawn there and then; the small ones of a list
   // or grid as their turn comes
   const big = w >= 120;
-  const src = usePortrait(l, pose, big);
+  const cover = useCardCover(big ? l : undefined,pose);
+  const classic = usePortrait(l,pose,big);
+  const src = cover ?? classic;
   const rare = isRare(rc);
   return (
     <span
@@ -255,7 +208,7 @@ export function UtCard({ rc, w, level = 1, attrs, pose = 'stand', tilt, slot, cl
             </span>
           </>
         )}
-        {src && <img className="utc-px" src={src} alt="" draggable={false} />}
+        {src && <img className="utc-px" data-studio={cover ? "true" : undefined} src={src} alt="" draggable={false} />}
         <span className="utc-top">
           <b className="utc-ovr">{rc.ovr}</b>
           <i className="utc-pos">{slot ?? rc.pos}</i>
@@ -273,12 +226,12 @@ export function UtCard({ rc, w, level = 1, attrs, pose = 'stand', tilt, slot, cl
         )}
         <span className="utc-plate">
           {/* Claude (UI reorganisation): no placeholder stamp while a 90+ copy waits for its number (card details says so) */}
-          {mint ? <CardStamp mint={mint} cardId={l.id} sport={l.sport} /> : null}
+          {mint ? <CardStamp mint={mint} cardId={l.evo?.length && l.variantOf ? l.variantOf.id : l.id} sport={l.sport} /> : null}
           {rc.tier === 'landmark' && l.landmark && <span className="utc-ticker">{l.landmark}</span>}
           <b className="utc-name">{name}</b>
           {attrs && (
             <span className="utc-attrs">
-              {(rc.face ?? rc.key).map(([c, , v]) => (
+              {cardSkills(rc).map(([c, , v]) => (
                 <span key={c}>
                   <b>{v}</b>
                   <i>{c}</i>

@@ -1,3 +1,4 @@
+import { keepArchive } from '../lib/update';
 import { specialEditions } from './specials';
 import { registerCombine, type CombineFile } from './nfl-combine';
 // Ultimate Team card data: every player-season as a CardLine, plus promo ("Hot Season") and legend
@@ -228,7 +229,7 @@ export function loadCards(sport: UtSport): Promise<CardPool> {
           return expandCards(m.default, r?.default);
         })
       : Promise.resolve({ lines: [], byId: new Map(), promos: [], legends: [] });
-    p.catch(() => pools.delete(sport));
+    void p.then(() => keepArchive(sport), () => pools.delete(sport));
     pools.set(sport, p);
   }
   return p;

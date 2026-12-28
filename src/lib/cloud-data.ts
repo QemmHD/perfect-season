@@ -1,6 +1,7 @@
 // Implemented by Codex. Progress is encrypted on the device; signing keys/admin credentials stay off the server.
 import { OPTIONAL_KEYS, PROFILE_STORAGE_KEYS, RECOVERY_KEYS, validateSaveValues } from "./recovery";
 import { isoWeek, weekday, type Playtime } from "./playtime";
+import type { Profile } from "./profile";
 
 export const CLOUD_KEYS = RECOVERY_KEYS.filter(
   (k) => k !== "perfect-season:key:v1",
@@ -265,22 +266,42 @@ export async function decryptProgress(
     );
   }
 }
+// A fresh club has only zero counters, empty lists/strings and false flags
+// (including New Era eligibility) besides its schema version. Any nonempty
+// list, including a single unclaimed reward or receipt, is worth preserving.
+function hasActivity(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  if (value && typeof value === "object")
+    return Object.values(value).some(hasActivity);
+  return Boolean(value);
+}
+
+/** Codex. Without a prior sync revision, auto-restore only over a fresh phone.
+ * Settings and onboarding can change on launch. Playtime is merged on restore. */
 export function hasPlayed(s: CloudSnapshot): boolean {
-  return (
-    CLOUD_KEYS.slice(0, 2).some((k) => {
-      const p = JSON.parse(s.values[k] ?? "null");
-      return (
-        p &&
-        (p.xp > 0 ||
-          p.coins > 50 ||
-          p.history?.length ||
-          p.ut?.owned?.length ||
-          p.ut?.starterClaimed ||
-          p.stats?.games)
-      );
-    }) ||
-    ["nba", "nfl"].some(
-      (sport) => !!s.values["perfect-season:checkpoint:" + sport],
-    )
-  );
+  return CLOUD_KEYS.some((key) => {
+    const raw = s.values[key];
+    if (!raw) return false;
+    if (key.startsWith("perfect-season:checkpoint:")) return true;
+    // Even a zero best means the player completed a ten-attempt drill.
+    if (key.startsWith("perfect-season:training:"))
+      return !/^\s*\{\s*\}\s*$/.test(raw);
+    if (!PROFILE_STORAGE_KEYS.includes(key)) return false;
+
+    const p = JSON.parse(raw) as Partial<Profile> | null;
+    if (!p) return false;
+    // Only the basketball profile holds the shared wallet. Older secondary
+    // profiles can have a zero placeholder and current ones omit it entirely.
+    const coins = p.coins ?? 50;
+    return !!(
+      coins > 50 || (key === PROFILE_STORAGE_KEYS[0] && coins < 50) ||
+      p.xp || p.gifts?.length || p.rewardDay || hasActivity(p.inventory) ||
+      p.history?.length || p.daily || hasActivity(p.stats) || hasActivity(p.streak) ||
+      p.h2h?.w || p.h2h?.l || p.h2h?.best ||
+      p.gauntlet?.best || p.gauntlet?.allBest || p.gauntlet?.clears ||
+      hasActivity(p.collection) || hasActivity(p.lb) || hasActivity(p.vs) ||
+      p.missions?.progress?.some(Boolean) || p.missions?.claimed?.some(Boolean) ||
+      Object.entries(p.ut ?? {}).some(([field, value]) => field !== "v" && hasActivity(value))
+    );
+  });
 }

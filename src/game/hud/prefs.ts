@@ -6,6 +6,9 @@ import type { SportId } from '../../engine/sport';
 
 export const PREFS_KEY = 'perfect-season:touch-prefs:v1';
 
+export type ModelMode = 'auto' | '3d' | 'classic';
+export type CameraMode = 'live' | 'wide' | 'close';
+
 export interface TouchPrefs {
   v: 1;
   /** calibration, shared by all sports (ms) */
@@ -14,6 +17,8 @@ export interface TouchPrefs {
   meter?: 'on' | 'off';
   /** bitmask of seen one-line hints, per sport */
   hints?: Partial<Record<SportId, number>>;
+  camera?: Partial<Record<SportId, CameraMode>>;
+  models?: ModelMode;
   autoDefend?: Partial<Record<SportId, boolean>>;
 }
 
@@ -34,14 +39,16 @@ function clean(raw: unknown): TouchPrefs {
   const r = raw as Record<string, unknown>;
   const out: TouchPrefs = { v: 1 };
   if (typeof r.offsetMs === 'number' && Number.isFinite(r.offsetMs) && Math.abs(r.offsetMs) <= 250) out.offsetMs = r.offsetMs;
+  if (r.models === 'auto' || r.models === '3d' || r.models === 'classic') out.models = r.models;
   if (r.controls === 'gestures' || r.controls === 'buttons') out.controls = r.controls;
   if (r.meter === 'on' || r.meter === 'off') out.meter = r.meter;
-  for (const field of ['hints', 'autoDefend'] as const) {
+  for (const field of ['hints', 'autoDefend', 'camera'] as const) {
     const v = r[field];
     if (!v || typeof v !== 'object') continue;
-    const m: Record<string, number | boolean> = {};
+    const m: Record<string, number | boolean | CameraMode> = {};
     for (const s of SPORTS) {
       const x = (v as Record<string, unknown>)[s];
+      if (field === 'camera' && (x === 'live' || x === 'wide' || x === 'close')) m[s] = x;
       if (field === 'hints' && typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < 2 ** 30) m[s] = x;
       if (field === 'autoDefend' && typeof x === 'boolean') m[s] = x;
     }
@@ -68,6 +75,7 @@ export function savePrefs(patch: Partial<TouchPrefs>): void {
   if (!s) return;
   const cur = loadPrefs();
   const next: TouchPrefs = { ...cur, ...patch, v: 1 };
+  if (patch.camera) next.camera = { ...cur.camera, ...patch.camera };
   if (patch.hints) next.hints = { ...cur.hints, ...patch.hints };
   if (patch.autoDefend) next.autoDefend = { ...cur.autoDefend, ...patch.autoDefend };
   try {

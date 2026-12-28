@@ -252,3 +252,19 @@ describe('render-only (the camera and the overlays never touch a play)', () => {
     expect(hashPlays(true)).toBe(hashPlays(false));
   });
 });
+
+
+it('retains a chosen fixed lens across the snap when motion is reduced', () => {
+  for (const mode of ['wide', 'live', 'close'] as const) {
+    const p = playAt('static lens', 'run');
+    const cam = new FootballCamera();
+    const view = { ...PHONES.A, p, mode, reduced: true, aim: null };
+    cam.update(view, 1/60);
+    const initial = cam.zoom;
+    if (mode === 'wide') expect(initial).toBeLessThan(1);
+    if (mode === 'close') expect(initial).toBeGreaterThan(1);
+    snap(p);
+    cam.update({ ...view, clutch: true }, 1/60);
+    expect(cam.zoom).toBe(initial);
+  }
+});

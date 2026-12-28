@@ -3,6 +3,9 @@
 // throws it down; only a posterizer dunks through contact).
 
 export interface Hooper {
+  /** Seasons in a Draft cell, for the era-specific kit. */
+  from?: number;
+  to?: number;
   id: string;
   name: string;
   /** short name for labels */
@@ -110,6 +113,17 @@ export interface Body {
   beatenAt?: number;
   /** Persistent across animation changes, so a dribble animation cannot reset a move's cooldown. */
   lastMoveAt?: number;
+  /** Short first-step read, then the outside foot used to change direction. */
+  probe?: { at: number; side: number };
+  launchAt?: number;
+  /** Rim axis when the swipe began. A live stick can bend the exit after the plant. */
+  crossPlant?: Pt & { side: number; top: number; accel: number; pushAt?: number };
+  /** Direction on entry to the euro, held until its second step. */
+  euroPlant?: Pt & { side: number };
+  /** An exhausted sprint needs a short recovery before it can restart. */
+  winded?: boolean;
+  /** Which defender made the contact, so a second defender still matters. */
+  contactWith?: number;
   /** Brief planted-contact response, separate from a turnover or a stun. */
   contactAt?: number;
   /** the last drive into a set defender: he bullied through it (true) or was walled off */
@@ -117,8 +131,17 @@ export interface Body {
   lastCatchAt?: number;
   /** the last pass he caught was a Dimer's (its tier share, 0-1): his catch-and-shoot window opens up */
   dimed?: number;
+  receivedFrom?: number;
+  /** Passing out of a jump keeps this player's momentum until he lands. */
+  airPass?: boolean;
   reboundAt?: number;
+  /** A timed block in the local defensive session. */
+  challengeAt?: number;
   shotTempo?: number;
+  /** In-game seconds between this shot's gather and takeoff. */
+  loadTime?: number;
+  /** Phase in bounce cycles, integrated with the fixed step for sound, hand and ball. */
+  bounce?: number;
   /** his last pump fake (one per PUMP_EVERY seconds) */
   pumpAt?: number;
   /** a defender who bit on a pump fake and left his feet: until he lands his contest is a tier lighter */
@@ -145,6 +168,10 @@ export interface Meter {
   style?: 'set' | 'catch' | 'pullup';
   /** the nearest defender's room at the press: a man that far off can only close out so well */
   room?: number;
+  /** Unsettled step-back at the gather. Clears on the next shot. */
+  retreat?: number;
+  /** The nearest closeout couldn't jump while sprinting across the release. */
+  flyBy?: { def: number; recoverAt: number };
   /** the result once released: -1 very early .. 1 very late, and whether it was green */
   off?: number;
   greened?: boolean;
@@ -159,7 +186,7 @@ export interface Meter {
   gatherAt?: number;
   /** (nba-2 fix) what a provisional gather's rise changed, so a tap whose lift arrives a frame or
    * three after the rise can still be taken back into a pump fake (`unrise`) */
-  rose?: { at: number; vx: number; vz: number; act: Act; actAt: number; def: number | null; dh: number; dvh: number; dAct: Act; dActAt: number };
+  rose?: { at: number; vx: number; vz: number; act: Act; actAt: number; crossPlant?: Body['crossPlant']; def: number | null; dh: number; dvh: number; dvx: number; dvz: number; dAct: Act; dActAt: number };
 }
 
 export interface BallFlight {
@@ -170,12 +197,18 @@ export interface BallFlight {
   t1: number;
   arc: number;
   who: number;
+  /** Passer for assist credit and interception risk, independent of animation. */
+  passer?: number;
   make?: boolean;
   points?: number;
   shot?: ShotKind;
   tried?: number[];
   /** a lofted pass (PASS held, to a man who can't finish an alley-oop): slower, over the hands */
   high?: boolean;
+  /** A cutting receiver runs through the pass. */
+  through?: Pt;
+  /** An improvised pass out of a finish. Greater exposure makes the ball easier to tip. */
+  dish?: { exposure: number; drewHelp: boolean };
 }
 
 export type EndKind = 'make' | 'miss' | 'steal' | 'int' | 'block' | 'clock' | 'out';
@@ -189,6 +222,11 @@ export interface PossEnd {
 }
 
 export interface Possession {
+  /** Practice only. The ball stays protected on the initial check-in. */
+  checkInUntil?: number;
+  /** Local playable defense only. An absent order keeps the seeded AI path. */
+  guard?: { idx: number; target?: Pt; pace: number };
+  drive?: import('./spacing').Drive;
   t: number;
   clock: number;
   bodies: Body[];
@@ -196,7 +234,7 @@ export interface Possession {
   ball: BallFlight | null;
   meter: Meter | null;
   /** a finish at the rim under way (gather, then up) */
-  finish: { kind: ShotKind; t0: number; tUp: number; target: number | null } | null;
+  finish: { kind: ShotKind; t0: number; tUp: number; target: number | null; committed?: boolean } | null;
   end: PossEnd | null;
   /**
    * How well the defense plays, beyond its ratings (Squad Battles' difficulty): 0 the standard, up
@@ -226,10 +264,15 @@ export interface Possession {
     target: Pt;
     until: number;
     plantedAt?: number;
+    /** Only the guard who called a screen can turn it into an early slip. */
+    caller?: number;
     rolling?: boolean;
+    /** The screen turned into a pop to this open spot behind the arc. */
+    pop?: Pt;
     sides: Record<number, number>;
-    /** ISO: when it was called, the strong side (+1 / -1), and whether the ball still has to go to the star */
+    /** Screen or ISO start time. */
     from?: number;
+    /** ISO strong side and whether the ball still has to go to the star. */
     side?: number;
     feed?: boolean;
   };

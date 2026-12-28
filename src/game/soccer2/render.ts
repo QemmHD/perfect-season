@@ -1,3 +1,7 @@
+import { MatchSurface } from '../pixel/surface';
+import { receiveMark } from '../pixel/receive-mark';
+import { floorGlass, pitchLines } from '../pixel/markings';
+import { ModelAtlas } from '../pixel/court3d/atlas';
 // Soccer v2 drawn as pixel art: implemented by Claude (Anthropic), 2026-11-01, in the style of the
 // football field (football2/render.ts). A broadcast camera with perspective sits behind the attack
 // looking at the goal; the pitch is drawn a row at a time from its top-down picture (persp.ts'
@@ -16,21 +20,24 @@
 // post that shivers when it's hit.
 // What each player looks like and which clip or pose he shows is chosen in pixel/select-soccer.ts.
 import { drawBody, freeCanvas, type Look, SpriteCache, CanvasOut } from '../pixel/body';
-import { mix, type RGB, rgb } from '../pixel/color';
-import { frameAt, mocapJoints, mocapKey } from '../pixel/mocap';
+import { rgb } from '../pixel/color';
+import { mocapJoints, mocapKey } from '../pixel/mocap';
+import { motionFor, SpriteBudget } from '../pixel/motion';
 import { drawGate } from '../pixel/ready';
 import { drawFloor, type FieldTex, levels, type PCam, pitchAt, project, skyRamp } from '../pixel/persp';
-import { onLine, type PitchTheme } from '../pixel/pitch';
-import { noise, PixBuf } from '../pixel/pixbuf';
+import { type PitchTheme } from '../pixel/pitch';
+import { matchPitch, stand } from '../pixel/venue';
 import { type ArtScale, ART_C, type ArtSprite, blitSprite, quantPx, toView } from '../pixel/art-scale';
 import { drawGroundMark, MARK_COLOR } from '../pixel/ground';
 import { drawnHeight, shoulderWidthPx } from '../pixel/proportions';
 import { animOf, heightM, lookFor, type Memo } from '../pixel/select-soccer';
 import { reducedMotion } from '../../ui/motion';
-import { artOf, ballR, type Box, camStep, type CamState, heightK, newCamState, SPRITE_TILT, spriteScale, WALL_Y } from './camera';
+import { cameraMode } from '../hud/camera-mode';
+import { artOf, ballR, type Box, camStep, type CamState, controlDirection, defensiveLens, pitchArt, type GroundAction, heightK, newCamState, pitchDirection, SPRITE_TILT, spriteScale, WALL_Y } from './camera';
 import { aimPoint, coneMult, GH, GHALF, GX, METER, PL, PW, ctrlOf, timingMiss, timingWord, type PassPlan } from './engine';
-import { nearestWithin, TAP_PLAYER_PX } from './controls';
+import { nearestWithin, type PlayerHit, playerHit, TAP_PLAYER_PX } from './controls';
 import { shotCone, topSpeed } from './ratings';
+import { approachPose, fromSpot, penaltyLens, type Approach } from './penalty-view';
 import type { Attack, Body, Pt } from './types';
 
 /** moved to pixel/select-soccer.ts (players-2); re-exported for the QA tools that import it here */
@@ -47,6 +54,10 @@ export interface SoccerKit {
 }
 
 export interface SoccerOverlay {
+  guestId?: string;
+  /** Local solo defense. The violet ball carrier remains under rival control. */
+  defender?: number;
+  approach?: Approach;
   /** the teammate a pass would go to now (the stick's choice) */
   target: number | null;
   /** the pass the stick would play now (its line on the grass) */
@@ -78,177 +89,36 @@ export interface Tag {
 /** Tag colours: ours gold, a teammate teal, the rival violet (V2 C.3). */
 export const TAG = { ours: '#ffe08a', mate: '#7ff5d6', rival: '#c4b5fd', word: '#d6e5ed', white: '#ffffff' } as const;
 
-/* ---------- the pitch (V2 C.2): one palette, retunable by the players team under its venue grant ---------- */
-
-/** Every colour and amount the pitch, its boards, its crowd and its light are drawn with. */
-export const PITCH = {
-  /** mow stripes across the pitch, every `stripeM` metres, and a faint checker along it */
-  stripes: ['#2e9a4a', '#288a41'] as const,
-  stripeM: 5.5,
-  checker: 0.035,
-  /** grass texture (± share) */
-  grain: 0.05,
-  /** the markings, blended over the grass */
-  line: '#f2fff2',
-  lineA: 0.85,
-  /** the run-off outside the lines, this much darker */
-  runoff: 0.12,
-  /** the boards: panel and light strip */
-  board: '#141a2a',
-  boardText: '#e9f1ff',
-  /** the LED panels on the boards behind the goal: each panel this many metres wide, lit this much in the
-   *  clubs' colours (Wave 1: a painted word mark foreshortened to ~5 px and read as garbled letters) */
-  boardPanelM: 4,
-  boardLit: 0.55,
-  /** the crowd's three value bands, nearest the pitch last, in 2-texel blocks */
-  crowd: ['#221d36', '#342d52', '#4a426e'] as const,
-  fleck: 0.06,
-  white: 0.02,
-  /** four floodlight pools on the grass: centre (m), radius (m), how much brighter toward `poolC` */
-  pools: [
-    { x: 12, y: 24, r: 24 },
-    { x: 56, y: 24, r: 24 },
-    { x: 12, y: 82, r: 24 },
-    { x: 56, y: 82, r: 24 },
-  ],
-  poolC: '#fff6d6',
-  poolK: 0.14,
-  /** the screen overlay: corners this much darker (night vignette); the top this much darker and greyer (depth) */
-  vignette: 0.18,
-  depth: 0.06,
-  haze: '#466e6e',
-  /** the far stand's height (m) and texels a metre */
-  wallH: 16,
-  wallK: 5,
-} as const;
-
-/** The texture's span (metres): the pitch, its run-off and boards, the fans along the touchlines. */
-const TX0 = -16;
-const TX1 = 84;
-const TY0 = -4;
-const TY1 = 116;
-
-/** The pitch, from straight above (8 texels a metre), as the perspective camera's floor, with its far stand. */
+// Astra: the surface recedes behind a slight blue atmospheric haze.
+export const PITCH = { vignette: 0.15, depth: 0.048, haze: '#6b889a' } as const;
 export function pitchTex(theme: PitchTheme): FieldTex {
-  const k = 8;
-  const W = (TX1 - TX0) * k;
-  const H = (TY1 - TY0) * k;
-  const buf = new PixBuf(W, H);
-  const home = rgb(theme.homeC1);
-  const trim = rgb(theme.homeC2);
-  const away = rgb(theme.awayC1);
-  const stripes = PITCH.stripes.map(rgb);
-  const line = rgb(PITCH.line);
-  const pool = rgb(PITCH.poolC);
-  const board = rgb(PITCH.board);
-  const boardText = rgb(PITCH.boardText);
-  const bands = PITCH.crowd.map(rgb);
-  const dark: RGB = [14, 22, 16];
-  // the boards behind the goal line, 1.25 m deep: LED panels in the two clubs' colours
-  const BOARD_Y0 = PL + 4.6;
-  const BOARD_Y1 = BOARD_Y0 + 1.25;
-  const fan = (side: number, row: number, seat: number): RGB => {
-    const n = noise(seat, row, side);
-    const band = bands[Math.max(0, 2 - Math.min(2, Math.floor(row / 3)))];
-    if (n < PITCH.white) return [236, 236, 240];
-    if (n < PITCH.white + PITCH.fleck) return n < PITCH.white + PITCH.fleck / 2 ? home : away;
-    return mix(band, [0, 0, 0], noise(seat, row, side + 7) * 0.18);
-  };
-  for (let ty = 0; ty < H; ty++) {
-    const y = TY1 - (ty + 0.5) / k;
-    for (let tx = 0; tx < W; tx++) {
-      const x = TX0 + (tx + 0.5) / k;
-      let col: RGB;
-      if (x >= -4 && x <= PW + 4 && y >= -4 && y <= PL + 4) {
-        const stripe = ((Math.floor((y + 1e-4) / PITCH.stripeM) % 2) + 2) % 2;
-        const across = ((Math.floor((x + 1e-4) / 8.5) % 2) + 2) % 2;
-        col = mix(stripes[stripe], across ? [255, 255, 255] : [0, 0, 0], PITCH.checker * 0.5);
-        const n = noise(Math.floor(x * 3), Math.floor(y * 3), 3) * 2 - 1;
-        col = mix(col, n > 0 ? [190, 230, 150] : [16, 44, 18], Math.abs(n) * PITCH.grain);
-        let light = 0;
-        for (const p of PITCH.pools) light = Math.max(light, 1 - Math.hypot(x - p.x, y - p.y) / p.r);
-        if (light > 0) col = mix(col, pool, light * light * PITCH.poolK);
-        if (x < 0 || x > PW || y < 0 || y > PL) col = mix(col, dark, PITCH.runoff);
-        if (onLine(x, y)) col = mix(col, line, PITCH.lineA);
-      } else if (y > BOARD_Y0 && y < BOARD_Y1 && x > -6 && x < PW + 6) {
-        // the boards behind the goal: a lit top edge over LED panels in the clubs' colours, with a dark seam
-        // between panels (no lettering: at the broadcast camera's angle the boards are only a few pixels deep)
-        const gy = Math.floor((BOARD_Y1 - y) * k) - 2;
-        const along = x + 6;
-        const panel = Math.floor(along / PITCH.boardPanelM);
-        const seam = along - panel * PITCH.boardPanelM < 0.3;
-        col = gy < 0 ? mix(board, boardText, 0.35) : seam ? board : mix(board, panel % 2 ? away : home, PITCH.boardLit);
-      } else if (x > -6 && x < PW + 6 && y > -6 && y < PL + 6) {
-        // the boards along the touchlines: home colours in panels with a light strip
-        const along = ((Math.floor(y / 3.2) % 2) + 2) % 2;
-        col = Math.abs(x + 5) < 0.6 || Math.abs(x - (PW + 5)) < 0.6 ? (along ? mix(trim, [255, 255, 255], 0.2) : home) : board;
-      } else if (x > -8 && x < PW + 8 && y > -8 && y < PL + 8) col = [18, 20, 30];
-      else {
-        // the fans from above, rows of 2-texel blocks in the three bands
-        const side = x < 0 ? -x - 8 : x - (PW + 8);
-        const row = Math.floor(Math.max(0, side) / 0.9);
-        const seat = Math.floor(y * 4);
-        col = Math.max(0, side) % 0.9 < 0.2 ? [16, 14, 26] : fan(x < 0 ? 1 : 2, row, seat);
-      }
-      buf.set(tx, ty, PixBuf.pack(col));
-    }
-  }
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  buf.put(canvas.getContext('2d')!);
+  const {canvas, k, x0, y0} = matchPitch(theme, PW, PL);
   const lv = levels(canvas, k);
   freeCanvas(canvas);
-  const { wall, wallW } = crowdWall(home, trim, away, bands);
-  return { lv, x0: TX0, y0: TY1, dark: PixBuf.pack(dark), wallY: WALL_Y, wallH: PITCH.wallH, wallK: PITCH.wallK, wall, wallW, sky: skyRamp() };
-}
-
-/** The far stand: a padded wall, an LED ribbon in the home colours, then the crowd in three bands
- * (brightest nearest the pitch) of 2-texel blocks with team flecks and a few white shirts. */
-function crowdWall(home: RGB, trim: RGB, away: RGB, bands: RGB[]): { wall: Uint32Array; wallW: number } {
-  const wallW = 512;
-  const k = PITCH.wallK;
-  const wallH = Math.round(PITCH.wallH * k);
-  const wall = new Uint32Array(wallW * wallH);
-  for (let y = 0; y < wallH; y++) {
-    const up = PITCH.wallH - y / k;
-    for (let x = 0; x < wallW; x++) {
-      let c: RGB;
-      if (up < 0.9) c = [20, 18, 28];
-      else if (up < 1.8) c = Math.floor(x / 24) % 2 ? mix(home, [255, 255, 255], 0.15) : trim;
-      else {
-        const bx = x >> 1;
-        const by = y >> 1;
-        const n = noise(bx, by, 11);
-        const tier = up < 6.5 ? 2 : up < 11 ? 1 : 0;
-        if (n < PITCH.white) c = [236, 236, 240];
-        else if (n < PITCH.white + PITCH.fleck) c = n < PITCH.white + PITCH.fleck / 2 ? home : away;
-        else c = mix(bands[tier], [0, 0, 0], noise(bx, by, 5) * 0.2);
-        if (by % 3 === 2) c = mix(c, [0, 0, 0], 0.3);
-      }
-      wall[y * wallW + x] = PixBuf.pack(c);
-    }
-  }
-  return { wall, wallW };
+  const fans = stand(theme.homeC1, theme.awayC1, theme.homeC2, 18, 12, 0.92, 112);
+  return { lv, x0, y0, dark: 0xff1b100a, wallY: WALL_Y, ...fans, sky: skyRamp() };
 }
 
 /** his drawn height in metres (V2's spread around the game's mean height) */
 const drawnM = (b: Body) => (drawnHeight('soccer', b.p.ht / 2.54) * 2.54) / 100;
 
 export class SoccerRenderer {
+  private readonly models = new ModelAtlas();
   W = 0;
   H = 0;
   zoom = 1;
   private cam: PCam | null = null;
+  /** The last painted players and shake in canvas pixels, for direct passes. */
+  private touch = { x: 0, y: 0, players: [] as PlayerHit[] };
   private tex: FieldTex | null = null;
-  private floor: { canvas: HTMLCanvasElement; img: ImageData; px: Uint32Array } | null = null;
+  private floor: { lined: boolean; canvas: HTMLCanvasElement; img: ImageData; px: Uint32Array } | null = null;
   private sprites = new SpriteCache<ArtSprite>(700);
   /** the art pixel (pixel/art-scale.ts), set by the screen from its canvas each frame */
   art: ArtScale = ART_C;
   private looks = new Map<string, Look>();
   private memos = new Map<string, Memo>();
   private last = new Map<string, ArtSprite>();
-  private budget = 0;
+  private budget = new SpriteBudget();
   private bits: { x: number; y: number; h: number; vx: number; vy: number; vh: number; life: number; color: string; size: number }[] = [];
   private acts = new Map<string, string>();
   private lastNow = 0;
@@ -264,7 +134,7 @@ export class SoccerRenderer {
    * What the host tells the camera and the HUD each frame: the action-safe box, the rects no name tag
    * may print over (the buttons, the stick, the bug, pause), the stoppage attack (Clutch).
    */
-  frameInfo: { safe: Box | null; controls: Box[]; clutch: boolean } = { safe: null, controls: [], clutch: false };
+  frameInfo: { safe: Box | null; controls: Box[]; clutch: boolean; reduced?: boolean } = { safe: null, controls: [], clutch: false };
   /** the floor drawn last, and the camera it was drawn for (redrawn only when that changes) */
   private floorKey = '';
   /** the night vignette and depth haze, drawn once per screen size */
@@ -286,9 +156,13 @@ export class SoccerRenderer {
   constructor(
     private theme: PitchTheme,
     private kits: { us: SoccerKit; them: SoccerKit; usGk: SoccerKit; themGk: SoccerKit },
+    readonly surface = new MatchSurface(),
   ) {}
 
   dispose() {
+    this.cam = null;
+    this.touch.players.length = 0;
+    this.models.dispose();
     this.sprites.dispose();
     for (const s of this.last.values()) freeCanvas(s.canvas);
     this.last.clear();
@@ -315,7 +189,9 @@ export class SoccerRenderer {
     const land = W > H;
     this.artK = land ? 1 : artOf(W);
     this.hk = land ? 1 : heightK(W);
+    this.cam = null;
     this.camSt = newCamState();
+    this.touch.players.length = 0;
   }
 
   /** The action-safe box this frame: the host's, or (before it has one) the screen under a bug's height. */
@@ -331,6 +207,18 @@ export class SoccerRenderer {
   /** The sprites' look-down angle at a pitch row: never steeper than SPRITE_TILT (camera.ts). */
   private tiltAt(y: number) {
     return Math.min(SPRITE_TILT, pitchAt(this.cam!, y));
+  }
+
+  private lookOf(b: Body, kitSide: 'us' | 'them'): Look {
+    const who = b.p.id + '|' + b.side + '|' + kitSide;
+    let look = this.looks.get(who);
+    if (!look) {
+      const kit = kitSide === 'us' ? this.kits.us : this.kits.them;
+      const gk = kitSide === 'us' ? this.kits.usGk : this.kits.themGk;
+      look = lookFor(b, kit, gk);
+      this.looks.set(who, look);
+    }
+    return look;
   }
 
   private sprite(b: Body, t: number, s: number, kitSide: 'us' | 'them'): ArtSprite {
@@ -361,29 +249,33 @@ export class SoccerRenderer {
     const facing = Math.atan2(-dir.y, dir.x);
     const fb = (Math.round((facing / (Math.PI * 2)) * dirs) + dirs) % dirs;
     const pitch = Math.round(this.tiltAt(b.y) / 0.15) * 0.15;
-    let look = this.looks.get(who);
-    if (!look) {
-      const kit = kitSide === 'us' ? this.kits.us : this.kits.them;
-      const gk = kitSide === 'us' ? this.kits.usGk : this.kits.themGk;
-      look = lookFor(b, kit, gk);
-      this.looks.set(who, look);
-    }
+    const look = this.lookOf(b, kitSide);
     const an = animOf(b, t, look, memo);
+    const stride = motionFor(memo, t, an);
+    if (this.models.active) {
+      const view = { facing, pitch: this.tiltAt(b.y) };
+      const size = Math.max(8, drawnM(b) * s);
+      const mirror = look.app?.foot === 'L' && (an.clip === 'kick' || (!an.clip && b.act === 'kick'));
+      const motion = an.clip ? stride.joints(look) : { ...an.pose, lift: 0 };
+      this.stats.sprites++;
+      return this.models.add(look, motion, view, size, mirror);
+    }
     const step = an.clip ? (px < 22 ? Math.max(3, an.step ?? 2) : (an.step ?? 2)) : 1;
-    const frame = an.clip ? frameAt(an.clip, an.ct ?? 0, step) : 0;
+    const frame = an.clip ? stride.frame(step, b.act === 'dribble') : 0;
     const key = an.clip ? mocapKey(an.clip, frame, 'clip') : an.key;
     const k = who + '|' + key + '|' + fb + '/' + dirs + '|' + px + '|' + pitch + this.art.keySuffix;
     let spr = this.sprites.get(k);
+    if (spr) this.budget.cached(who);
     this.stats.sprites++;
     if (!spr) {
       const last = this.last.get(who);
-      if (this.budget <= 0 && last) {
+      if (!this.budget.take(who, !last, b.act === 'dribble') && last) {
         this.stats.stale++;
         return last;
       }
-      this.budget--;
       const view = { facing: (fb / dirs) * Math.PI * 2, pitch };
-      const make = () => (an.clip ? drawBody(look!, mocapJoints(an.clip, frame, look!, { ground: 'clip' }), view, px) : drawBody(look!, { ...an.pose, lift: 0 }, view, px));
+      const mirror = look.app?.foot === 'L' && (an.clip === 'kick' || (!an.clip && b.act === 'kick'));
+      const make = () => (an.clip ? drawBody(look!, mocapJoints(an.clip, frame, look!, { ground: 'clip' }), view, px, mirror) : drawBody(look!, { ...an.pose, lift: 0 }, view, px, mirror));
       try {
         spr = toView(make(), this.art);
       } catch (e) {
@@ -403,19 +295,20 @@ export class SoccerRenderer {
   }
 
   /**
-   * The floor (grass, boards, the far stand, the sky), drawn at half resolution into an offscreen
+   * The floor (grass, boards, the far stand, the sky), drawn at phone resolution into an offscreen
    * canvas and redrawn only when the camera has moved by a pixel or more (V2 C.6: a still camera costs
    * one blit).
    */
   private drawGround(ctx: CanvasRenderingContext2D) {
     if (!this.tex) this.tex = pitchTex(this.theme);
-    const q = 2;
+    // Full CSS resolution on phones. Limit very large tablet/desktop casts.
+    const q = this.W * this.H > 620000 ? 2 : 1;
     if (!this.floor) {
       const canvas = document.createElement('canvas');
       canvas.width = Math.ceil(this.W / q);
       canvas.height = Math.ceil(this.H / q);
-      const img = canvas.getContext('2d')!.createImageData(canvas.width, canvas.height);
-      this.floor = { canvas, img, px: new Uint32Array(img.data.buffer) };
+      const img = canvas.getContext('2d', { willReadFrequently: true })!.createImageData(canvas.width, canvas.height);
+      this.floor = { lined: false, canvas, img, px: new Uint32Array(img.data.buffer) };
       this.floorKey = '';
     }
     const fl = this.floor;
@@ -423,13 +316,20 @@ export class SoccerRenderer {
     // the camera to about a pixel (a tenth of a metre at 9-12 px a metre), the axis row, the lens
     const px = 10;
     const key = [Math.round(c.cx * px), Math.round(c.cy * px), Math.round(c.ch * px), Math.round(c.hy), Math.round(c.f), c.pitch.toFixed(3)].join(',');
-    if (key !== this.floorKey) {
+    // If the display missed its budget, project markings onto the same
+    // 1:1 floor as the wood or grass. A held camera reuses the entire pass.
+    const lined = q === 1 && this.surface.useFloor;
+    if (key !== this.floorKey || lined !== fl.lined) {
       this.floorKey = key;
       this.stats.floors++;
       drawFloor(c, this.tex, fl.px, q);
-      fl.canvas.getContext('2d')!.putImageData(fl.img, 0, 0);
+      const ground = fl.canvas.getContext('2d')!;
+      ground.putImageData(fl.img, 0, 0);
+      if (lined) pitchLines(ground, (x,y)=>project(c,x,y), this.H, PW, PL);
+      fl.lined = lined;
     }
-    ctx.drawImage(fl.canvas, 0, 0, fl.canvas.width * q, fl.canvas.height * q);
+    floorGlass(ctx, fl.canvas, fl.canvas.width * q, fl.canvas.height * q);
+    if (!lined) pitchLines(ctx, (x,y)=>project(c,x,y), this.H, PW, PL);
   }
 
   /** The night vignette (corners darker) and the depth haze (the top of the screen darker and greyer),
@@ -498,7 +398,7 @@ export class SoccerRenderer {
     ctx.strokeStyle = 'rgba(240,244,248,0.42)';
     ctx.lineWidth = Math.max(1, Math.round(s * 0.035));
     ctx.beginPath();
-    const mesh = s > 14 ? 0.35 : 0.55;
+    const mesh = s > 20 ? .21 : s > 14 ? .32 : .55;
     // the back: verticals and rows
     for (let x = GX - GHALF; x <= GX + GHALF + 1e-6; x += mesh) {
       const p0 = back(x, 0);
@@ -517,6 +417,14 @@ export class SoccerRenderer {
     for (let x = GX - GHALF; x <= GX + GHALF + 1e-6; x += mesh) {
       const p0 = this.lens(x, PL, GH);
       const p1 = back(x, backH);
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+    }
+    // Roof mesh and edge cables are visible in the close-up.
+    if (s > 16) for (let d = mesh; d < D; d += mesh) {
+      const h = GH + (backH - GH) * d / D;
+      const p0 = this.lens(GX - GHALF, PL + d, h);
+      const p1 = this.lens(GX + GHALF, PL + d, h);
       ctx.moveTo(p0.x, p0.y);
       ctx.lineTo(p1.x, p1.y);
     }
@@ -565,20 +473,23 @@ export class SoccerRenderer {
     ctx.restore();
   }
 
-  private ball(ctx: CanvasRenderingContext2D, a: Attack) {
+  private ball(ctx: CanvasRenderingContext2D, a: Attack, side = 1) {
     const b = a.ball;
-    const g = this.lens(b.x, b.y);
+    const owner = b.owner !== null ? a.bodies[b.owner] : null;
+    // From a high camera, the forward foot is occluded by the torso. Show the
+    // ball outside his boot. Never offset a pass, tackle, set piece or shot.
+    const touch = owner && owner.role !== 'gk' && !a.setPiece && b.h < .25 && !a.kick;
+    const k = touch ? side * Math.max(.15, .49 - .32*Math.hypot(b.x-owner.x,b.y-owner.y)) : 0;
+    const g = this.lens(b.x + k, b.y);
     const r = ballR(g.s, this.artK);
-    // the shadow on the grass, smaller and fainter as it rises
     const lift = Math.min(1, b.h / 4);
-    ctx.fillStyle = 'rgba(8,26,8,' + (0.45 - lift * 0.25).toFixed(2) + ')';
+    ctx.fillStyle = 'rgba(6,24,10,' + (0.52 - lift * 0.28).toFixed(2) + ')';
     ctx.beginPath();
-    ctx.ellipse(Math.round(g.x), Math.round(g.y), Math.max(1.5, r * (1 - lift * 0.4)), Math.max(1, r * 0.45 * (1 - lift * 0.4)), 0, 0, Math.PI * 2);
+    ctx.ellipse(g.x + .5, g.y + .9, Math.max(1.8, r * 1.48), Math.max(1.1, r * .82), 0, 0, Math.PI * 2);
     ctx.fill();
-    const at = this.lens(b.x, b.y, b.h + 0.11);
-    const R = ballR(at.s, this.artK);
-    const X = Math.round(at.x);
-    const Y = Math.round(at.y);
+    const at = this.lens(b.x + k, b.y, b.h + 0.11);
+    const R = Math.max(2.9, at.s * this.artK * .158);
+    const X = at.x, Y = at.y;
     this.stats.ballPx = 2 * (R + 1);
     // a hard shot leaves a trail (over 22 m/s, V2 B.3.7): its last spots, fading
     const speed = Math.hypot(b.vx, b.vy, b.vh);
@@ -594,24 +505,35 @@ export class SoccerRenderer {
         ctx.fillRect(q.x - d, q.y - d, d * 2, d * 2);
       }
     } else this.trail.length = 0;
-    ctx.fillStyle = '#1a1c22';
+    ctx.save();
+    ctx.translate(X,Y);
     ctx.beginPath();
-    ctx.arc(X, Y, R + 1, 0, Math.PI * 2);
+    ctx.arc(0,0,R,0,Math.PI*2);
+    ctx.lineWidth = Math.max(.75, R*.2);
+    ctx.strokeStyle='#101b31';
+    ctx.stroke();
+    const leather=ctx.createRadialGradient(-.34*R,-.42*R,.15*R,0,0,1.04*R);
+    leather.addColorStop(0,'#ffffff');
+    leather.addColorStop(.67,'#fffef1');
+    leather.addColorStop(1,'#a2bbce');
+    ctx.fillStyle=leather;
     ctx.fill();
-    ctx.fillStyle = '#f6f6f2';
-    ctx.beginPath();
-    ctx.arc(X, Y, R, 0, Math.PI * 2);
-    ctx.fill();
-    // the panels, turning with the ball's travel
-    const spin = (b.x * 1.7 + b.y * 1.3) % 2;
-    ctx.fillStyle = '#2a2d35';
-    const d = Math.max(1, Math.round(R * 0.5));
-    if (R >= 3) {
-      ctx.fillRect(X - (spin < 1 ? d : 0), Y - Math.round(d / 2), d, d);
-      if (R >= 4) ctx.fillRect(X + Math.round(R * 0.35), Y + (spin < 1 ? 0 : -d), Math.max(1, d - 1), Math.max(1, d - 1));
-    } else ctx.fillRect(X - 1 + (spin < 1 ? 0 : 1), Y - 1, 1, 1);
-    ctx.fillStyle = 'rgba(255,255,255,0.8)';
-    ctx.fillRect(X - Math.round(R * 0.5), Y - Math.round(R * 0.6), 1, 1);
+    ctx.clip();
+    ctx.rotate((b.x*1.7 + b.y*1.3) % (Math.PI*2));
+    for(let i=-1;i<5;i++) {
+      const outer=i>=0;
+      const angle=i*Math.PI*2/5;
+      const dist=outer?R*.94:0,rad=R*(outer?.32:.34);
+      const x=dist*Math.cos(angle),y=dist*Math.sin(angle);
+      ctx.beginPath();
+      for(let j=0;j<5;j++) {
+        const a=angle+j*Math.PI*2/5;
+        ctx.lineTo(x+rad*Math.cos(a), y+rad*Math.sin(a));
+      }
+      ctx.fillStyle=outer?'#254c88':'#162339';
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   /** Turf kicked up by a tackle or a dive, or confetti for a goal in the scorer's kit (J-3, Claude
@@ -675,8 +597,19 @@ export class SoccerRenderer {
     const frac = Math.min(1, Math.max(0, held / span));
     const R = Math.max(24, Math.round(Math.min(this.W, this.H) * 0.085));
     const th = Math.max(7, Math.round(R * 0.27));
-    const cx = head.x;
-    const cy = Math.max(R + th + 64, head.y + Math.round(R * 0.25));
+    const spotKick = fromSpot(a);
+    const net = this.goalMouth();
+    // Protect the keeper's line of sight from the meter, including a
+    // near-post shot or a very low landscape frame.
+    const tight = spotKick || !!(net && net.y + net.h + R + th + 42 > head.y &&
+      head.x >= net.x - R - th && head.x <= net.x + net.w + R + th);
+    const margin = R + th + 12;
+    const side = !net || head.x <= net.x + net.w / 2 ? -1 : 1;
+    const shift = Math.abs(head.x + side * R * 2.15 - this.W / 2) < this.W / 2 - margin ? side : -side;
+    const want = spotKick ? this.W / 2 + R * 2.25 : tight ? head.x + shift * R * 2.15 : head.x;
+    const cx = Math.max(margin, Math.min(this.W - margin, want));
+    const bottom = this.safe().y + this.safe().h;
+    const cy = Math.min(bottom, Math.max(R + th + 64, head.y + Math.round(R * (tight ? 1.6 : .25))));
     const A0 = Math.PI + 0.36;
     const SW = Math.PI - 0.72;
     const band = (a0: number, a1: number, rr: number, w: number, color: string) => {
@@ -713,8 +646,11 @@ export class SoccerRenderer {
       this.tag(w, cx, cy - R - th - 16, col, 3);
       return;
     }
-    this.tag(m!.first ? 'FIRST TIME' : a.setPiece?.kind === 'penalty' ? 'PENALTY' : a.setPiece ? 'FREE KICK' : 'POWER', cx, cy - R - th - 16, TAG.word, 3);
-    this.miniGoal(ctx, a, cx, cy - R - th - 30);
+    this.tag(m!.driven ? 'POWER' : m!.first ? 'FIRST TIME' : a.setPiece?.kind === 'penalty' ? 'PENALTY' : a.setPiece ? 'FREE KICK' : 'SHOOT', cx, cy - R - th - 16, TAG.word, 3);
+    if (!spotKick) {
+      if (!net || net.w < 52 || net.x < 2 || net.x + net.w > this.W - 2 || net.y < this.safe().y)
+        this.miniGoal(ctx, a, cx, cy - R - th - 30);
+    }
   }
 
   /** The cone (degrees, 1 sd) a release now would have: it tightens toward the green and opens past it. */
@@ -872,13 +808,53 @@ export class SoccerRenderer {
   }
 
   /** The camera this frame (camera.ts): the safe box, Clutch, reduced motion and a replay's spot. */
-  private aimCamera(a: Attack) {
+  private aimCamera(a: Attack, defender?: number) {
     const now = performance.now();
     const dt = this.lastDraw ? Math.min(0.1, (now - this.lastDraw) / 1000) : 1 / 60;
     this.lastDraw = now;
     // new sprites this frame: five, or three when the last frame ran long (a slow phone catching up)
-    this.budget = dt > 0.025 ? 3 : 5;
-    this.cam = camStep(this.camSt, a, { W: this.W, H: this.H, safe: this.safe(), clutch: this.frameInfo.clutch, reduced: reducedMotion(), replay: this.replay }, dt, a.t);
+    this.budget.begin(dt > 0.025 ? 3 : 5);
+    const view = { W: this.W, H: this.H, mode: cameraMode('soccer'), safe: this.safe(), clutch: this.frameInfo.clutch, reduced: this.frameInfo.reduced ?? reducedMotion(), replay: this.replay };
+    if (!this.replay && fromSpot(a)) {
+      const lens = penaltyLens(view);
+      this.cam = lens.cam;
+      this.camSt.key = a;
+      this.artK = lens.art;
+      this.hk = lens.height;
+      return;
+    }
+    this.cam = camStep(this.camSt, a, view, dt, a.t);
+    const k = pitchArt(this.camSt.push);
+    this.artK = this.W > this.H ? 1 : artOf(this.W) * k;
+    this.hk = this.W > this.H ? 1 : heightK(this.W) * k;
+    if (defender !== undefined) this.cam = defensiveLens(this.camSt, this.cam, a, a.bodies[defender], this.safe(), this.hk, dt);
+  }
+
+  /** The keeper's choice is the only highlighted area. Never show a rival's aim. */
+  private diveZone(ctx: CanvasRenderingContext2D, guess: number) {
+    const x = GX + guess * GHALF * 2 / 3, half = GHALF * .31;
+    const tl = this.lens(x - half, PL, GH), tr = this.lens(x + half, PL, GH);
+    const bl = this.lens(x - half, PL), br = this.lens(x + half, PL);
+    const fill = ctx.createLinearGradient(0, tl.y, 0, bl.y);
+    fill.addColorStop(0, 'rgba(20,244,211,.06)');
+    fill.addColorStop(1, 'rgba(20,244,211,.40)');
+    ctx.save();
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(tl.x,tl.y);
+    ctx.lineTo(tr.x,tr.y);
+    ctx.lineTo(br.x,br.y);
+    ctx.lineTo(bl.x,bl.y);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#43f9db';
+    ctx.beginPath();
+    ctx.moveTo(bl.x, bl.y - 8);
+    ctx.lineTo(bl.x, bl.y);
+    ctx.lineTo(br.x, br.y);
+    ctx.lineTo(br.x, br.y - 8);
+    ctx.stroke();
+    ctx.restore();
   }
 
   /** Ground rings (V2 C.1.3): 2 px, flat on the grass round his feet. `arc`: the front half only. */
@@ -897,52 +873,101 @@ export class SoccerRenderer {
     ctx.stroke();
   }
 
+  /** A pair of small chevrons on the grass ahead of an active run. The marker
+   * follows the run direction and is never another button or a name chip. */
+  private runs(ctx: CanvasRenderingContext2D, a: Attack, carrier: Body) {
+    const safe = this.safe();
+    for (const b of a.bodies) {
+      if (b === carrier || b.side !== 'A' || !b.run || b.stunUntil > a.t) continue;
+      const q = this.lens(b.x, b.y);
+      const target = this.lens(b.run.x, b.run.y);
+      const dx = target.x - q.x;
+      const dy = target.y - q.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 34) continue;
+      // On runs away from camera clear the head, on lateral cuts clear the hips.
+      const d = Math.min(dist, 19 + 24 * Math.max(0, -dy / dist));
+      const x = Math.round(q.x + d * dx / dist);
+      const y = Math.round(q.y + d * dy / dist);
+      if (x < safe.x+12 || x > safe.x+safe.w-12 || y < safe.y+13 || y > safe.y+safe.h-13) continue;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(Math.atan2(dy, dx));
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (const offset of [0, 5]) {
+        ctx.moveTo(offset - 4, -4);
+        ctx.lineTo(offset, 0);
+        ctx.lineTo(offset - 4, 4);
+      }
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(3,39,43,0.87)';
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#75ffdc';
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   /**
    * Teal edge arrows (V2 B.3.2, the mockup's "R9"): every teammate off the screen, under the bug or
    * under the thumbs gets a chevron at the action-safe box's edge, pointing at him, with his initial and
    * number. Tapping one passes to him.
    */
-  private edgeArrows(ctx: CanvasRenderingContext2D, a: Attack, c: Body) {
-    const mates = a.bodies.filter((b) => b.side === c.side && b !== c && b.role !== 'gk').map((b) => ({ id: b.id, ...this.lens(b.x, b.y) }));
-    this.arrows = placeArrows(mates, this.safe(), this.W);
+  private edgeArrows(ctx: CanvasRenderingContext2D, a: Attack, c: Body, target:number|null, defending = false) {
+    const mates = a.bodies.filter(b => defending ? b.id === target : b.side === c.side && b !== c && b.role !== 'gk')
+      .map(b => ({ id: b.id, ...this.lens(b.x, b.y) }));
+    this.arrows = placeArrows(mates, this.safe(), this.W, defending);
     for (const { id, x, y, ang } of this.arrows) {
       const b = a.bodies[id];
-      const text = (b.p.tag[0] ?? '?') + (b.p.num ?? '');
+      const text = b.p.num != null ? (b.p.tag[0] || '') + b.p.num : b.p.tag.slice(0,3);
+      const primary = id === target;
       ctx.save();
       ctx.translate(x, y);
-      // the chevron, pointing out toward him
-      ctx.rotate(ang);
-      ctx.fillStyle = 'rgba(4,22,26,0.82)';
+      const side = Math.cos(ang) >= 0 ? 1 : -1;
+      const col = primary ? '#ffd783' : MARK_COLOR.target;
+      const bg = '#062532';
+      ctx.fillStyle = primary ? col : bg;
+      ctx.strokeStyle = primary ? bg : col;
+      ctx.lineWidth = 1.25;
       ctx.beginPath();
-      ctx.moveTo(14, 0);
-      ctx.lineTo(2, -10);
-      ctx.lineTo(2, 10);
+      ctx.moveTo(-side*20,-10);
+      ctx.lineTo(side*12,-10);
+      ctx.lineTo(side*19,Math.max(-7, Math.min(7,Math.sin(ang)*9)));
+      ctx.lineTo(side*12,10);
+      ctx.lineTo(-side*20,10);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = MARK_COLOR.target;
-      ctx.beginPath();
-      ctx.moveTo(12, 0);
-      ctx.lineTo(4, -7);
-      ctx.lineTo(4, 7);
-      ctx.closePath();
-      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = primary ? bg : '#eafff9';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'italic 900 11px Archivo, sans-serif';
+      ctx.fillText(text.toUpperCase(), -side*3, .7, 27);
       ctx.restore();
-      // the chip: his initial and number, on the inside of the arrow
-      const w = (text.length * 4 - 1) * 2;
-      const tx = Math.round(x - Math.cos(ang) * (w / 2 + 8));
-      const ty = Math.round(y - Math.sin(ang) * 10) - 5;
-      label(ctx, text, tx, ty, '#062a24', this.W, MARK_COLOR.target);
     }
   }
 
   draw(ctx: CanvasRenderingContext2D, a: Attack, o: SoccerOverlay, kitOf: (b: Body) => 'us' | 'them') {
     // the first frame waits for the clips and looks (players-3, pixel/ready.ts)
     if (!drawGate('soccer')) return;
+    const paintStart = performance.now();
     ctx.setTransform(this.art.backing, 0, 0, this.art.backing, 0, 0);
     this.tags.length = 0;
     this.stats.draws++;
     ctx.imageSmoothingEnabled = false;
-    this.aimCamera(a);
+    this.aimCamera(a, o.defender);
+    const spotKick = !this.replay && fromSpot(a);
+    if (spotKick) {
+      // Isolate pose, shadow and ring from the authoritative kick. Outfield
+      // players wait behind the arc and never cross the two-player shot.
+      const taker = a.taker ?? a.shotBy ?? a.ctrl;
+      const bodies = a.bodies.slice();
+      const look = this.lookOf(bodies[taker], kitOf(bodies[taker]));
+      bodies[taker] = approachPose(a, bodies[taker], o.approach, look.app?.foot === 'L');
+      a = { ...a, bodies, ctrl: taker };
+    }
     if (a.end?.kind === 'G' && this.goalAt === null) this.goalAt = a.t;
     if (!a.end) {
       this.goalAt = null;
@@ -952,26 +977,49 @@ export class SoccerRenderer {
     const jy = o.jolt?.y ?? 0;
     ctx.save();
     ctx.translate(jx, jy);
+    this.touch.x = jx;
+    this.touch.y = jy;
+    this.touch.players.length = 0;
     this.drawGround(ctx);
     this.net(ctx, a);
     const ballBehind = a.ball.y > PL + 0.05;
     if (ballBehind) this.ball(ctx, a);
+    if (spotKick && o.defender !== undefined && a.guess !== undefined && !a.end) this.diveZone(ctx, a.guess);
     this.frame(ctx);
+    const players = spotKick ? a.bodies.filter(b => b.role === 'gk' || b === ctrlOf(a)) : a.bodies;
     // shadows (pixel/ground.ts: V2's soft contact shadow, shrinking as he rises)
-    for (const b of a.bodies) {
+    for (const b of players) {
       const f = this.lens(b.x, b.y);
       const look = this.looks.get(b.p.id + '|' + b.side + '|' + kitOf(b));
       drawGroundMark(ctx, { x: f.x, y: f.y, shoulderPx: shoulderWidthPx(b.p.ht / 2.54, look?.wt ?? Math.round(23 * heightM(b) ** 2 * 2.2046), drawnM(b) * f.s * this.artK), pitch: pitchAt(this.cam!, b.y), lift: b.h / heightM(b) });
     }
     const c = ctrlOf(a);
-    const ours = o.ours !== false;
+    const defender = o.defender === undefined ? undefined : a.bodies[o.defender];
+    const ours = !defender && o.ours !== false;
     if (!a.end) {
       // gold under the man you control (violet for the rival's taker), teal under the pass's man,
       // a red arc on the defender closing the ball (V2 C.1.3)
+      const guest = o.guestId && a.bodies.find(b=>b.p.id===o.guestId);
+      if (guest && guest!==c) this.ring(ctx,guest,'#ffffff',0.7);
       this.ring(ctx, c, ours ? RING.gold : RING.rival, 0.62);
+      if (defender) {
+        this.ring(ctx, defender, RING.gold, 0.68);
+        // The teal arc faces the live ball through a block or challenge.
+        if (a.defense?.action && a.defense.id === defender.id) {
+          const f = this.lens(defender.x, defender.y);
+          const ball = this.lens(a.ball.x, a.ball.y);
+          this.ring(ctx, defender, RING.teal, 0.96, Math.atan2(ball.y - f.y, ball.x - f.x));
+        }
+      }
+      const turn=a.touchCut;
+      if(ours && !this.replay && turn?.by===c.id && turn.expires>=a.t && turn.flightAt===a.ball.flight?.at) {
+        const f=this.lens(c.x,c.y);
+        receiveMark(ctx,f,this.lens(c.x+turn.side,c.y),f.s*this.artK*.645);
+      }
       if (ours && o.target !== null && a.bodies[o.target]) this.ring(ctx, a.bodies[o.target], RING.teal, 0.55);
       const carrier = a.ball.owner !== null ? a.bodies[a.ball.owner] : null;
       if (ours && carrier && carrier.side === 'A') {
+        if (!a.meter && !a.setPiece && !this.replay) this.runs(ctx, a, carrier);
         let near: Body | null = null;
         let nd = 3.5;
         for (const b of a.bodies)
@@ -993,33 +1041,44 @@ export class SoccerRenderer {
     const items: { y: number; draw: () => void }[] = [];
     const heads: Record<number, { x: number; y: number }> = {};
     let drew = 0;
-    for (const b of a.bodies) {
+    this.models.begin(this.art.option === 'C');
+    for (const b of players) {
+      const f = this.lens(b.x, b.y, b.h);
+      if (f.y < -90 || f.y > this.H + 120 || f.x < -90 || f.x > this.W + 90) continue;
+      const spr = this.sprite(b, a.t, this.W > this.H ? this.lens(b.x, b.y).s : spriteScale(this.lens(b.x, b.y).s, this.artK), kitOf(b));
       items.push({
         y: b.y,
         draw: () => {
-          const f = this.lens(b.x, b.y, b.h);
-          if (f.y < -90 || f.y > this.H + 120 || f.x < -90 || f.x > this.W + 90) return;
-          const spr = this.sprite(b, a.t, this.W > this.H ? this.lens(b.x, b.y).s : spriteScale(this.lens(b.x, b.y).s, this.artK), kitOf(b));
-          const x = Math.round(f.x - spr.ax);
-          const y = Math.round(f.y - spr.ay);
+          const x = spr.region ? f.x - spr.ax : Math.round(f.x - spr.ax);
+          const y = spr.region ? f.y - spr.ay : Math.round(f.y - spr.ay);
           blitSprite(ctx, spr, x, y);
           heads[b.id] = { x: Math.round(f.x), y: y + spr.top };
+          if (defender ? b.role === 'def' && b.act !== 'wall' : b.side === 'A')
+            this.touch.players.push({ id: b.id, x: f.x, y: f.y, top: y + spr.top });
           if (b === c) this.stats.ctrlPx = spr.ay - spr.top;
           drew++;
         },
       });
     }
-    if (!ballBehind) items.push({ y: a.ball.y - 0.25, draw: () => this.ball(ctx, a) });
+    if (!ballBehind) {
+      const owner = a.ball.owner === null ? null : a.bodies[a.ball.owner];
+      const foot = owner && this.looks.get(owner.p.id + '|' + owner.side + '|' + kitOf(owner))?.app?.foot;
+      const side = (foot === 'L' ? -1 : 1) * (owner && owner.fy < -.1 ? -1 : 1);
+      const depth = owner ? Math.min(a.ball.y,owner.y) : a.ball.y;
+      items.push({ y: depth - .25, draw: () => this.ball(ctx, a, side) });
+    }
+    this.models.flush();
     items.sort((p, q) => q.y - p.y);
     for (const it of items) it.draw();
     this.particles(ctx, a, kitOf);
     if (this.W <= this.H) this.drawOverlay(ctx);
     // the man you're on: his name; his stamina once sprinting has cost some
-    const h = heads[c.id];
+    const controlled = defender ?? c;
+    const h = heads[controlled.id];
     if (h && !a.end) {
-      const f = this.lens(c.x, c.y);
+      const f = this.lens(controlled.x, controlled.y);
       const S = f.s * this.artK;
-      if (a.stamina < 0.99) {
+      if (!defender && a.stamina < 0.99) {
         const w = Math.max(18, Math.round(S * 1.4));
         const hh = Math.max(3, Math.round(S * 0.13));
         const x = Math.round(f.x - w / 2);
@@ -1031,21 +1090,28 @@ export class SoccerRenderer {
       }
       // his name under his feet (over his head it would hide the ball he's about to play); over his
       // head when under his feet it would print on a button, the stick or the bug (V2 C.3)
-      if (!a.meter) {
-        const spot = ctrlTagSpot(c.p.tag, f.x, f.y, h.y, f.s * this.artK, this.W, this.frameInfo.controls);
-        this.tag(c.p.tag, f.x, spot.ty, ours ? TAG.ours : TAG.rival, 5);
+      if (spotKick && defender) {
+        const mouth = this.goalMouth()!;
+        if (mouth.y - this.safe().y > 20) this.tag(controlled.p.tag, this.W / 2, mouth.y - 14, TAG.ours, 5);
+      } else if (defender ? !arrowFor(f, this.safe(), this.W, true) : !a.meter) {
+        const spot = ctrlTagSpot(controlled.p.tag, f.x, f.y, h.y, f.s * this.artK, this.W, this.frameInfo.controls);
+        this.tag(controlled.p.tag, f.x, spot.ty, ours || defender ? TAG.ours : TAG.rival, 5);
       }
     }
-    if (ours && o.target !== null && heads[o.target] && !a.end && !a.meter) {
+    // Label each passing option once. Off-screen targets get one numbered
+    // touch tab, not a second name fighting it for the edge.
+    const tagged = (b: Body) => this.W <= this.H && arrowFor(this.lens(b.x,b.y), this.safe(), this.W);
+    if (ours && o.target !== null && heads[o.target] && !a.end && !a.meter && !tagged(a.bodies[o.target])) {
       const t = a.bodies[o.target];
       this.tag(t.p.tag, heads[o.target].x, heads[o.target].y - 15, TAG.mate, 2);
     }
-    if (o.names && ours) for (const b of a.bodies) if (b.side === 'A' && b !== c && heads[b.id]) this.tag(b.p.tag, heads[b.id].x, heads[b.id].y - 15, TAG.white, 1);
+    if (o.names && ours && !spotKick) for (const b of a.bodies) if (b.side === 'A' && b !== c && b.id !== o.target && heads[b.id] && !tagged(b)) this.tag(b.p.tag, heads[b.id].x, heads[b.id].y - 15, TAG.white, 1);
     if (o.pass && !a.meter && !a.end) this.passLine(ctx, a, o.pass);
-    if (a.meter) this.aim(ctx, a);
-    if (h && !a.end) this.meter(ctx, a, h);
+    // No rival aim, timing meter or raised shot preview when defending.
+    if (!defender && a.meter) this.aim(ctx, a);
+    if (!defender && h && !a.end) this.meter(ctx, a, h);
     // a free kick's bend: an arrow over the ball the way it will swing
-    if (a.setPiece?.kind === 'freekick' && Math.abs(a.curl) > 0.05 && !a.end) {
+    if (!defender && a.setPiece?.kind === 'freekick' && Math.abs(a.curl) > 0.05 && !a.end) {
       const p0 = this.lens(a.ball.x, a.ball.y, 1.6);
       const dir = a.curl > 0 ? -1 : 1;
       const len = Math.max(14, Math.round(p0.s * 1.4 * Math.abs(a.curl)));
@@ -1058,51 +1124,75 @@ export class SoccerRenderer {
       if (!a.meter) this.tag('BEND', p0.x, p0.y - 22, '#ffd23a', 2);
     }
     // teammates outside the box: arrows at its edge (ours, in open play and at set pieces)
-    if (ours && !a.end && this.W <= this.H) this.edgeArrows(ctx, a, c);
+    if (!spotKick && defender && !a.end) this.edgeArrows(ctx, a, c, defender.id, true);
+    else if (!spotKick && ours && !a.end && this.W <= this.H) this.edgeArrows(ctx, a, c, o.target);
     else this.arrows.length = 0;
     // every tag at once, stacked where two would print over each other ("FBENDICK", V-3)
-    for (const t of layoutLabels(this.tags.splice(0), this.W, this.H, o.keepOut)) label(ctx, t.s, t.x, t.y, t.color, this.W);
+    const noTags = [...(o.keepOut ?? []), ...this.arrows.map(({x,y})=>({ x:x-21,y:y-11,w:42,h:22 }))];
+    if (defender) {
+      // A defender often faces downscreen. Keep the chip clear of the
+      // attacking player's next touch in a tight one-on-one.
+      const ball = this.lens(a.ball.x, a.ball.y, a.ball.h);
+      noTags.push({ x: ball.x - 13, y: ball.y - 13, w: 26, h: 26 });
+    }
+    for (const t of layoutLabels(this.tags.splice(0), this.W, this.H, noTags)) label(ctx, t.s, t.x, t.y, t.color, this.W);
     ctx.restore();
     if (o.flash > 0) {
       ctx.fillStyle = 'rgba(255,255,255,' + Math.min(reducedMotion() ? 0.3 : 0.8, o.flash).toFixed(2) + ')';
       ctx.fillRect(0, 0, this.W, this.H);
     }
     if (drew > 0) this.firstFrame = true;
+    this.surface.frame(paintStart, performance.now());
+  }
+
+  /** Read the same lens that put this attack on screen. */
+  steering(a: Attack, screen: Pt, action: GroundAction): Pt {
+    return controlDirection(this.camSt.key === a ? this.cam : null, a, screen, action);
+  }
+
+  defensiveRun(a: Attack, id: number, screen: Pt): Pt {
+    return pitchDirection(this.camSt.key === a ? this.cam : null, a.bodies[id], screen);
+  }
+
+  runSlope(a: Attack, id: number, screen: Pt): number {
+    const d = pitchDirection(this.camSt.key === a ? this.cam : null, a.bodies[id], screen);
+    return d.x / Math.max(0.001, d.y);
+  }
+
+  /** The defender's gold edge tab is already selected. Prioritize a
+   * teammate in front of it when the user taps to change shirts. */
+  defenderAt(a: Attack, sx: number, sy: number, r = TAP_PLAYER_PX): number | null {
+    if (!this.cam || this.camSt.key !== a) return null;
+    return playerHit(this.touch.players, sx - this.touch.x, sy - this.touch.y, r);
   }
 
   /** The teammate under a screen point (for tap-to-pass): an edge arrow (22 px, a 44 px target), else
    * the nearest man's body within `r` pixels. */
   bodyAt(a: Attack, sx: number, sy: number, r = TAP_PLAYER_PX): number | null {
-    if (!this.cam) return null;
-    const arrow = nearestWithin(this.arrows, sx, sy, 22);
-    if (arrow) return arrow.id;
-    const pts = a.bodies
-      .filter((b) => b.side === 'A')
-      .map((b) => {
-        const f = this.lens(b.x, b.y);
-        // the middle of his sprite: half his height up from his feet
-        return { id: b.id, x: f.x, y: f.y - (b.p.ht / 100) * f.s * this.artK * 0.43 };
-      });
-    return nearestWithin(pts, sx, sy, r)?.id ?? null;
+    if (!this.cam || this.camSt.key !== a) return null;
+    const x = sx - this.touch.x;
+    const y = sy - this.touch.y;
+    return nearestWithin(this.arrows, x, y, 22)?.id ?? playerHit(this.touch.players, x, y, r);
   }
 }
 
 /** Does a teammate at screen point `f` get an edge arrow: off the screen across, above the safe box
  * (under the bug) or well below it (under the thumbs)? */
-export const arrowFor = (f: { x: number; y: number }, box: Box, W: number) => f.x < 6 || f.x > W - 6 || f.y < box.y - 10 || f.y > box.y + box.h + 40;
+export const arrowFor = (f: { x: number; y: number }, box: Box, W: number, defending = false) =>
+  f.x < 6 || f.x > W - 6 || f.y < box.y + (defending ? 5 : -10) || f.y > box.y + box.h + (defending ? -5 : 40);
 
 /**
  * Where the edge arrows go: for each teammate `arrowFor` picks, on the line from the safe box's centre
  * to him, 20 px inside its edge; two never closer than 30 × 24 px (the later moves along the edge).
  * Pure, for camera.test.
  */
-export function placeArrows(mates: readonly { id: number; x: number; y: number }[], box: Box, W: number): { id: number; x: number; y: number; ang: number }[] {
-  const m = 20;
+export function placeArrows(mates: readonly { id: number; x: number; y: number }[], box: Box, W: number, defending = false): { id: number; x: number; y: number; ang: number }[] {
+  const m = 23;
   const cx = box.x + box.w / 2;
   const cy = box.y + box.h / 2;
   const out: { id: number; x: number; y: number; ang: number }[] = [];
   for (const f of mates) {
-    if (!arrowFor(f, box, W)) continue;
+    if (!arrowFor(f, box, W, defending)) continue;
     const dx = f.x - cx;
     const dy = f.y - cy;
     const k = Math.min(dx ? (box.w / 2 - m) / Math.abs(dx) : Infinity, dy ? (box.h / 2 - m) / Math.abs(dy) : Infinity);
@@ -1112,10 +1202,10 @@ export function placeArrows(mates: readonly { id: number; x: number; y: number }
     const side = Math.abs(dx) * box.h > Math.abs(dy) * box.w;
     let x = x0;
     let y = y0;
-    for (let n = 1; n < 24 && out.some((p) => Math.abs(p.x - x) < 30 && Math.abs(p.y - y) < 24); n++) {
+    for (let n = 1; n < 24 && out.some((p) => Math.abs(p.x - x) < 44 && Math.abs(p.y - y) < 35); n++) {
       const o = (n % 2 ? 1 : -1) * Math.ceil(n / 2);
-      if (side) y = Math.max(box.y + m, Math.min(box.y + box.h - m, y0 + o * 26));
-      else x = Math.max(box.x + m, Math.min(box.x + box.w - m, x0 + o * 32));
+      if (side) y = Math.max(box.y + m, Math.min(box.y + box.h - m, y0 + o * 44));
+      else x = Math.max(box.x + m, Math.min(box.x + box.w - m, x0 + o * 46));
     }
     out.push({ id: f.id, x, y, ang: Math.atan2(dy, dx) });
   }
@@ -1150,14 +1240,9 @@ function mixHex(a: string, b: string, k: number): string {
   return '#' + ((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, '0');
 }
 
-const F35: Record<string, string> = {
-  A: '010101111101101', B: '110101110101110', C: '011100100100011', D: '110101101101110', E: '111100110100111', F: '111100110100100', G: '011100101101011', H: '101101111101101', I: '111010010010111', J: '001001001101010', K: '101101110101101', L: '100100100100111', M: '101111111101101', N: '110101101101101', O: '010101101101010', P: '110101110100100', Q: '010101101110011', R: '110101110101101', S: '011100010001110', T: '111010010010010', U: '101101101101111', V: '101101101101010', W: '101101111111101', X: '101101010101101', Y: '101101010010010', Z: '111001010100111',
-  '0': '111101101101111', '1': '010110010010111', '2': '111001111100111', '3': '111001011001111', '4': '101101111001001', '5': '111100111001111', '6': '111100111101111', '7': '111001010010010', '8': '111101111101111', '9': '111101111001111', ' ': '000000000000000', '-': '000000111000000', '.': '000000000000010', "'": '010010000000000', '!': '010010010000010',
-};
-
 /** A tag's chip on screen, as `label` draws it (kept on screen; 16 px tall: 10 px letters and padding). */
 export function tagBox(s: string, x: number, y: number, W: number): { x: number; y: number; w: number; h: number } {
-  const w = (s.length * 4 - 1) * 2;
+  const w = Math.max(12, Math.min(W-12, s.length * 7 + 2));
   const x0 = Math.max(3, Math.min(W - w - 3, Math.round(x - w / 2)));
   return { x: x0 - 3, y: y - 3, w: w + 6, h: 16 };
 }
@@ -1202,19 +1287,24 @@ export function layoutLabels(tags: readonly Tag[], W: number, H: number, keepOut
   return placed.flatMap((p) => (p.t ? [p.t] : []));
 }
 
-/** A name tag: 3x5 letters doubled up, on a dark chip, kept on screen (the football field's). */
-export function label(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, W: number, chip: string | null = 'rgba(6,10,8,0.78)') {
-  const z = 2;
-  const up = s.toUpperCase();
-  const w = (up.length * 4 - 1) * z;
-  const x0 = Math.max(3, Math.min(W - w - 3, Math.round(x - w / 2)));
+/** Same Archivo jersey tag as basketball and gridiron. Layout and paint
+ * share one bounded footprint, including accents and long surnames. */
+export function label(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, color: string, W: number, chip: string | null = 'rgba(3,22,32,.91)') {
+  if (!s) return;
+  const box=tagBox(s,x,y,W);
+  const left=box.x,right=left+box.w,top=box.y,base=top+box.h;
+  ctx.save();
   if (chip) {
-    ctx.fillStyle = chip;
-    ctx.fillRect(x0 - 3, y - 3, w + 6, 5 * z + 6);
+    ctx.fillStyle=chip;
+    ctx.beginPath();
+    ctx.moveTo(left+3,top);ctx.lineTo(right,top);
+    ctx.lineTo(right-3,base);ctx.lineTo(left,base);
+    ctx.closePath();ctx.fill();
   }
-  ctx.fillStyle = color;
-  for (let i = 0; i < up.length; i++) {
-    const g = F35[up[i]] ?? F35[' '];
-    for (let r = 0; r < 5; r++) for (let col = 0; col < 3; col++) if (g[r * 3 + col] === '1') ctx.fillRect(x0 + (i * 4 + col) * z, y + r * z, z, z);
-  }
+  ctx.font='italic 900 11px Archivo, sans-serif';
+  ctx.fillStyle=color;
+  ctx.textAlign='center';
+  ctx.textBaseline='middle';
+  ctx.fillText(s.toUpperCase(),(left+right)/2,top+box.h/2+.9,box.w-6);
+  ctx.restore();
 }

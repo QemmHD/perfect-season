@@ -8,6 +8,7 @@
 // next (players-4: the 18 silhouettes, facial hair, gear).
 import { type Accent, type Appearance, appearanceFor, buildOf, type BuildCtx, hairHex, NEUTRAL_SKIN, type Ref, skinTone, type Sport } from './appearance';
 import type { Look } from './body';
+import { wearsDoubleZero } from './uniforms';
 import type { CardLine } from '../../ut/types';
 import { pickFor } from '../../engine/sport';
 
@@ -23,7 +24,7 @@ export interface KitColors {
   stripe?: string;
   mask?: string;
   pants?: string;
-  /** soccer: a keeper's gloves */
+  /** Fallback for a keeper with no personal glove colour. */
   gloves?: string;
 }
 
@@ -102,6 +103,15 @@ function fromApp(sport: Sport, app: Appearance, kit: KitColors, htIn: number, wt
   };
 }
 
+// A keeper kit has a default glove colour. Personal gear can override it, and
+// an outfield player's recorded gloves should travel with him to both views.
+function soccerGear(look: AppLook, kit: KitColors, keeper: boolean, longSleeves: boolean) {
+  look.sleeves = keeper || longSleeves ? 'long' : 'short';
+  const gloves = look.app.gloves;
+  if (gloves && (!keeper || look.app.src === 'curated')) look.gloves = accentHex(gloves, kit);
+  else if (keeper) look.gloves = kit.gloves ?? accentHex('white', kit);
+}
+
 /**
  * A body's look in the match. `ref` is who he is (refOf on the engine id); a stand-in (null) gets
  * the seeded defaults for `ctx.id`. Build from `buildOf`, gear and hair from the record.
@@ -110,6 +120,11 @@ export function matchLook(sport: Sport, ref: Ref | null, kit: KitColors, ctx: Ma
   const app = ref ? appearanceFor(sport, ref.pid, ref.season, { pos: ctx.pos, span: ref.span }) : appearanceFor(sport, ctx.id ?? '', undefined, { pos: ctx.pos });
   const { htIn, wt } = buildOf(sport, ctx);
   const look = fromApp(sport, app, kit, htIn, wt, ctx.num);
+  if (ref) look.season = ref.season;
+  if (ref && ctx.num === 0) {
+    const team = ref.span ? ctx.id?.split('-')[0] : ctx.id?.split(':').pop();
+    if (wearsDoubleZero(sport, ref.pid, ref.season, team, ref.span)) look.doubleZero = true;
+  }
   const longSleeves = app.armL === 'long' && app.armR === 'long';
   pickFor(sport, {
     nba: () => undefined,
@@ -117,10 +132,7 @@ export function matchLook(sport: Sport, ref: Ref | null, kit: KitColors, ctx: Ma
       Object.assign(look, { helmet: kit.helmet, stripe: kit.stripe, mask: kit.mask, pants: kit.pants, pads: ctx.pads ?? 1, sleeves: longSleeves ? 'long' : 'short' });
       if (app.gloves) look.gloves = accentHex(app.gloves, kit);
     },
-    soccer: () => {
-      look.sleeves = longSleeves || ctx.gk ? 'long' : 'short';
-      if (ctx.gk) look.gloves = kit.gloves ?? accentHex(app.gloves ?? 'white', kit);
-    },
+    soccer: () => soccerGear(look, kit, !!ctx.gk, longSleeves),
   })();
   if (ctx.cosmetic?.shoes) look.shoes = ctx.cosmetic.shoes;
   if (ctx.cosmetic?.ring) look.ring = ctx.cosmetic.ring;
@@ -136,10 +148,11 @@ function lum(c: string): number {
 }
 
 /** A card's look: his season's colours (club colours only, no real kits) and his record for that season. */
-export function cardLook(line: CardLine): AppLook {
+export type PortraitLine = Pick<CardLine, 'sport' | 'pos' | 'pid' | 'season' | 'num' | 'ht' | 'wt' | 'c1' | 'c2'> & Partial<Pick<CardLine, 'name' | 'abbr' | 'fr'>>;
+export function cardLook(line: PortraitLine, span?: [number, number]): AppLook {
   const sport = line.sport;
   const keeper = line.pos[0] === 'GK';
-  const app = appearanceFor(sport, line.pid, line.season, { pos: line.pos[0] });
+  const app = appearanceFor(sport, line.pid, line.season, { pos: line.pos[0], span });
   const { htIn, wt } = buildOf(sport, { ht: line.ht, wt: line.wt, pos: line.pos[0] });
   // pants: white against a dark jersey, the trim colour against a light one
   const fbPants = lum(line.c1) < 0.5 ? '#e8e8e4' : line.c2;
@@ -150,6 +163,10 @@ export function cardLook(line: CardLine): AppLook {
     soccer: { jersey: shirt, trim: keeper ? '#16161c' : line.c2, shorts: keeper ? shirt : lum(line.c2) > 0.75 ? line.c2 : line.c1, socks: shirt, shoes: '#1b1b1f', gloves: keeper ? '#f2f2ee' : undefined },
   });
   const look = fromApp(sport, app, kit, htIn, wt, line.num);
+  look.season = line.season;
+  if (line.num === 0 && wearsDoubleZero(sport, line.pid, line.season, line.fr, span)) look.doubleZero = true;
+  look.club = line.abbr;
+  look.name = line.name;
   const longSleeves = app.armL === 'long' && app.armR === 'long';
   pickFor(sport, {
     nba: () => undefined,
@@ -157,10 +174,7 @@ export function cardLook(line: CardLine): AppLook {
       Object.assign(look, { helmet: kit.helmet, stripe: kit.stripe, mask: kit.mask, pants: kit.pants, pads: ['OT', 'OG', 'C', 'DE', 'DT'].includes(line.pos[0]) ? 1.25 : 1, sleeves: longSleeves ? 'long' : 'short' });
       if (app.gloves) look.gloves = accentHex(app.gloves, kit);
     },
-    soccer: () => {
-      look.sleeves = longSleeves || keeper ? 'long' : 'short';
-      if (keeper) look.gloves = kit.gloves;
-    },
+    soccer: () => soccerGear(look, kit, keeper, longSleeves),
   })();
   return look;
 }

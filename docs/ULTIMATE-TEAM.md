@@ -1,5 +1,7 @@
 # Ultimate Team: design
 
+For the December 2026 **Astra** release by **Codex (OpenAI)**, start with the [current feature map](ASTRA.md). See [two-way play](astra/TWO-WAY.md), [adaptive Club Season](astra/CLUB-SEASON.md), [scouting](astra/SCOUTING.md), [Game Changers and owner gifts](astra/PACKS.md) and [serial numbers](astra/CIRCULATION.md). These sections cover basketball, football and soccer. Older design notes follow.
+
 The connected clubhouse overhaul is implemented by Codex and documented in [UT-OVERHAUL.md](UT-OVERHAUL.md): free season rewards, objectives, Champions Circuit, Moments, development, saved lineups, records and new real-engine play calls. This document retains the original mode foundations.
 
 Current Codex additions and revised rules: [Spotlight content update](UT-CONTENT-UPDATE.md), [ratings audit](RATINGS-AUDIT.md), and [implementation/connection log](CODEX-UPDATE-LOG.md).
@@ -99,8 +101,9 @@ UT card attributes and the played UT game use the same final TypeScript rating. 
   cards are drawn at random from every card that fits. Challenges pay packs and cards, not coins.
 - Building one: the team overall of the cards put in shows as you go, with what the empty spots
   have to average to reach the requirement, and the card picker shows the team overall each card
-  would make. Auto-fill never uses the cards that play (basketball: the five starters and the
-  first three off the bench; football: the whole squad); they can still go in by hand.
+  would make. Auto-fill never uses a card in your active squad. This includes all five basketball
+  reserves because each can sub in. Streamlined SBCs and Cup entry checks follow the same rule.
+  You can still choose a squad card by hand for a regular challenge (Codex, Astra).
 
 ## Playing
 
@@ -131,3 +134,7 @@ UT card attributes and the played UT game use the same final TypeScript rating. 
 - Per sport, in the profile: `ut: { owned: OwnedCard[], squad, packsOpened, sbcDone, xp... }`.
 - Cards are referenced by id; the card data loads lazily only when UT opens.
 - `OwnedCard`: `{ uid, cardId, level, xp, at }`.
+
+## Astra sale safety by Codex (OpenAI)
+
+Club detail, Duplicate Storage and pack confirmation preserve the original selection. Locked copies stay visible and are excluded from the bulk quote. `src/ut/quick-sale.ts` checks ownership, level, edition, lock, squad, storage and price in the profile update. Only still-matching copies are paid for, counted, removed and retired. A stored copy exchanged into the lineup stays safe. Deliberate sales of an equipped card still use the explicit squad warning. `CardDetail` checks the owned edition at its level for the 90+ registration notice and suppresses it on test pages.

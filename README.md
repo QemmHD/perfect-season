@@ -23,22 +23,22 @@ NBA · NFL · Soccer, built for iPhone, free to play in your browser.</p>
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/01-home-sport-switch.jpg" width="160" alt="Home screen with the NBA, NFL and Soccer switch"><br><sub>Three sports, one switch</sub></td>
-    <td align="center"><img src="docs/screenshots/02-draft-lineup.jpg" width="160" alt="A drafted NBA lineup on the court"><br><sub>Draft from real rosters</sub></td>
-    <td align="center"><img src="docs/screenshots/03-gamecast-playoffs.jpg" width="160" alt="Playoff GameCast with win probability"><br><sub>Live playoff GameCast</sub></td>
-    <td align="center"><img src="docs/screenshots/04-arcade-basketball.jpg" width="160" alt="Arcade basketball: a player catches fire"><br><sub>Arcade basketball</sub></td>
-    <td align="center"><img src="docs/screenshots/05-arcade-football.jpg" width="160" alt="Arcade football: pre-snap with routes drawn"><br><sub>Arcade football</sub></td>
+    <td align="center"><img src="docs/astra/home-soccer.png" width="174" alt="Home and Training Camp"><br><sub>Pick a sport</sub></td>
+    <td align="center"><img src="docs/astra/jump-shot.jpg" width="174" alt="Timing a jump shot"><br><sub>Read the contest</sub></td>
+    <td align="center"><img src="docs/astra/pocket.jpg" width="174" alt="Passing lanes and receiver controls"><br><sub>Work the pocket</sub></td>
+    <td align="center"><img src="docs/astra/a14-after.jpg" width="174" alt="One-on-one with the keeper"><br><sub>Beat the keeper</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/06-soccer-match.jpg" width="160" alt="Arcade soccer: a goal is scored"><br><sub>Arcade soccer</sub></td>
-    <td align="center"><img src="docs/screenshots/07-ultimate-team-home.jpg" width="160" alt="Ultimate Team home hub"><br><sub>Ultimate Team hub</sub></td>
-    <td align="center"><img src="docs/screenshots/08-pack-reveal.jpg" width="160" alt="Pack opening: a gold card is revealed"><br><sub>Open packs</sub></td>
-    <td align="center"><img src="docs/screenshots/09-squad-on-court.jpg" width="160" alt="Ultimate Team squad on the court with chemistry links"><br><sub>Build your squad</sub></td>
-    <td align="center"><img src="docs/screenshots/10-store.jpg" width="160" alt="Ultimate Team store with the Daily Drop"><br><sub>Free daily packs</sub></td>
+    <td align="center"><img src="docs/astra/season-nfl-opponent.png" width="174" alt="Club Season scouting"><br><sub>Scout your next rival</sub></td>
+    <td align="center"><img src="docs/astra/card-soccer.png" width="174" alt="Card details and play style"><br><sub>Build a squad</sub></td>
+    <td align="center"><img src="docs/astra/walkout.png" width="174" alt="Owner preview of a GOAT reveal"><br><sub>Pack preview</sub></td>
+    <td align="center"><img src="docs/astra/trial-forward.png" width="174" alt="Card trial using an owned forward"><br><sub>Try a card in Camp</sub></td>
   </tr>
 </table>
 
-<sub>Screenshots are from the season-update build on an iPhone-sized screen (390 × 844), using a made-up demo profile.</sub>
+[More Astra screenshots](docs/astra/PHONES.md) · [Controls, release notes and code map](docs/ASTRA.md)
+
+<sub>Captured in the running game on simulated phone screens with test clubs. The GOAT example is a Pack Studio preview.</sub>
 
 ## Install it on your iPhone
 
@@ -46,7 +46,9 @@ NBA · NFL · Soccer, built for iPhone, free to play in your browser.</p>
 2. Tap **Share**, then **Add to Home Screen**, then **Add**.
 3. Launch it from the new icon. It opens full screen like a native app, with its own launch screen.
 
-It works offline once installed, updates itself on the next launch (never mid-draft), and remembers your progress. On Android, use Chrome's **Install app** / **Add to Home screen**. On a computer it plays in a phone-shaped frame.
+**Already installed?** Keep the app and its saved data. Open it online at a menu to update. After installation you can draft offline in all three sports. Open each Ultimate Team club once online to cache its roster. Online play, shared counts, gifts, leaderboards and cloud sync require a connection. [Home Screen guide](docs/astra/PWA.md)
+
+On Android, use Chrome's **Install app** or **Add to Home screen**. You can also use a desktop browser.
 
 ## Features
 
@@ -57,7 +59,7 @@ It works offline once installed, updates itself on the next launch (never mid-dr
 - **Modes:** Classic, Blind (stats hidden, +50% rewards), Daily (same spins for everyone), Head to Head and the Legends Gauntlet. Boosters, missions, a daily chest and a streak flame keep you coming back.
 
 ### Arcade games
-- **Play the match yourself** on real pixel-art courts, fields and pitches with motion-captured players, a joystick and context buttons.
+- **Play the match yourself** with motion-captured athletes, a joystick and context controls. Pick Live, Wide or Close in the pause menu. Classic graphics remain available in Settings.
 - **Basketball:** a timing shot meter, badges like Deadeye and Posterizer, catching fire, physical rebounds and help defense.
 - **Football:** a playbook, bullet, touch and lob throws, receiver routes, jukes and trucks, real blocking and pursuit.
 - **Soccer:** play your attacks with passes, through balls, crosses, power shots and set pieces; a draw goes to penalties.
@@ -68,7 +70,7 @@ It works offline once installed, updates itself on the next launch (never mid-dr
 - **Build a squad** on the court, field or pitch, with chemistry links, formations and saved lineups.
 - **Play your way:** Club Season (a full league and playoffs), Squad Battles, Champions Circuit, Legends Events, Moments, UT Draft, and online Rivals.
 - **Progress:** SBCs, objectives, a Season Pass, Evolutions, Set collections and card levels.
-- **Open packs** with a walkout for the big pulls, buy from the daily Scout Market, and chase numbered Spotlight and GOAT editions.
+- **Open packs** with a walkout for the big pulls, buy from the daily Scout Market, and chase Spotlight and GOAT editions. Cards rated 90+ get a permanent issue number and a live count of active copies.
 
 ### Online & Leaderboards
 - **Head to Head against real players:** Quick Match, or a friend code or invite link. The AI steps in if no one is around.
@@ -81,6 +83,14 @@ It works offline once installed, updates itself on the next launch (never mid-dr
 - Your name, coins, level and settings are shared, so one wallet works everywhere.
 
 ## What's New
+
+### Astra · December 2026
+
+- **Play both sides.** In Ultimate Team → Play, choose Two-way for solo games. Guard the drive, defend a third down or save a penalty. Try a ten-rep set in Training Camp first.
+- **Take your club through a season.** Opponents gain or lose form, simulate their own games and compete for the top eight. Scout rosters, records and league leaders.
+- **See what each player does.** Compare actual skills, preview a lineup by role fit, inspect uniforms and try owned cards in Camp. Lockdown and Prime Time add daily and weekly pack choices.
+
+[Full release guide by Codex (OpenAI)](docs/ASTRA.md)
 
 ### The New Era season update
 

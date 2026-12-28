@@ -11,6 +11,10 @@
 // merge step listed in nfl.md); football code does not change. Nothing here reads a clock or a
 // random number, so engine code may call the maths.
 import React, { forwardRef, useImperativeHandle, useRef } from 'react';
+export { CameraSwitch } from '../hud/CameraSwitch';
+export { ModelSwitch } from '../hud/ModelSwitch';
+export { cameraMode } from '../hud/camera-mode';
+export type { CameraMode } from '../hud/prefs';
 import { sfx, vibrate } from '../../lib/sound';
 
 /** A point or vector in screen or field units. */
@@ -135,7 +139,7 @@ export const Stick = forwardRef<StickHandle, StickProps>(function Stick(props, r
   const zone = useRef<HTMLDivElement>(null);
   const ring = useRef<HTMLDivElement>(null);
   const knob = useRef<HTMLElement>(null);
-  const st = useRef<{ id: number; o: Vec; r: number; vec: Vec; sprint: boolean; since: number } | null>(null);
+  const st = useRef<{ id: number; o: Vec; origin: Vec; r: number; vec: Vec; sprint: boolean; since: number } | null>(null);
   const sprintAt = props.sprintAt ?? 1.15;
   const draw = () => {
     const s = st.current;
@@ -171,24 +175,29 @@ export const Stick = forwardRef<StickHandle, StickProps>(function Stick(props, r
   const moveTo = (e: React.PointerEvent) => {
     const s = st.current;
     if (!s || s.id !== e.pointerId) return;
-    const r = stickFrom(s.o, { x: e.clientX, y: e.clientY }, s.r, sprintAt);
+    // Read from the actual touch origin even if the visible ring was clamped at a
+    // screen edge. A thumb landing there used to give an involuntary sideways run.
+    const r = stickFrom(s.origin, { x: e.clientX, y: e.clientY }, s.r, sprintAt);
     const was = s.sprint;
     // the knob shows the thumb up to the sprint ring
     const l = Math.min(r.mag, sprintAt);
-    const raw = r.mag > 0 ? { x: ((e.clientX - s.o.x) / s.r / r.mag) * l, y: ((s.o.y - e.clientY) / s.r / r.mag) * l } : { x: 0, y: 0 };
-    s.vec = r.vec;
+    const raw = r.mag > 0 ? { x: ((e.clientX - s.origin.x) / s.r / r.mag) * l, y: ((s.origin.y - e.clientY) / s.r / r.mag) * l } : { x: 0, y: 0 };
+    // Quicker off-centre response with slow movement retained near centre. Both
+    // components share one multiplier, so a diagonal gains no extra speed.
+    const response = 1 + 0.48 * (1 - Math.hypot(r.vec.x, r.vec.y));
+    s.vec = { x: r.vec.x * response, y: r.vec.y * response };
     s.sprint = r.sprint;
     if (r.sprint && !was) haptic('tick');
     zone.current?.classList.toggle('sprint', r.sprint);
     const kb = knob.current;
     if (kb) kb.style.transform = 'translate(' + Math.round(raw.x * s.r) + 'px,' + Math.round(-raw.y * s.r) + 'px)';
-    props.onMove?.(r.vec, r.sprint, e);
+    props.onMove?.(s.vec, r.sprint, e);
   };
   return React.createElement(
     'div',
     {
       ref: zone,
-      className: 'v2-stick' + (props.active ? '' : ' off') + (props.quiet ? ' quiet' : '') + (props.ghost ? ' ghost' : ''),
+      className: 'v2-stick' + (props.active ? '' : ' off') + (props.quiet ? ' quiet' : '') + (props.ghost ? ' ghost' : '') + (st.current ? ' held' : '') + (st.current?.sprint ? ' sprint' : ''),
       role: 'group',
       'aria-label': 'Movement stick: touch anywhere here and drag; push past the ring to burst. Arrow keys or WASD.',
       tabIndex: props.active ? 0 : -1,
@@ -200,7 +209,7 @@ export const Stick = forwardRef<StickHandle, StickProps>(function Stick(props, r
         const r = d / 2;
         // the ring floats to the thumb, kept on screen
         const o = { x: Math.max(r + 4, Math.min(window.innerWidth - r - 4, e.clientX)), y: Math.max(r + 4, Math.min(window.innerHeight - r - 4, e.clientY)) };
-        st.current = { id: e.pointerId, o, r, vec: { x: 0, y: 0 }, sprint: false, since: e.timeStamp };
+        st.current = { id: e.pointerId, o, origin: { x: e.clientX, y: e.clientY }, r, vec: { x: 0, y: 0 }, sprint: false, since: e.timeStamp };
         e.currentTarget.setPointerCapture?.(e.pointerId);
         draw();
         props.onDown?.(e);
@@ -217,7 +226,7 @@ export const Stick = forwardRef<StickHandle, StickProps>(function Stick(props, r
       'div',
       { ref: ring, className: 'v2-stick-ring' },
       React.createElement('i', { ref: knob }),
-      props.label ? React.createElement('b', { className: 'v2-stick-label' }, props.label) : null
+      props.label ? React.createElement('b', { className: 'v2-stick-label', 'data-preset': props.label === 'MOVE' ? 'move' : undefined }, props.label) : null
     )
   );
 });
@@ -415,10 +424,9 @@ export function haptic(kind: HapticKind) {
   vibrate(PATTERNS[kind]);
 }
 
-/** The PERFECT chime for the `streak`-th perfect in a row; today the existing two-note coin cue. */
+/** The same timing cue as the other two sports. */
 export function perfectChime(streak: number) {
-  void streak;
-  sfx.coin();
+  sfx.perfect(streak);
 }
 
 // ---------- C21: playtime (ut's lib/playtime.ts) ----------

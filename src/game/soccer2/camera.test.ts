@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { project } from '../pixel/persp';
 import { artOf, ballR, baseScale, CAM, camStep, newCamState, spriteVisible, zoomWanted } from './camera';
-import { controlRects, kickOffRow, midAttack, PRESETS, SCENARIOS, viewOf } from './camera.test-util';
+import { controlRects, goalOnScreen, kickOffRow, midAttack, PRESETS, SCENARIOS, viewOf } from './camera.test-util';
 import { setupAttack } from './engine';
 import { arrowFor, placeArrows } from './render';
 import { squadFor } from './squads.test-util';
@@ -25,6 +25,14 @@ describe('V1: the kick-off frame on the six presets', () => {
           expect(r.carrierInBox, where).toBe(true);
           // 32-36 m across at his row; a corner is framed out 15% from the flag's side (40 m at 393)
           if (sc === 'corner') expect(r.widthM, where).toBeLessThanOrEqual(CAM.across / CAM.zoomMin + 0.5);
+          // Codex (OpenAI) · a free kick starts in the finishing view. Both posts, wall and
+          // four passing options must still fit. The general build-up remains 32-36 m.
+          else if (sc === 'freekick') {
+            expect(r.widthM, where).toBeGreaterThanOrEqual(18);
+            expect(r.widthM, where).toBeLessThanOrEqual(26);
+            expect(r.goalPx, where).toBeGreaterThanOrEqual(p.W * .24);
+            expect(r.goalIn, where).toBe(true);
+          }
           else {
             expect(r.widthM, where).toBeGreaterThanOrEqual(32 - 0.05);
             expect(r.widthM, where).toBeLessThanOrEqual(36);
@@ -158,4 +166,16 @@ describe('no cut when the ball changes hands', () => {
     expect(jumps[Math.floor(jumps.length * 0.9)]).toBeLessThanOrEqual(50);
     expect(jumps[jumps.length - 1]).toBeLessThanOrEqual(80);
   });
+});
+
+
+it('keeps a visible crossbar clear of the scoreboard on a tall phone, even on Close', () => {
+  for (const p of PRESETS.slice(0, 4)) {
+    for (const mode of ['close', 'wide', 'live'] as const) {
+      const view = { ...viewOf(p), mode };
+      const a = setupAttack('counter', US, THEM, 'counter-cam-test');
+      const cam = camStep(newCamState(), a, view, 0, 0);
+      expect(goalOnScreen(cam).pts[2].y, p.name + mode).toBeGreaterThanOrEqual(view.safe.y - 0.01);
+    }
+  }
 });

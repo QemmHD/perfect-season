@@ -180,11 +180,8 @@ export function CupView({
       </button>
     </div>
   );
-  return (
-    <div
-      className={'page cup-page k-' + kind}
-      style={{ '--cup': CUP_TONE[kind] } as React.CSSProperties}
-    >
+  const details = (
+    <div className="page cup-details" key={a?.id ?? 'entry'}>
       <Lede>
         Win three knockout rounds with your own club. One loss ends the run.
       </Lede>
@@ -286,7 +283,6 @@ export function CupView({
               </p>
             )}
           </div>
-          {!a && facts}
         </>
       )}
       {a && (
@@ -331,19 +327,6 @@ export function CupView({
                 {next?.rung.title ?? CUP_ROUNDS[a.round]}
               </span>
             </div>
-            <button
-              className="btn primary cup-go"
-              onClick={() =>
-                eligible.ok
-                  ? onPlay({ runId: a.id, round: a.round })
-                  : onSquad()
-              }
-            >
-              <IconPlay size={17} />
-              {eligible.ok
-                ? 'PLAY ' + CUP_ROUNDS[a.round].toUpperCase()
-                : 'ADJUST YOUR SQUAD'}
-            </button>
             <button className="cup-text" onClick={() => setRetiring(true)}>
               RETIRE THIS ENTRY
             </button>
@@ -368,15 +351,7 @@ export function CupView({
               ))}
             </select>
           </label>
-          <button
-            className={'btn cup-go ' + (eligible.ok ? 'primary' : 'gold')}
-            onClick={() => (eligible.ok ? onStart(selected, level) : onSquad())}
-          >
-            <IconPlay size={17} />
-            {eligible.ok
-              ? 'ENTER ' + CUP_NAMES[selected].toUpperCase()
-              : 'BUILD AN ELIGIBLE SQUAD'}
-          </button>
+          {facts}
           <CupBracket a={a} champion={false} kind={kind} />
         </>
       )}
@@ -454,6 +429,35 @@ export function CupView({
         title reward is separate. Chemistry rules and opponents rotate by week.
         You can change cards between rounds if they remain eligible.
       </p>
+    </div>
+  );
+  return (
+    <div
+      className={'page cup-page ut-docked k-' + kind}
+      style={{ '--cup': CUP_TONE[kind] } as React.CSSProperties}
+    >
+      {details}
+      {!a?.done && (
+        <div className="ut-cta-bar">
+          <button
+            className={'btn cup-go ' + (a || eligible.ok ? 'primary' : 'gold')}
+            onClick={() => {
+              if (!eligible.ok) onSquad();
+              else if (a) onPlay({ runId: a.id, round: a.round });
+              else onStart(selected, level);
+            }}
+          >
+            <IconPlay size={17} />
+            {a
+              ? eligible.ok
+                ? 'PLAY ' + CUP_ROUNDS[a.round].toUpperCase()
+                : 'ADJUST YOUR SQUAD'
+              : eligible.ok
+                ? 'ENTER ' + CUP_NAMES[selected].toUpperCase()
+                : 'BUILD AN ELIGIBLE SQUAD'}
+          </button>
+        </div>
+      )}
       {retiring && (
         <Confirm
           title="Retire this Cup?"

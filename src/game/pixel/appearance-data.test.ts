@@ -53,7 +53,29 @@ describe.each(SPORTS)('%s appearance data', (sport) => {
       expect(r.src.length, r.pid).toBeGreaterThan(10);
       expect(r.reviewed.length, r.pid).toBeGreaterThan(5);
       const skins = [r.look.skin, ...(r.eras ?? []).map((e) => e.skin)].filter((s) => s !== undefined);
-      if (skins.length) expect(r.skinSrc, r.pid).toMatch(/^Commons File:.+\.(jpe?g|png)$/i);
+      if (!skins.length) continue;
+      // Codex (OpenAI) · Astra. An art reference is a citation, never a
+      // downloaded texture. Accept only a specific image in a known archive.
+      if (r.skinSrc?.startsWith('Commons File:')) {
+        expect(r.skinSrc, r.pid).toMatch(/^Commons File:.+\.(jpe?g|png)$/i);
+      } else if (sport === 'nba') {
+        expect(r.skinSrc, r.pid).toMatch(/^https:\/\/cdn\.nba\.com\/headshots\/nba\/latest\/260x190\/\d+\.png$/);
+      } else if (sport === 'nfl' && r.skinSrc?.startsWith('Archive photo: ')) {
+        // Stable file names, with their human-readable source pages in src.
+        const url = new URL(r.skinSrc.slice('Archive photo: '.length));
+        expect(url.protocol, r.pid).toBe('https:');
+        expect(['images.ajc.com', 'leadersgroup-sbj-prod.web.arc-cdn.net',
+          'dxbhsrqyrr690.cloudfront.net', 'arblackhalloffame.org', 'legacymedia.sportsplatform.io'], r.pid).toContain(url.hostname);
+        expect(url.pathname, r.pid).toMatch(/\/[a-z0-9_-]{10,}\.(jpg|png)$/i);
+        expect(r.src, r.pid).toContain(url.href);
+      } else if (sport === 'nfl' && r.skinSrc?.startsWith('https://static.clubs.nfl.com/')) {
+        // Team-hosted archive, including playing-era galleries and the Hall of Fame.
+        expect(r.skinSrc, r.pid).toMatch(/^https:\/\/static\.clubs\.nfl\.com\/image\/(private|upload)\/(?:t_(?:photogallery|new_photo_album|editorial_landscape_mobile)\/f_auto|t_editorial_landscape_12_desktop|t_ratio16_9-size60-f_webp-c_fill)\/[a-z0-9-]+\/[a-z0-9]{20}(?:\.jpg)?$/);
+      } else if (sport === 'nfl') {
+        expect(r.skinSrc, r.pid).toMatch(/^https:\/\/static\.www\.nfl\.com\/image\/(private|upload)\/f_auto,q_auto\/league\/[a-zA-Z0-9_-]+$/);
+      } else {
+        throw Error('Missing Commons photo citation for ' + r.pid);
+      }
     }
   });
 

@@ -3,6 +3,9 @@
 
 /** A player rated Madden-style: attributes 0-99 keyed by their short names (SPD, THP, CTH, MCV...). */
 export interface FbPlayer {
+  /** Seasons in a Draft cell, for the era-specific kit. */
+  from?: number;
+  to?: number;
   id: string;
   name: string;
   tag: string;
@@ -100,7 +103,7 @@ export interface Body {
 
 export type Call = 'pass' | 'run';
 export type Concept = 'verts' | 'slants' | 'smash' | 'flood' | 'dagger' | 'mesh' | 'curls' | 'posts';
-export type RunPlay = 'inside' | 'outside' | 'power';
+export type RunPlay = 'inside' | 'outside' | 'power' | 'option';
 export type PassType = 'bullet' | 'touch' | 'lob';
 
 export interface Ball {
@@ -110,11 +113,19 @@ export interface Ball {
   t1: number;
   peak: number;
   type?: PassType;
+  /** The route committed to this throw. A tap keeps its intent through crossing routes. */
+  target?: number;
+  /** The receiver commits to a possession catch and goes down at the spot if he holds it. */
+  secure?: boolean;
+  /** Deliberate open-field swipe on this pass. Spent only after a clean reception by its target. */
+  firstStep?: CatchMove;
   /** Each defender gets one physical play on this pass, rather than a fresh lottery every frame. */
   tried?: number[];
   /** thrown away out of bounds (nfl-2): nobody plays it, and it's never intercepted */
   away?: boolean;
 }
+
+export type CatchMove = { kind: 'juke'; dir: -1 | 1 } | { kind: 'spin' };
 
 export type EndKind = 'tackle' | 'incomplete' | 'td' | 'int' | 'sack' | 'out' | 'fumble';
 
@@ -148,10 +159,15 @@ export interface PlayEnd {
 }
 
 export interface Play {
+  /** Presentation only, a fourth-down field goal or training kick. */
+  placeKick?: boolean;
   t: number;
   call: Call;
   concept: Concept;
   run: RunPlay;
+  /** Live-snap decisions only. No change to accounts, drive history or multiplayer messages. */
+  option?: { edge: number; crash: boolean; keep: boolean };
+  evade?: { at: number; dir: Pt };
   coverage: 'man' | 'zone';
   los: number;
   bx: number;
@@ -165,13 +181,22 @@ export interface Play {
   rand: () => number;
   /** a move under way (juke, spin, stiff arm, truck): when it started, how well it works (by the
    * runner's stamina and how often he's used it), where he was and how he was heading as it began */
-  move: { kind: Move; at: number; until: number; dir: number; eff: number; x: number; y: number; vx: number; vy: number } | null;
+  move: {
+    kind: Move; at: number; until: number; dir: number; eff: number;
+    x: number; y: number; vx: number; vy: number;
+    /** Leverage from steering a planted exit. */
+    drive?: number;
+    /** The receiver is gathering a pass as he starts this move. */
+    gather?: boolean;
+  } | null;
   moveReady: number;
   /** the runner's stamina (0-1): moves drain it, it comes back as he runs */
   stamina: number;
   /** Held by the player; transient, never saved to a profile. */
   bursting?: boolean;
   passType?: PassType;
+  /** One quick receiver tap may arrive before the snap reaches the passer. */
+  queuedReceiver?: number;
   /** the moves he's made this play (the same one again works less) */
   used: Partial<Record<Move, number>>;
   /** across the field, the hole a run is blocked for */
@@ -196,6 +221,8 @@ export interface Play {
   aim: Pt | null;
   /** the quarterback is On Fire: he sees the whole arc and throws it quicker */
   fire: boolean;
+  /** A single defender can answer a hot passing attack on a snap. Independent of HUD event drains. */
+  heatResponder?: number;
   /** ability pops already reported this play */
   fired?: string[];
   /** the coverage defender who blew his assignment this play (a seeded roll at the snap), if any */
@@ -208,6 +235,8 @@ export interface Play {
    * 0 or absent on a scripted drop), which costs his sight of the arc and adds throw error.
    */
   spot?: Pt;
+  /** Receiver working back toward a QB who has rolled out beyond a tackle. */
+  outlet?: number;
   roll?: number;
   /** the carrier is giving himself up (nfl-2): a quarterback's slide or a dive for the line; the
    * play ends in a tackle at `until`, or at the first contact, with no fumble */

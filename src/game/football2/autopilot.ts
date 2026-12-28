@@ -228,16 +228,20 @@ export function pocketThumb(seed: string) {
   };
 }
 
-/** Play a whole game headless. */
-export function autoplay(g: Game, skill: number, seed: string) {
-  const pl = pilot(skill, seed);
+/** One signed miss, shared with the live opponent's field-goal animation. */
+export function pilotKick(pl: Pilot): number {
+  return gauss(pl.rand) * (0.36 - 0.24 * pl.skill);
+}
+
+/** Use the same sequence when joining defense partway through an AI game. */
+export function advancePilot(g: Game, pl: Pilot, until: number) {
   const dt = 1 / 60;
   let plays = 0;
-  while (!g.over && plays < 220) {
+  while (!g.over && g.drive < until && plays < 220) {
     if (g.down === 4) {
       const d = fourthDown(g);
       if (d === 'kick') {
-        const aim = Math.abs(gauss(pl.rand)) * (0.36 - 0.24 * skill);
+        const aim = Math.abs(pilotKick(pl));
         kick(g, aim);
         continue;
       }
@@ -259,4 +263,9 @@ export function autoplay(g: Game, skill: number, seed: string) {
   }
   void kickWindow;
   return { score: g.score, ends: g.ends.slice(), plays };
+}
+
+/** Play a whole game headless. */
+export function autoplay(g: Game, skill: number, seed: string) {
+  return advancePilot(g, pilot(skill, seed), Infinity);
 }

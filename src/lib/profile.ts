@@ -36,6 +36,8 @@ export interface RunRecord {
 
 export interface Settings {
   sound: boolean;
+  /** Codex (Astra). Legacy saves follow master sound until the first explicit choice. */
+  music?: boolean;
   haptics: boolean;
   hints: boolean;
   /** Claude 2026-11-16 (V2 D.11), optional: hide me from public boards (publishing stops; absent = shown) */

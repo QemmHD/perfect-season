@@ -3,11 +3,11 @@
 // hoop) either way up. Near players are big, the far end narrows toward the stands. The floor is
 // drawn a row at a time from a top-down picture of it (like the old consoles' "mode 7"), and past
 // the far end there's a wall of fans. Units are the sport's: yards for the field, feet for the court.
-import { mix, type RGB, rgb } from './color';
-import { type CourtCam, type CourtTheme, drawCourt } from './court';
-import { drawField, FIELD_W, type FieldCam, type FieldTheme } from './field';
+import { mix, type RGB } from './color';
+import { type CourtTheme } from './court';
+import { FIELD_W, type FieldTheme } from './field';
 import { freeCanvas } from './body';
-import { noise, PixBuf } from './pixbuf';
+import { stand, gridiron, hardwood } from './venue';
 
 export interface PCam {
   W: number;
@@ -75,7 +75,7 @@ const pack = (c: RGB) => (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0];
 export function levels(canvas: HTMLCanvasElement, k: number): FieldTex['lv'] {
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const lv = [{ px: new Uint32Array(img.data.buffer.slice(0)), w: canvas.width, h: canvas.height, k }];
+  const lv = [{ px: new Uint32Array(img.data.buffer), w: canvas.width, h: canvas.height, k }];
   for (let i = 0; i < 2; i++) {
     const a = lv[lv.length - 1];
     const w = a.w >> 1;
@@ -99,110 +99,33 @@ export function levels(canvas: HTMLCanvasElement, k: number): FieldTex['lv'] {
   return lv;
 }
 
-/**
- * A wall of fans `h` units high at `k` texels a unit, in tiers: a padded wall and an LED ribbon at
- * the bottom, the lower bowl, a facade, the upper deck in the dark, the roof's edge with its lights.
- * The tiers are given as heights (units): the ribbon's top, the facade's, the roof's.
- */
-export function standsWall(h: number, k: number, tiers: { pad: number; ribbon: number; facade: number; facadeH: number; roof: number }, colors: { home: RGB; away: RGB; trim: RGB }) {
-  const wallW = 512;
-  const wallH = Math.round(h * k);
-  const wall = new Uint32Array(wallW * wallH);
-  const { home, away, trim } = colors;
-  const darkC: RGB = [14, 18, 26];
-  const shirts: RGB[] = [home, away, away, [230, 230, 230], [44, 48, 66], mix(away, [255, 255, 255], 0.3), trim];
-  for (let y = 0; y < wallH; y++) {
-    const yd = h - y / k;
-    for (let x = 0; x < wallW; x++) {
-      let c: RGB;
-      if (yd < tiers.pad) c = mix(away, darkC, 0.45);
-      else if (yd < tiers.ribbon) c = Math.floor(x / 24) % 2 ? mix(away, [255, 255, 255], 0.15) : trim;
-      else if (yd >= tiers.facade && yd < tiers.facade + tiers.facadeH) c = yd < tiers.facade + tiers.facadeH / 3 ? [30, 34, 46] : Math.floor(x / 40) % 3 === 0 ? mix(trim, [255, 255, 255], 0.3) : mix(away, darkC, 0.2);
-      else if (yd >= tiers.roof) c = yd < tiers.roof + 0.75 * (4 / k) && x % 32 < 5 ? [255, 250, 220] : [22, 25, 34];
-      else {
-        // fans, a row every three texels, heads on top, a few empty seats
-        const rowN = Math.floor(y / 3);
-        const seat = Math.floor((x + (rowN % 2)) / 2);
-        const n = noise(seat, rowN, 5);
-        if (y % 3 === 2 && n < 0.5) c = [34, 38, 52];
-        else if (n < 0.07) c = [40, 44, 60];
-        else if (y % 3 === 0) c = mix([200, 156, 118], [74, 46, 30], noise(seat, rowN, 8) * 0.85);
-        else c = shirts[Math.floor(noise(seat, rowN, 2) * shirts.length)];
-        // the upper deck sits back in the dark
-        const upper = tiers.facade + tiers.facadeH;
-        c = mix(c, darkC, yd > upper ? 0.25 + ((yd - upper) / Math.max(1, tiers.roof - upper)) * 0.35 : 0.08);
-      }
-      wall[y * wallW + x] = pack(c);
-    }
-  }
-  return { wall, wallW };
-}
-
-/** The night sky over the stadium, with a glow from the lights. */
 export function skyRamp(): Uint32Array {
   const sky = new Uint32Array(256);
   for (let i = 0; i < 256; i++) sky[i] = pack(mix([10, 14, 30], [44, 54, 92], Math.pow(i / 255, 1.6)));
   return sky;
 }
 
-/** The field as seen from straight above, at 8 pixels a yard, with the stands past the far end zone. */
+/** Original Astra materials, rendered once per arena in world space. */
 export function fieldTexture(theme: FieldTheme): FieldTex {
-  const k = 8;
-  const top: FieldCam = { mode: 'end', W: 0, H: 0, k, pitch: Math.PI / 2, fx: 0, fy: 0, ax: 0, ay: 0 };
-  const { canvas, cam } = drawField(top, theme, { crowd: false });
-  // field (x, y) -> texel: col = (x - cam.fx) k + cam.ax, row = cam.ay - (y - cam.fy) k
-  const x0 = cam.fx - cam.ax / k;
-  const y0 = cam.fy + cam.ay / k;
-  const { wall, wallW } = standsWall(28, 4, { pad: 1, ribbon: 1.75, facade: 10, facadeH: 1.5, roof: 25.5 }, { home: rgb(theme.homeC1), away: rgb(theme.awayC1), trim: rgb(theme.awayC2) });
+  const {canvas, k, x0, y0} = gridiron(theme, FIELD_W);
   const lv = levels(canvas, k);
-  // read into the texture: the canvas can go
   freeCanvas(canvas);
-  return { lv, x0, y0, dark: pack([18, 30, 20]), wallY: WALL_Y, wallH: 28, wallK: 4, wall, wallW, sky: skyRamp() };
+  const fans = stand(theme.homeC1, theme.awayC1, theme.homeC2, 28, 10, 1.05, 126);
+  return { lv, x0, y0, dark: pack([8, 16, 31]), wallY: WALL_Y, ...fans, sky: skyRamp() };
 }
 
-/** The court's far wall of stands, behind the basket (feet past midcourt) */
 export const COURT_WALL = 56;
-
-/**
- * The basketball court from straight above at 8 pixels a foot, as the perspective camera's floor:
- * ground x is across the court (cz), ground y along it (cx, the hoop's end the far one). Behind the
- * basket, the arena's stands.
- */
 export function courtTexture(theme: CourtTheme): FieldTex {
-  const k = 8;
-  const top = 54;
-  const bottom = -26;
-  const half = 34;
-  const c: CourtCam = { mode: 'end', W: half * 2 * k, H: (top - bottom) * k, k, pitch: Math.PI / 2, cam: top, origin: half * k, top: 0 };
-  const buf = new PixBuf(c.W, c.H);
-  drawCourt(buf, c, theme, 0, 0, false);
-  // courtside: rows of seats beyond the sidelines, fans seen from above
-  const c1 = rgb(theme.c1);
-  for (let y = 0; y < c.H; y++)
-    for (let x = 0; x < c.W; x++) {
-      const cz = (x - c.origin) / k;
-      if (Math.abs(cz) < 31) continue;
-      const row = Math.floor((Math.abs(cz) - 31) / 2.2);
-      const seat = Math.floor(y / 12);
-      const n = noise(seat, row, Math.sign(cz) + 3);
-      const inRow = (Math.abs(cz) - 31) % 2.2;
-      const col: RGB = inRow < 0.5 ? [22, 24, 34] : n < 0.1 ? [40, 44, 60] : (y % 12) < 5 ? mix([200, 156, 118], [74, 46, 30], noise(seat, row, 8)) : mix(([c1, [230, 230, 230], [44, 48, 66], [30, 70, 120]] as RGB[])[Math.floor(n * 4)], [14, 18, 26], 0.2);
-      buf.set(x, y, PixBuf.pack(col));
-    }
-  const canvas = document.createElement('canvas');
-  canvas.width = c.W;
-  canvas.height = c.H;
-  buf.put(canvas.getContext('2d')!);
-  const home = rgb(theme.c1);
-  const { wall, wallW } = standsWall(24, 3, { pad: 3, ribbon: 5.5, facade: 13, facadeH: 2, roof: 22 }, { home, away: home, trim: rgb(theme.c2) });
+  const {canvas, k, x0, y0} = hardwood(theme);
   const lv = levels(canvas, k);
   freeCanvas(canvas);
-  return { lv, x0: -half, y0: top, dark: pack([14, 16, 24]), wallY: COURT_WALL, wallH: 24, wallK: 3, wall, wallW, sky: skyRamp() };
+  const fans = stand(theme.c1, theme.c2, theme.c2, 24, 14, 1.74, 108);
+  return { lv, x0, y0, dark: pack([8, 13, 26]), wallY: COURT_WALL, ...fans, sky: skyRamp() };
 }
 
 /**
  * Draw the ground, the far wall and the sky into `out`, a row at a time, at 1/q of the screen's
- * resolution (out is ceil(W/q) x ceil(H/q)); the caller scales it up with nearest-neighbour.
+ * resolution (out is ceil(W/q) x ceil(H/q)); fine markings are drawn over this in screen space.
  */
 export function drawFloor(c: PCam, tex: FieldTex, out: Uint32Array, q = 1) {
   const { W, H, f, ch, cx, cy } = c;

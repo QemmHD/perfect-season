@@ -1,22 +1,29 @@
 // The game sounds: every recording is in place, each falls back to its synthesized stand-in until
 // it's decoded, sound off stays silent, and the crowd runs on the recorded loop once it's there.
-import { SAMPLES, _test, crowd, filesOf, sample, setFeedback, packSound, sfx, type SampleName } from './sound';
+import { SAMPLES, _test, crowd, filesOf, sample, setFeedback, packSound, menuMusic, duckMusic, sfx, type SampleName } from './sound';
 
 /** What a fake AudioContext was asked to make. */
 interface Made {
   oscillators: number;
   sources: FakeSource[];
+  delays: FakeParam[];
+  buffers: number;
 }
 
 class FakeParam {
   value = 0;
+  targets: number[][] = [];
+  linearRampToValueAtTime(v: number) {
+    this.value = v;
+  }
   setValueAtTime(v: number) {
     this.value = v;
   }
   exponentialRampToValueAtTime(v: number) {
     this.value = v;
   }
-  setTargetAtTime(v: number) {
+  setTargetAtTime(v: number, at: number, timeConstant: number) {
+    this.targets.push([v, at, timeConstant]);
     this.value = v;
   }
   cancelScheduledValues() {}
@@ -37,26 +44,40 @@ class FakeSource extends FakeNode {
   playbackRate = new FakeParam();
   started: number[] | null = null;
   stopped = false;
+  stops: number[] = [];
   onended: (() => void) | null = null;
   start(when = 0, offset = 0) {
     this.started = [when, offset];
   }
-  stop() {
+  stop(at = 0) {
+    this.stops.push(at);
     this.stopped = true;
   }
 }
 
 class FakeCtx {
-  static made: Made = { oscillators: 0, sources: [] };
+  static made: Made = { oscillators: 0, sources: [], delays: [], buffers: 0 };
+  resumes = 0;
   currentTime = 10;
   sampleRate = 48000;
   state = 'running';
   destination = new FakeNode(this);
   resume() {
+    this.resumes++;
+    this.state = 'running';
     return Promise.resolve();
   }
   suspend() {
+    this.state = 'suspended';
     return Promise.resolve();
+  }
+  createDelay() {
+    const delayTime = new FakeParam();
+    FakeCtx.made.delays.push(delayTime);
+    return Object.assign(new FakeNode(this), { delayTime });
+  }
+  createChannelMerger() {
+    return new FakeNode(this);
   }
   createGain() {
     return Object.assign(new FakeNode(this), { gain: new FakeParam() });
@@ -73,6 +94,7 @@ class FakeCtx {
     return Object.assign(new FakeNode(this), { threshold: p(), knee: p(), ratio: p(), attack: p(), release: p() });
   }
   createBuffer(_ch: number, len: number, rate: number) {
+    FakeCtx.made.buffers++;
     const data = new Float32Array(len);
     return { duration: len / rate, getChannelData: () => data };
   }
@@ -89,7 +111,7 @@ const buffer = (name: string, duration = 0.5) => ({ name, duration }) as unknown
 
 beforeEach(() => {
   _test.reset();
-  FakeCtx.made = { oscillators: 0, sources: [] };
+  FakeCtx.made = { oscillators: 0, sources: [], delays: [], buffers: 0 };
   g.window = { AudioContext: FakeCtx };
 });
 afterEach(() => {
@@ -271,5 +293,254 @@ describe('Codex pack score', () => {
     packSound('surge', true)();
     packSound('reveal', true)();
     expect(FakeCtx.made.oscillators).toBe(0);
+  });
+});
+
+describe('Astra audio routing', () => {
+  it('waits for unlock, runs a single loop and yields to matches or either mute setting', () => {
+    menuMusic(true, true);
+    _test.setBuffer('menu', buffer('menu', 25.715));
+    expect(recorded()).toHaveLength(0);
+    sfx.tick();
+    _test.startMusic();
+    menuMusic(true, true);
+    expect(recorded('menu')).toHaveLength(1);
+    const first = recorded('menu')[0];
+    expect(first.loop).toBe(true);
+    const release = duckMusic();
+    release();
+    release();
+    menuMusic(false, true);
+    expect(first.stopped).toBe(true);
+    menuMusic(true, false);
+    expect(recorded('menu')).toHaveLength(1);
+    menuMusic(true, true);
+    setFeedback(false, true);
+    expect(recorded('menu')[1].stopped).toBe(true);
+    menuMusic(true, true);
+    expect(recorded('menu')).toHaveLength(2);
+  });
+  it('stops the decoded rip and reveal on skip and on mute', () => {
+    _test.setBuffer('astra-foil', buffer('astra-foil', 3.4));
+    _test.setBuffer('astra-break', buffer('astra-break', 2.4));
+    const stop = packSound('charge');
+    expect(recorded('astra-foil')[0].stopped).toBe(false);
+    stop(); stop();
+    expect(recorded('astra-foil')[0].stopped).toBe(true);
+    packSound('reveal');
+    setFeedback(false, false);
+    expect(recorded('astra-break')[0].stopped).toBe(true);
+  });
+});
+
+// Codex (OpenAI) · Use the call order and wall-clock separations in
+// Football2, Soccer2 and Hoops2. No game timers or live network involved.
+describe('match sound on phones', () => {
+  function stadium() {
+    for (const f of ['crowd-stadium', 'hit-1', 'hit-2', 'hit-3', 'thud', 'whistle', 'catch-1', 'horn', 'roar-stadium', 'cheer-stadium', 'ooh'])
+      _test.setBuffer(f, buffer(f, f === 'crowd-stadium' ? 10.6 : 1));
+    crowd.start(0.22, 'stadium');
+    return recorded('crowd-stadium')[0].context;
+  }
+
+  function pitch() {
+    for (const f of ['soccer-chant', 'soccer-kick-1', 'soccer-roar', 'cheer-stadium', 'catch-1', 'groan', 'ooh', 'soccer-whistle', 'whistle'])
+      _test.setBuffer(f, buffer(f, f === 'soccer-chant' ? 10.6 : 1));
+    crowd.start(0.24, 'pitch');
+    return recorded('soccer-chant')[0].context;
+  }
+
+  it('keeps the heavy football collision and its landing when the same tackle ends the play', () => {
+    const c = stadium();
+    sfx.hit(1);
+    sfx.thud(0.12);
+    crowd.swell(1);
+    sfx.tackle(0.5);
+    expect(recorded('hit-3')).toHaveLength(1);
+    expect(recorded('hit-2')).toHaveLength(0);
+    expect(recorded('cheer-stadium')).toHaveLength(0);
+    expect(recorded('ooh')).toHaveLength(1);
+    expect(recorded('thud')).toHaveLength(1);
+    expect(recorded('thud')[0].started?.[0]).toBeCloseTo(10.12);
+    c.currentTime += 0.12;
+    sfx.tackle(0.5);
+    expect(recorded('hit-2')).toHaveLength(1);
+    expect(recorded('thud')).toHaveLength(2);
+  });
+
+  it('gives one whistle for a flag or offside plus the end of play, then resets at the next play', () => {
+    const c = stadium();
+    sfx.whistle();
+    c.currentTime += 0.22;
+    sfx.whistle();
+    expect(recorded('whistle')).toHaveLength(1);
+    c.currentTime += 1;
+    sfx.whistle();
+    expect(recorded('whistle')).toHaveLength(2);
+  });
+
+  it('keeps the long full-time whistle when the end of play also requests the short one', () => {
+    const c = pitch();
+    sfx.fulltime();
+    c.currentTime += 0.2;
+    sfx.whistle();
+    expect(recorded('soccer-whistle')).toHaveLength(1);
+    expect(recorded('whistle')).toHaveLength(0);
+  });
+
+  it('lets a basketball block through the gather, then celebrates the next basket once', () => {
+    for (const f of ['crowd-arena', 'cheer-arena', 'catch-2', 'ooh', 'groan', 'swish'])
+      _test.setBuffer(f, buffer(f, f === 'crowd-arena' ? 10.6 : 1));
+    crowd.start(0.26, 'arena');
+    const c = recorded('crowd-arena')[0].context;
+    crowd.swell(0.8);
+    c.currentTime += 0.2;
+    crowd.swell(0.8);
+    sfx.block();
+    sfx.groan(0.6);
+    expect(recorded('ooh')).toHaveLength(1);
+    expect(recorded('catch-2')).toHaveLength(1);
+    expect(recorded('cheer-arena')).toHaveLength(0);
+    expect(recorded('groan')).toHaveLength(0);
+    c.currentTime += 2;
+    sfx.bucket('three', true);
+    crowd.swell(1);
+    expect(recorded('swish')[0].started?.[0]).toBeCloseTo(c.currentTime);
+    expect(recorded('cheer-arena')).toHaveLength(1);
+    expect(recorded('cheer-arena')[0].started?.[0]).toBeCloseTo(c.currentTime + 0.09);
+  });
+
+  it('lets a save or a miss answer a soccer shot without celebrating it first', () => {
+    const c = pitch();
+    sfx.kick();
+    crowd.swell(0.5);
+    c.currentTime += 0.25;
+    sfx.catch();
+    sfx.ooh();
+    crowd.swell(0.7);
+    sfx.groan(0.8);
+    expect(recorded('cheer-stadium')).toHaveLength(0);
+    expect(recorded('ooh')).toHaveLength(1);
+    expect(recorded('groan')).toHaveLength(0);
+    c.currentTime += 3;
+    sfx.kick();
+    crowd.swell(0.5);
+    c.currentTime += 0.3;
+    sfx.groan(0.8);
+    expect(recorded('groan')).toHaveLength(1);
+    expect(recorded('soccer-kick-1')).toHaveLength(2);
+    expect(recorded('catch-1')[0].playbackRate.value).toBeLessThan(0.93);
+  });
+
+  it('separates touchdown impact, horn and crowd and lets one roar replace the previous cheer', () => {
+    const c = stadium();
+    sfx.cheer(0.8);
+    c.currentTime += 0.15;
+    sfx.touchdown();
+    crowd.swell(1);
+    expect(recorded('horn')[0].started?.[0]).toBeCloseTo(c.currentTime + 0.045);
+    expect(recorded('roar-stadium')[0].started?.[0]).toBeCloseTo(c.currentTime + 0.065);
+    expect(recorded('cheer-stadium')).toHaveLength(1);
+    const times = recorded('cheer-stadium')[0].stops;
+    expect(times[times.length - 1]).toBeCloseTo(c.currentTime + 0.18);
+    expect(recorded('roar-stadium')).toHaveLength(1);
+    expect(FakeCtx.made.oscillators).toBe(1);
+  });
+
+  it('keeps one stereo space per venue and restores the crowd after the contact', () => {
+    const c = pitch();
+    const b = _test.bed()!;
+    const focus = b.focus.gain as unknown as FakeParam;
+    sfx.kick();
+    crowd.swell(0.5);
+    expect(focus.targets).toEqual([[0.63, c.currentTime, 0.008], [1, c.currentTime + 0.062, 0.09]]);
+    expect(b.out.gain.value).toBeCloseTo(0.24 * b.max);
+    crowd.start(0.35, 'pitch');
+    sfx.catch();
+    sfx.kick();
+    expect(recorded('soccer-chant')).toHaveLength(1);
+    expect(FakeCtx.made.delays.map(d => d.value)).toEqual([0.03, 0.047]);
+    expect(FakeCtx.made.oscillators).toBe(3);
+  });
+
+  it('retains the direct sound path when stereo delay support is missing', () => {
+    class Legacy extends FakeCtx {
+      constructor() {
+        super();
+        Object.defineProperty(this, 'createDelay', { value: undefined });
+      }
+    }
+    g.window = { AudioContext: Legacy };
+    stadium();
+    sfx.catch();
+    expect(_test.bed()?.recorded).toBe(true);
+    expect(recorded('catch-1')).toHaveLength(1);
+    expect(FakeCtx.made.delays).toHaveLength(0);
+  });
+
+  it('bounds one-shots, releases them on end and reuses the procedural noise across plays', () => {
+    for (let i = 0; i < 60; i++) sfx.whoosh();
+    expect(FakeCtx.made.buffers).toBe(1);
+    expect(_test.voices()).toBe(24);
+    expect(FakeCtx.made.sources.filter(s => s.stopped)).toHaveLength(36);
+    for (const s of FakeCtx.made.sources) s.onended?.();
+    expect(_test.voices()).toBe(0);
+    crowd.start(0.22, 'stadium');
+    crowd.stop();
+    crowd.start(0.22, 'stadium');
+    expect(FakeCtx.made.buffers).toBe(2);
+  });
+
+  it('deduplicates synthesized reactions while recordings are still decoding', () => {
+    const c = FakeCtx.made;
+    sfx.cheer(0.8);
+    sfx.cheer(0.8);
+    expect(c.sources).toHaveLength(1);
+    sfx.roar();
+    sfx.roar();
+    expect(c.sources).toHaveLength(3);
+    expect(c.buffers).toBe(1);
+  });
+
+  it('cuts pending and playing effects on mute, then restores only an active match', () => {
+    stadium();
+    sfx.tackle(0.5);
+    sfx.touchdown();
+    sfx.perfect();
+    setFeedback(false, true);
+    expect(_test.voices()).toBe(0);
+    expect(_test.outputLevel()).toBe(0);
+    expect(recorded().every(s => s.stopped)).toBe(true);
+    setFeedback(true, true);
+    expect(_test.outputLevel()).toBe(1);
+    expect(recorded('crowd-stadium')).toHaveLength(2);
+    expect(recorded('thud')).toHaveLength(1);
+    setFeedback(false, true);
+    crowd.stop();
+    setFeedback(true, true);
+    expect(_test.bed()).toBeNull();
+  });
+
+  it('drops game-loop events while hidden and resumes the same crowd without a stale whistle', () => {
+    const c = stadium();
+    sfx.whistle();
+    _test.pageHidden(true);
+    expect(c.state).toBe('suspended');
+    expect(recorded('whistle')[0].stopped).toBe(true);
+    expect(_test.outputLevel()).toBe(0);
+    sfx.kick();
+    sfx.tackle(1);
+    sfx.roar();
+    crowd.swell(1);
+    expect(c.resumes).toBe(0);
+    expect(_test.voices()).toBe(0);
+    expect(FakeCtx.made.oscillators).toBe(0);
+    _test.pageHidden(false);
+    expect(c.resumes).toBe(1);
+    expect(recorded('crowd-stadium')).toHaveLength(1);
+    expect(recorded('whistle')).toHaveLength(1);
+    expect(_test.outputLevel()).toBe(1);
+    sfx.whistle();
+    expect(recorded('whistle')).toHaveLength(2);
   });
 });

@@ -1,9 +1,36 @@
 // Codex: the thumb's two screen axes must reach the field in either camera orientation.
 import { describe, expect, it } from 'vitest';
-import { audibleTo, CarryGate, callAllowed, screenRunInput } from './controls';
+import { audibleTo, CarryGate, callAllowed, runnerInput, screenRunInput } from './controls';
 import { choices, newGame } from './drive';
 import type { Defense, FbPlayer, Offense } from './types';
 describe('football joystick mapping', () => {
+  it('converts the keeper arrow on the turf to the same field direction at both pitches and pixel densities', () => {
+    const at = { x: 26.3, y: 31.4 };
+    for (const view of ['side', 'end'] as const) {
+      for (const dpr of [1, 2, 3]) for (const sign of [-1, 1]) {
+        const screenOf = (x: number, y: number) => view === 'side'
+          ? { x: 15 * dpr * y, y: -15 * dpr * Math.sin(0.45) * x }
+          : { x: 13 * dpr * x, y: -21 * dpr * y };
+        const here = screenOf(at.x, at.y);
+        const lane = screenOf(at.x + sign * 5.35, at.y + 3.6);
+        const v = screenRunInput(lane.x - here.x, lane.y - here.y, view);
+        for (const throttle of [0.31, 0.7, 1]) {
+          const aim = runnerInput({ x: v.x * throttle, y: v.y * throttle }, at, view, { screenOf });
+          expect(aim.x / aim.y).toBeCloseTo(sign * 5.35 / 3.6, 5);
+          expect(Math.hypot(aim.x, aim.y)).toBeCloseTo(throttle, 5);
+        }
+      }
+    }
+  });
+  it('keeps exact throttle, braking, pure axes and safe fallback before a lens exists', () => {
+    const at = { x: 30, y: 20 };
+    const skew = { screenOf: (x: number, y: number) => ({ x: 7 * x + y, y: -17 * y }) };
+    for (const v of [{ x: 0, y: 0 }, { x: -1, y: 0 }, { x: 0, y: -0.2 }, { x: 0, y: 1 }])
+      expect(runnerInput(v, at, 'end', skew)).toEqual(v);
+    const diag = { x: -0.3, y: 0.5 };
+    expect(runnerInput(diag, at, 'end', { screenOf: () => null })).toEqual(diag);
+    expect(runnerInput(diag, at, 'end', { screenOf: () => at })).toEqual(diag);
+  });
   it.each([
     ['end', 0, -1, 0, 1],
     ['end', 0, 1, 0, -1],
@@ -54,6 +81,35 @@ describe('the momentum carry gate', () => {
     expect(g.input(5, false, { x: 0.95, y: 0.3 })).toEqual({ x: 0.95, y: 0.3 });
     g.reset();
     expect(g.input(5, false, { x: 0.96, y: 0.28 })).toBeNull();
+  });
+  it('honors an in-flight change of direction without a second touch', () => {
+    const g = new CarryGate();
+    const right = { x: 1, y: 0 };
+    for (const from of [{ x: 0, y: 0 }, backLeft, up]) {
+      g.reset();
+      g.touch();
+      g.input(null, false, from);
+      g.input(null, false, right, true);
+      expect(g.input(7, false, right)).toEqual(right);
+      expect(g.input(7, false, null)).toEqual({ x: 0, y: 0 });
+      expect(g.input(8, false, right)).toBeNull();
+    }
+  });
+  it('filters a returning QB thumb, jitter and release while carrying a pass', () => {
+    for (const atCatch of [backLeft, { x: -0.5, y: -0.6 }, { x: -0.2, y: -0.2 }, { x: 0, y: 0 }, null]) {
+      const g = new CarryGate();
+      g.touch();
+      g.input(null, false, backLeft);
+      g.input(null, false, atCatch, true);
+      expect(g.input(7, false, atCatch)).toBeNull();
+    }
+  });
+  it('keeps fine analog movement at the handoff after resting at center', () => {
+    const g = new CarryGate();
+    g.touch();
+    expect(g.input(6, true, { x: 0, y: 0 })).toBeNull();
+    const ease = { x: 0.05, y: 0.11 };
+    expect(g.input(6, true, ease)).toEqual(ease);
   });
   it('ignores a stick held back-left at the catch until it moves a quarter of the way or is touched again', () => {
     const g = new CarryGate();

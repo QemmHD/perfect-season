@@ -1,8 +1,7 @@
-// The AI's games, pinned to the engine as it was before the studio overhaul (Claude 2026-11-16).
-//
-// The determinism test compares runs of the same engine, so it can't see an outcome change. This one
-// holds fingerprints of seeded AI games recorded from the base commit 78a1c86 (the last commit before
-// nba-1 touched src/game/hoops2) and asserts the current engine plays them identically:
+// Codex (OpenAI) · Astra. Changes to footwork, spacing, contact, contests, passes, release windows
+// and shot movement changed seeded scoring and clocks. NBA draft and UT rules both advanced to 12.
+// Claude's original 78a1c86 fixtures remain in pre-Astra commit 2598bf3.
+// The determinism test compares runs of the same engine. These fixed outcomes also catch drift.
 //  - `aiPossessionsOf` (the rival's offense in every solo match, and both sides of a sim): its exact
 //    body, run on made-up fives with a bench at four skills and four defensive IQs;
 //  - the same autoplay loop step by step, also recording each possession's end (kind, points,
@@ -107,27 +106,27 @@ function stepped(i: number): string {
   return g.score + '|' + g.marks.join(',') + '|' + ends.join(';');
 }
 
-/** Recorded from 78a1c86 (NBA_GOLDEN_RECORD=1 npx vitest run src/game/hoops2/golden.test.ts). */
+/** Astra rules 12 (NBA_GOLDEN_RECORD=1 npx vitest run src/game/hoops2/golden.test.ts). */
 const GOLDEN_AI: string[] = [
-  '20|X,X,2,2,2,X,2,2,X,2,2,X,2,2,X,2',
-  '16|X,2,2,X,2,X,2,X,TO,2,2,X,TO,2,2,X',
-  '20|X,2,3,3,2,2,X,2,X,2,TO,X,2,2,X,TO',
-  '16|TO,X,TO,2,TO,2,X,2,X,X,X,3,2,X,3,2',
-  '32|2,3,X,3,3,3,X,3,3,3,3,X,3,TO,3,X',
-  '21|2,X,X,3,X,2,2,2,X,2,X,2,3,X,3,X',
+  '14|X,2,TO,2,3,3,X,2,X,X,X,X,X,2,X,X',
+  '16|TO,2,2,3,X,X,X,X,X,2,3,2,TO,X,TO,2',
+  '17|A,2,X,2,X,2,TO,2,X,X,2,X,2,TO,2,TO',
+  '14|TO,3,X,TO,TO,3,TO,A,X,2,TO,TO,TO,TO,3,X',
+  '23|3,A,X,X,X,3,3,X,3,2,3,TO,TO,TO,3,X',
+  '29|X,X,X,3,2,2,3,2,2,3,3,TO,X,3,3,3',
 ];
 const GOLDEN_STEPPED: string[] = [
-  '19|X,2,X,2,A,2,2,2,X,2,X,X,2,2,X,X|miss:0:-1:REBOUND PF0@4.366667;make:2:4:SLAM!@4.666667;miss:0:-1:REBOUND SG0@6.633333;make:2:4:BUCKET@4.533333;make:3:4:ALLEY-OOP!@5.933333;make:2:0:BUCKET@3.150000;make:2:4:BUCKET@5.050000;make:2:4:BUCKET@3.900000;miss:0:-1:REBOUND C0@3.433333;make:2:1:BUCKET@4.333333;miss:0:-1:REBOUND PF0@5.100000;miss:0:-1:REBOUND PG0@4.050000;make:2:4:ALLEY-OOP!@3.933333;make:2:4:ALLEY-OOP!@4.083333;miss:0:-1:REBOUND C0@4.666667;miss:0:-1:REBOUND PF0@4.133333',
-  '24|X,2,2,3,2,2,2,X,2,2,3,2,X,2,TO,X|miss:0:-1:REBOUND SF0@10.116667;make:2:4:SLAM!@7.050000;make:2:4:ALLEY-OOP!@4.466667;make:3:0:SPLASH!@6.933333;make:2:0:BUCKET@3.900000;make:2:4:SLAM!@3.916667;make:2:4:SLAM!@8.250000;miss:0:-1:REBOUND PG0@6.666667;make:2:0:SLAM!@3.450000;make:2:4:ALLEY-OOP!@3.766667;make:3:0:SPLASH!@5.216667;make:2:0:BUCKET@7.200000;miss:0:-1:REBOUND PF0@6.650000;make:2:4:BUCKET@11.350000;int:0:4:PICKED OFF BY C0@7.783333;miss:0:-1:REBOUND C0@6.616667',
-  '28|2,X,3,2,TO,3,3,3,3,2,3,X,TO,2,2,X|make:2:0:SLAM!@10.433333;miss:0:-1:REBOUND PF0@7.616667;make:3:0:SPLASH!@2.716667;make:2:4:SLAM!@4.433333;steal:0:1:STRIPPED BY SG0@4.050000;make:3:0:SPLASH!@11.200000;make:3:0:SPLASH!@2.450000;make:3:0:SPLASH!@2.616667;make:3:0:SPLASH!@2.350000;make:2:3:BUCKET@3.900000;make:3:0:SPLASH!@2.350000;miss:0:-1:REBOUND C0@4.600000;steal:0:0:STRIPPED BY PG0@0.000000;make:2:2:ALLEY-OOP!@3.633333;make:2:3:BUCKET@3.733333;miss:0:-1:REBOUND SG0@4.783333',
-  '15|3,X,2,TO,X,X,2,X,2,2,X,2,2,TO,X,X|make:3:2:SPLASH!@3.000000;miss:0:-1:REBOUND C0@3.316667;make:2:3:BUCKET@10.050000;steal:0:2:STRIPPED BY SF0@3.700000;miss:0:-1:REBOUND SF0@10.316667;miss:0:-1:REBOUND SF0@4.016667;make:2:3:BUCKET@11.016667;miss:0:-1:REBOUND PF0@12.850000;make:2:3:BUCKET@10.500000;make:2:3:BUCKET@9.900000;miss:0:-1:REBOUND C0@8.283333;make:2:3:BUCKET@10.916667;make:2:3:BUCKET@11.766667;int:0:2:PICKED OFF BY SF0@1.333333;miss:0:-1:REBOUND SF0@11.000000;miss:0:-1:REBOUND SF0@11.933333',
-  '21|X,X,X,X,X,3,3,X,TO,TO,3,X,3,3,3,3|miss:0:-1:REBOUND C0@5.466667;miss:0:-1:REBOUND SF0@6.233333;miss:0:-1:REBOUND C0@4.883333;miss:0:-1:REBOUND C0@5.200000;miss:0:-1:REBOUND C0@5.300000;make:3:2:SPLASH!@4.516667;make:3:2:SPLASH!@4.016667;miss:0:-1:REBOUND C0@4.833333;int:0:0:PICKED OFF BY PG0@6.233333;steal:0:0:STRIPPED BY PG0@0.933333;make:3:2:SPLASH!@4.666667;miss:0:-1:REBOUND SG0@4.966667;make:3:1:SPLASH!@2.250000;make:3:2:SPLASH!@4.266667;make:3:0:SPLASH!@3.116667;make:3:2:SPLASH!@4.316667',
-  '23|3,2,2,2,X,2,3,2,X,X,X,2,3,X,2,X|make:3:2:SPLASH!@4.366667;make:2:3:BUCKET@2.933333;make:2:1:BUCKET@3.600000;make:2:1:BUCKET@6.933333;miss:0:-1:REBOUND PF0@4.366667;make:2:3:BUCKET@3.416667;make:3:2:SPLASH!@3.400000;make:2:3:BUCKET@4.033333;miss:0:-1:REBOUND SF0@4.700000;miss:0:-1:REBOUND PG0@4.783333;miss:0:-1:REBOUND C0@4.533333;make:2:1:BUCKET@5.400000;make:3:2:SPLASH!@4.466667;miss:0:-1:REBOUND PF0@4.816667;make:2:1:BUCKET@2.816667;miss:0:-1:REBOUND C0@4.733333',
+  '26|3,X,3,X,X,X,2,3,2,3,3,3,X,X,2,2|make:3:1:SPLASH!@4.466667;miss:0:-1:REBOUND C0@4.300000;make:3:1:SPLASH!@3.800000;miss:0:-1:REBOUND C0@4.566667;miss:0:-1:REBOUND PF0@4.016667;miss:0:-1:REBOUND C0@10.733333;make:2:1:BUCKET@8.216667;make:3:1:SPLASH!@3.783333;make:2:1:BUCKET@9.266667;make:3:1:SPLASH!@3.650000;make:3:1:SPLASH!@4.016667;make:3:1:SPLASH!@4.266667;miss:0:-1:REBOUND SF0@5.583333;miss:0:-1:REBOUND PF0@4.350000;make:2:4:BUCKET@3.633333;make:2:3:SLAM!@5.683333',
+  '18|2,X,X,2,X,2,TO,2,2,2,X,X,X,2,2,2|make:2:4:ALLEY-OOP!@5.733333;miss:0:-1:REBOUND PG0@5.750000;miss:0:-1:REBOUND C0@7.616667;make:2:4:BUCKET@6.600000;miss:0:-1:REBOUND PG0@4.233333;make:2:4:BUCKET@8.083333;steal:0:0:STRIPPED BY PG0@3.983333;make:2:4:ALLEY-OOP!@4.733333;make:2:0:SLAM!@3.766667;make:2:4:ALLEY-OOP!@4.733333;miss:0:-1:REBOUND PF0@7.100000;miss:0:-1:REBOUND C0@7.200000;miss:0:-1:REBOUND PF0@4.700000;make:2:4:ALLEY-OOP!@4.750000;make:2:4:BUCKET@6.750000;make:2:4:BUCKET@5.916667',
+  '11|X,X,2,X,TO,TO,2,2,A,X,X,2,TO,X,X,X|miss:0:-1:REBOUND C0@10.383333;miss:0:-1:REBOUND PF0@19.850000;make:2:4:ALLEY-OOP!@4.700000;miss:0:-1:REBOUND C0@6.000000;steal:0:0:STRIPPED BY SG0@1.816667;int:0:2:PICKED OFF BY PF0@9.333333;make:2:2:ALLEY-OOP!@9.816667;make:2:4:BUCKET@7.866667;make:3:4:BUCKET@10.216667;miss:0:-1:REBOUND C0@10.816667;miss:0:-1:REBOUND SG0@10.900000;make:2:2:BUCKET@12.666667;int:0:4:PICKED OFF BY PF0@4.383333;miss:0:-1:REBOUND PF0@9.433333;miss:0:-1:REBOUND PF0@8.016667;miss:0:-1:REBOUND C0@10.833333',
+  '12|TO,X,3,TO,X,X,3,X,TO,X,3,TO,TO,3,X,TO|steal:0:0:STRIPPED BY PG0@1.300000;miss:0:-1:REBOUND C0@7.500000;make:3:2:SPLASH!@4.566667;steal:0:0:STRIPPED BY PG0@2.200000;miss:0:-1:REBOUND C0@9.016667;miss:0:-1:REBOUND C0@8.016667;make:3:2:SPLASH!@7.333333;miss:0:-1:REBOUND PF0@6.816667;int:0:2:PICKED OFF BY PF0@2.566667;miss:0:-1:REBOUND C0@5.000000;make:3:2:SPLASH!@7.283333;int:0:2:PICKED OFF BY SF0@4.750000;int:0:2:PICKED OFF BY SF0@4.916667;make:3:2:SPLASH!@7.033333;miss:0:-1:REBOUND C0@4.950000;int:0:2:PICKED OFF BY SF0@5.116667',
+  '9|X,3,X,X,3,X,3,TO,X,TO,X,X,X,X,X,X|miss:0:-1:REBOUND PF0@7.550000;make:3:2:SPLASH!@6.816667;miss:0:-1:REBOUND PG0@6.666667;miss:0:-1:REBOUND C0@7.466667;make:3:2:SPLASH!@6.533333;miss:0:-1:REBOUND PF0@6.683333;make:3:2:SPLASH!@6.166667;steal:0:0:STRIPPED BY PG0@3.766667;miss:0:-1:REBOUND PF0@7.016667;steal:0:0:STRIPPED BY PG0@0.933333;miss:0:-1:REBOUND C0@6.900000;miss:0:-1:REBOUND C0@6.933333;miss:0:-1:REBOUND SG0@7.916667;miss:0:-1:REBOUND C0@5.200000;miss:0:-1:REBOUND PF0@9.450000;miss:0:-1:REBOUND C0@6.216667',
+  '26|X,3,X,2,3,3,X,3,3,2,3,2,X,2,X,X|miss:0:-1:REBOUND C0@4.683333;make:3:1:SPLASH!@3.950000;miss:0:-1:REBOUND C0@4.116667;make:2:3:BUCKET@3.966667;make:3:2:SPLASH!@4.116667;make:3:1:SPLASH!@3.800000;miss:0:-1:REBOUND C0@4.500000;make:3:1:SPLASH!@4.000000;make:3:2:SPLASH!@4.466667;make:2:3:BUCKET@4.016667;make:3:2:SPLASH!@4.466667;make:2:1:BUCKET@8.783333;miss:0:-1:REBOUND C0@3.133333;make:2:1:BUCKET@4.700000;miss:0:-1:REBOUND C0@3.016667;miss:0:-1:REBOUND C0@3.150000',
 ];
 
 const SOURCES = import.meta.glob<string>(['./Hoops2.tsx'], { query: '?raw', import: 'default', eager: true });
 
-describe('hoops2 golden AI games (base 78a1c86)', () => {
+describe('hoops2 golden AI games (Astra rules 12)', () => {
   if ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.NBA_GOLDEN_RECORD === '1') {
     it('records', () => {
       console.log('GOLDEN ' + JSON.stringify({ ai: GAMES.map((_, i) => aiGame(i)), stepped: GAMES.map((_, i) => stepped(i)) }));
@@ -140,12 +139,12 @@ describe('hoops2 golden AI games (base 78a1c86)', () => {
     expect(src).toContain("const g = newHoopsGame(offense, defense, 'ai:' + seed, possessions, bench, defIQ); autoplay(g, skill, 'ai:' + seed);");
   });
 
-  it('seeded AI games score and end exactly as on the base engine', () => {
+  it('seeded AI games score and end exactly as on the rules 12 engine', () => {
     expect(GOLDEN_AI.length).toBe(GAMES.length);
     expect(GAMES.map((_, i) => aiGame(i))).toEqual(GOLDEN_AI);
   }, 120_000);
 
-  it('the autoplay loop ends every possession at the same clock as on the base engine', () => {
+  it('the autoplay loop ends every possession at the same clock as on the rules 12 engine', () => {
     expect(GOLDEN_STEPPED.length).toBe(GAMES.length);
     expect(GAMES.map((_, i) => stepped(i))).toEqual(GOLDEN_STEPPED);
   }, 120_000);
