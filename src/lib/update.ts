@@ -69,20 +69,58 @@ function installed(version: string): Promise<boolean> {
   });
 }
 
+// WebKit can revive an old document without consulting the active worker.
+// Only move forward from an older build. Two hashes in the same minute
+// have no reliable order without a live version.json.
+export function laterBuild(page: string, active: unknown): active is string {
+  const valid = /^\d{8}\.\d{4}-(?:[a-f0-9]{7}|local)$/;
+  return typeof active === 'string' && valid.test(page) && valid.test(active)
+    && active.slice(0,13) > page.slice(0,13);
+}
+
+const LAST_ATTEMPT = 'perfect-season:worker-retry';
+/** Avoid looping if the browser keeps serving an out-of-date document.
+ * WebKit can keep reporting 'activating' even after a navigation. A live
+ * reply from the current controller matters more than that cached label. */
+async function installedAhead(): Promise<boolean> {
+  const sw = navigator.serviceWorker;
+  const worker = sw.controller;
+  if (!worker || (worker.state !== 'activated' && worker.state !== 'activating')) return false;
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(LAST_ATTEMPT) || 0) < 60000) return false;
+    return await new Promise<boolean>(resolve => {
+      const channel = new MessageChannel();
+      const finish = (ready: boolean) => {
+        clearTimeout(timer);
+        channel.port1.close();
+        resolve(ready);
+      };
+      const timer = window.setTimeout(() => finish(false), 1800);
+      channel.port1.onmessage = e => finish(
+        worker === sw.controller && worker.state !== 'redundant' && laterBuild(APP_VERSION, e.data)
+      );
+      worker.postMessage({ type: 'ps-version' }, [channel.port2]);
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** Detect releases on launch and when iOS resumes a backgrounded game. */
 export async function newerVersionLive(): Promise<boolean> {
-  if (!enabled || !navigator.onLine) return false;
+  if (!enabled) return false;
+  if (navigator.onLine === false) return installedAhead();
   try {
     const res = await fetch('./version.json', { cache: 'no-store' });
-    if (!res.ok) return false;
+    if (!res.ok) return installedAhead();
     const live = ((await res.json()) as { version?: string }).version;
-    if (!live || live === APP_VERSION) return false;
+    if (!live || live === APP_VERSION) return installedAhead();
     const r = await registered();
-    if (!r) return false;
+    if (!r) return installedAhead();
     if (!r.installing) void r.update().catch(() => undefined);
     return await installed(live);
   } catch {
-    return false;
+    return installedAhead();
   }
 }
 
@@ -108,6 +146,7 @@ export function reloadForMissingFiles(): boolean {
 export function applyUpdate(): void {
   try {
     sessionStorage.setItem(UPDATED, APP_VERSION);
+    sessionStorage.setItem(LAST_ATTEMPT, String(Date.now()));
   } catch {
     // Storage may be blocked on a private device.
   }
@@ -118,7 +157,9 @@ export function justUpdated(): boolean {
   try {
     const previous = sessionStorage.getItem(UPDATED);
     sessionStorage.removeItem(UPDATED);
-    return !!previous && previous !== APP_VERSION;
+    if (!previous || previous === APP_VERSION) return false;
+    sessionStorage.removeItem(LAST_ATTEMPT);
+    return true;
   } catch {
     return false;
   }

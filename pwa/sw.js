@@ -27,7 +27,9 @@ async function previousCaches() {
     if (name.startsWith(PREFIX)) previous.push(name);
     else if (/^ps-app-\d{8}\.\d{4}-(?:[a-f0-9]{7}|local)$/.test(name)) {
       const legacy = await caches.open(name);
-      if (await legacy.match(BASE)) previous.push(name);
+      // After migration the old page is gone. A tab opened by WebKit's
+      // document cache can still need this scope's immutable imports.
+      if (await legacy.match(BASE) || (await legacy.keys()).some(req => isBuildFile(req.url))) previous.push(name);
     }
   }
   return previous;
@@ -92,7 +94,7 @@ async function activate() {
     // *only* its changed immutable assets for one release. Never serve its
     // HTML, API responses, saved data or any other app's cached resources.
     for (const req of keys) {
-      if (i === 0 && name.startsWith(PREFIX) && isBuildFile(req.url) && !files.has(req.url)) continue;
+      if (i === 0 && isBuildFile(req.url) && !files.has(req.url)) continue;
       if (name.startsWith(PREFIX) || req.url === BASE || isBuildFile(req.url) || files.has(req.url)) await old.delete(req);
     }
     if (!(await old.keys()).length) await caches.delete(name);
@@ -104,7 +106,15 @@ self.addEventListener('activate', event => event.waitUntil(activate()));
 
 async function page() {
   const hit = await caches.open(CACHE).then(c => c.match(BASE)).catch(() => null);
-  if (hit) return hit;
+  if (hit) {
+    // Keep one authoritative copy in Cache Storage. A second ten-minute
+    // HTTP cache of HTML could point at imports from an older release.
+    const headers = new Headers(hit.headers);
+    headers.set('Cache-Control', 'no-store');
+    // The body provided by Cache Storage is already decompressed.
+    for (const field of ['content-length', 'content-encoding', 'transfer-encoding']) headers.delete(field);
+    return new Response(hit.body, { status: hit.status, headers });
+  }
   // Storage eviction. Let the server supply a current page and recover on
   // the next install. Never overwrite a good shell with different HTML.
   return fetch(BASE, { cache: 'no-cache', credentials: 'same-origin' });

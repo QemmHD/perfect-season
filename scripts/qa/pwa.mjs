@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { launch } from './browser.mjs';
+import { launch, require } from './browser.mjs';
 import { openUt, waitForHome } from './fixtures.mjs';
 
 const root = path.resolve(process.env.PS_QA_BUILD_ROOT || 'dist');
@@ -54,7 +54,8 @@ const fixture = Object.fromEntries(Object.entries(sportKeys).map(([sport, key]) 
   const data = JSON.parse(read(dir, 'fixtures/ut/' + sport + '-audit.json'));
   return [key, data.storage[key]];
 }));
-const browser = await launch();
+const webkit = process.env.PS_QA_WEBKIT === '1';
+const browser = webkit ? await require('playwright').webkit.launch() : await launch();
 async function phone(seed = true) {
   const c = await browser.newContext({
     viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'allow', reducedMotion: 'reduce',
@@ -82,15 +83,20 @@ async function phone(seed = true) {
     localStorage.setItem('perfect-season:fav:asked', '1');
     for (const [key, p] of Object.entries(fixture)) localStorage.setItem(key, JSON.stringify(p));
   }, { seed, fixture });
-  const p = await c.newPage();
+  c.on('serviceworker', worker => debug('Worker launched', worker.url()));
+  return observe(await c.newPage(), seed);
+}
+function observe(p, seed = true) {
   p.setDefaultTimeout(90000);
   p.setDefaultNavigationTimeout(90000);
   p.on('requestfailed', req => debug('Failure', req.url().slice(0,120), req.failure()?.errorText));
   p.on('response', res => { if (res.request().isNavigationRequest() || process.env.PS_QA_TRACE === '1' && res.fromServiceWorker()) debug('Response',res.status(),res.fromServiceWorker(),res.url().slice(page.length+22,120)); });
   p.on('console', msg => debug('Page message',msg.text().slice(0,120)));
-  c.on('serviceworker', worker => debug('Worker launched', worker.url()));
   p.on('pageerror', err => {
-    if (!seed && /Failed to fetch dynamically imported module/.test(err.message)) return;
+    // Only the deliberate, first-load soccer import error is expected.
+    // Each engine uses different wording for this single failure.
+    if (!seed && failure && /^assets\/soccer-[\w-]+\.js$/.test(failure) &&
+        /Failed to fetch dynamically imported module|^Importing a module script failed\.$/.test(err.message)) return;
     errors.push(err.message.slice(0, 150));
   });
   return p;
@@ -100,9 +106,11 @@ const snapshot = p => p.evaluate(keys => Object.values(keys).map(key => {
   return { name, coins, xp, owned, duplicateStorage, squad, packs, record };
 }), sportKeys);
 
-async function play(p, sport, ut = true) {
+async function play(p, sport, ut = true, expected) {
   debug('Visit', sport, ut);
   await p.goto(urlFor(sport), { waitUntil: 'domcontentloaded' });
+  if (expected) await p.waitForFunction(id =>
+    document.querySelector('meta[name=ps-build]')?.content === id, expected, { timeout: 20000 });
   await waitForHome(p);
   assert.equal(await p.evaluate(() => localStorage.getItem('perfect-season:sport')), sport);
   debug('Home', sport);
@@ -117,7 +125,13 @@ async function play(p, sport, ut = true) {
 async function check(p, fn, arg) {
   const end = Date.now() + 90000;
   do {
-    if (await p.evaluate(fn, arg)) return;
+    // An update can replace the open menu between reading the version
+    // and the worker reply. Retry just that poll in the new document.
+    try {
+      if (await p.evaluate(fn, arg)) return;
+    } catch (error) {
+      if (!/Execution context was destroyed/.test(error.message) || p.isClosed()) throw error;
+    }
     await delay(125);
   } while (Date.now() < end);
   throw new Error('Timed out waiting for the active offline cache');
@@ -129,11 +143,17 @@ async function ready(p, target) {
     const r = await navigator.serviceWorker.getRegistration();
     const names = await caches.keys();
     const sw = navigator.serviceWorker.controller;
-    if (r?.active?.state !== 'activated' || !sw || r.installing || r.waiting || !names.some(name => name.endsWith(version))) return false;
-    if (!modern) return true;
+    if (!r?.active || !sw || r.installing || r.waiting || !names.some(name => name.endsWith(version))) return false;
+    if (!modern) return r.active.state === 'activated';
+    // WebKit can keep reporting 'activating' after navigating during a
+    // controllerchange. Require a live reply from the controlling worker.
     return await new Promise(resolve => {
       const c = new MessageChannel();
-      c.port1.onmessage = e => resolve(e.data === version);
+      c.port1.onmessage = e => {
+        if (e.data === version) console.debug('Controller verified', e.data, sw.state, r.active?.state);
+        c.port1.close();
+        resolve(e.data === version);
+      };
       sw.postMessage({ type: 'ps-version' }, [c.port2]);
       setTimeout(() => { c.port1.close(); resolve(false); }, 1250);
     });
@@ -162,7 +182,7 @@ async function cached(p, paths) {
 }
 try {
   if (before) {
-    const p = await phone();
+    let p = await phone();
     // Start with the user's actual situation, an already installed copy.
     // Earlier builds could miss a card file opened before the first worker
     // claimed its initial tab. That file cannot be migrated until cached.
@@ -182,7 +202,7 @@ try {
       console.log('Previous release', sport, 'open and cached');
     }
     const saved = await snapshot(p);
-    // Close the old tab, then launch from the same Home Screen URL with
+    // Revisit a warm tab, then launch from the same Home Screen URL with
     // the replacement available. Let the installed worker and the app
     // negotiate the upgrade. Do not drive register() or update() from QA.
     await p.goto('about:blank');
@@ -193,8 +213,19 @@ try {
     await cached(p, [...required, ...Object.values(groups).flat()]);
     debug('Switching offline');
     await p.context().setOffline(true);
+    // WebKit can serve pre-Astra HTML entirely from the document cache,
+    // including a user returning to an old invite URL while disconnected.
+    // That code has no offline update check. Its imports must still work.
+    await play(p, 'nba');
+    const warm = await p.evaluate(() => document.querySelector('meta[name=ps-build]')?.content);
+    assert.ok(warm === appVersion || (webkit && !warm && !read(before,'index.html').includes('name="ps-build"')));
+    assert.deepEqual(await snapshot(p), saved, 'Warm relaunch preserved all clubs');
+    console.log('Warm offline relaunch', warm ?? 'legacy page and matching imports');
+    const context = p.context();
+    await p.close();
+    p = observe(await context.newPage());
     for (const sport of Object.keys(sportKeys)) {
-      await play(p, sport);
+      await play(p, sport, true, appVersion);
       assert.equal(await p.evaluate(() => document.querySelector('meta[name=ps-build]')?.content), appVersion);
       assert.deepEqual(await snapshot(p), saved, 'Updated club snapshot for ' + sport);
       console.log('Upgraded and opened UT offline', sport);
@@ -233,7 +264,14 @@ try {
     await cache.put('../another-game/', new Response('sibling'));
   }, sibling);
   traffic.length = 0;
-  next = appVersion + '-next';
+  // Simulate the build clock moving forward. Offline upgrades only compare
+  // real release timestamps, never commit hashes.
+  const later = n => {
+    const v = new Date(Date.UTC(+appVersion.slice(0,4),+appVersion.slice(4,6)-1,
+      +appVersion.slice(6,8),+appVersion.slice(9,11),+appVersion.slice(11,13)+n));
+    return v.toISOString().slice(0,16).replace(/[-:]/g,'').replace('T','.')+appVersion.slice(13);
+  };
+  next = later(1);
   await p.evaluate(async () => (await navigator.serviceWorker.ready).update());
   await ready(p, next);
   await cached(p, [...required, ...Object.values(groups).flat()]);
@@ -242,14 +280,17 @@ try {
   assert.deepEqual(traffic.filter(r => r.name.startsWith('assets/')), [], 'Reused hashed files');
   console.log('Metadata-only update', { requests: traffic.length, bytes: traffic.reduce((n,r) => n+r.size,0) });
   await p.context().setOffline(true);
-  await play(p, 'soccer');
+  // NBA started life as a network response. Exercise the browser's
+  // original document cache as well as an already controlled route.
+  await play(p, 'nba', true, next);
+  await play(p, 'soccer', true, next);
   assert.equal(await p.evaluate(() => document.querySelector('meta[name=ps-build]').content), next);
   assert.deepEqual(await snapshot(p), saved, 'Metadata-only update preserved test clubs');
   await p.context().setOffline(false);
 
   // Foreground update from an already installed menu. The worker can
   // change while the first page opens. Allow one menu reload, never a loop.
-  next = appVersion + '-menu';
+  next = later(2);
   let navigations = 0;
   const count = () => { navigations++; };
   p.on('domcontentloaded', count);
@@ -265,7 +306,7 @@ try {
   // A server with an incomplete release must leave the previous worker
   // active and its complete game available for an offline relaunch.
   const previous = next;
-  next = appVersion + '-partial';
+  next = later(3);
   failure = 'manifest.webmanifest';
   const partial = await p.evaluate(async () => {
     const r = await navigator.serviceWorker.ready;
@@ -283,7 +324,7 @@ try {
   });
   assert.equal(partial, 'redundant');
   await p.context().setOffline(true);
-  await play(p, 'nba');
+  await play(p, 'nba', true, previous);
   assert.equal(await p.evaluate(() => document.querySelector('meta[name=ps-build]').content), previous);
   assert.deepEqual(await snapshot(p), saved, 'Incomplete update preserved test clubs');
   assert.ok(await p.evaluate(async rejected => !(await caches.keys()).some(k => k.endsWith(rejected)), next));

@@ -60,3 +60,24 @@ Two production builds with different version IDs and identical game files had by
 - Startup checks verified all three selections and unused draft data stayed out of the page's startup requests. The separate NBA and NFL attribute files contained real data on first offline load. Admin remained lazy. Targeted TypeScript checks and 55 tests across six profile, recovery, sync and sport-branch files passed.
 - WebKit at 320 × 568 with standalone mode simulated. The three Ultimate Team hubs were visible online and then offline with the same ratings and chemistry. A deliberately unavailable soccer roster showed the 48 px retry button, which returned to onboarding after the roster became available. The WebKit check confirmed that this tap no longer starts any sample downloads.
 - These are isolated browser checks. They do not establish behavior on every physical iPhone, the live GitHub Pages deployment, or a device whose site storage has been deleted or evicted.
+
+## Returning to a previous URL in WebKit
+
+Codex (OpenAI), 28 December 2026. The upgrade check uses a local Pages-style server with ten-minute HTTP caching and a production build from `2598bf3`. It opens each of three disposable clubs, upgrades at the same origin, revisits the original link with the network disabled and opens all three sports in a new window. It compares name, balances, XP, ownership, duplicate storage, squad slots, packs and records. The same check then simulates two later versions, a missing install file and a failed first-load roster request.
+
+A warm WebKit window can reuse a network document before the new worker sees a navigation. In a minimal reproduction the new worker replied with the current version while its navigation event log stayed empty. Deleting the prior imports at activation left that old page unable to start. A fresh window or reload used the current worker. Replacing history after consuming the sport parameter made the stale result easier to repeat.
+
+1. [The worker](../../pwa/sw.js) retains one prior set of changed, immutable files under this exact app path, including on migration from the old cache names. It removes the old entry page. A request for a previous script can still find that script by content hash. Requests for account and online services never use this fallback.
+2. Controlled navigations read the complete installed page from Cache Storage and send it with `Cache-Control: no-store`. This prevents a second WebKit document cache from holding additional stale copies. The deliberately cached offline page stays available.
+3. [The client](../../src/lib/update.ts) can ask its controller for a version without a network connection. A strictly later build minute qualifies for the existing [safe menu reload](../../src/App.tsx). A live check can also recognize a different release within the same minute. On the local recovery path the last attempted refresh is guarded for 60 seconds. An unresolved worker, a matching or ambiguous local version, or unavailable session storage leaves the game alone.
+4. The previous game's own HTML cannot acquire the new offline check retroactively. During the first upgrade, an open window may show the earlier game offline. The retained files let it run. Reopen the installed app online from Home to get the new menu. Keep the app and its site data.
+
+With a full local Playwright install and WebKit browser, run the same test as in Chromium.
+
+```sh
+PS_QA_WEBKIT=1 PS_QA_BUILD_ROOT=dist PS_QA_PREVIOUS_ROOT=/absolute/path/to/previous/dist node scripts/qa/pwa.mjs
+```
+
+Both engines opened all three upgraded clubs offline, kept the current match menu during the next installation, reused the hashed files on a metadata-only update, changed the foreground release with one menu refresh, rejected a missing install dependency and recovered from a deliberately missing soccer roster. The WebKit test checks the live worker's reply and actual pages served. Its JavaScript state label sometimes remained `activating` even while it was serving all three clubs. These are Chromium and Playwright WebKit results on Linux. Physical iPhone testing remains separate.
+
+In the follow-up build of `af572d5` with the worker fix, 137 required entries totalled 14,263,335 decoded bytes, about 5,824,279 bytes compressed at level 5. The three Ultimate Team archives added 4,062,381, 5,609,598 and 3,689,531 decoded bytes when opened. Metadata-only updates requested zero changed hashed assets in both engines. Initial WebKit network activity can include repeat downloads while the first page and service worker start concurrently.
